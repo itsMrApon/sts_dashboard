@@ -489,6 +489,12 @@ model MessageConversation {
   messages     Json
   /// Set while a person handles the chat (pipeline "Take over", or replying): the AI stays quiet.
   aiPausedAt   DateTime?
+  /// Messages panel: a name the creator gave the chat (partner chats only).
+  title        String?        @db.VarChar(120)
+  /// Messages panel: pinned to the top of the list.
+  pinnedAt     DateTime?
+  /// Messages panel: hidden from the list until a newer message arrives.
+  archivedAt   DateTime?
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
   channel      MessageChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)

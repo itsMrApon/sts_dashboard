@@ -8,9 +8,16 @@ type SignedInUser = { id: string; email: string; name: string }
 
 /**
  * Shared frame for the Lead pages: the page fills the height. (No section tabs: the folders on
- * /lead open Approval and Calendar.)
+ * /lead open List, Automation and Calendar.)
  */
-export async function LeadSectionPage({ children }: { children: (user: SignedInUser) => ReactNode }) {
+export async function LeadSectionPage({
+  children,
+  fullBleed = false,
+}: {
+  children: (user: SignedInUser) => ReactNode
+  /** Edge to edge of the screen, with no side padding (Lead → Apps). */
+  fullBleed?: boolean
+}) {
   const auth = await onAuthenticateUser()
   if (auth.status === 500) return <LeadUnavailableState />
   if (!auth.user) redirect('/sign-in')
@@ -18,7 +25,7 @@ export async function LeadSectionPage({ children }: { children: (user: SignedInU
 
   return (
     <div className="flex w-full flex-col gap-3">
-      <LeadViewport>{children(user)}</LeadViewport>
+      <LeadViewport fullBleed={fullBleed}>{children(user)}</LeadViewport>
     </div>
   )
 }

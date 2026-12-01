@@ -35,6 +35,7 @@ export function SocialFolders() {
     <div className="flex h-full min-h-0 flex-col items-center overflow-y-auto overscroll-contain pb-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <div className="flex w-full max-w-xl flex-col items-center">
         <Riffle
+          pageKeys
           aria-label="The Social library, as folders. Hover or use the arrow keys to pull one, then click or press Enter to open it."
           labels={FOLDERS.map((f) => SEGMENT_LABEL[f])}
           className="text-foreground w-full max-w-[min(28rem,50dvh)]"

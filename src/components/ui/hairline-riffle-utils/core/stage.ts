@@ -26,7 +26,7 @@ import { EASE_LIFT, reducedMotion, setReducedMotion } from "./motion";
 /** Where an engine writes its caption. Only `textContent` is ever touched, so it need not be an element. */
 export type Readout = { textContent: string | null };
 /** sts-ai: `options` lets an engine read what its host passed (Riffle's folder names and its pick callback). */
-export type FigureOptions = { labels?: readonly string[]; onPick?: (card: number) => void };
+export type FigureOptions = { labels?: readonly string[]; onPick?: (card: number) => void; pageKeys?: boolean };
 export type FigureEls = { stage: HTMLElement; svg: SVGSVGElement; read: Readout; options?: FigureOptions };
 export type FigureHandle = { set(value: number): void; destroy(): void };
 export type FigureMount = (els: FigureEls, value: number) => FigureHandle;

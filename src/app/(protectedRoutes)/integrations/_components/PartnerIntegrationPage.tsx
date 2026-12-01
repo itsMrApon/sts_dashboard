@@ -2,20 +2,12 @@
 
 import { useMemo, useState, useTransition } from 'react'
 import Link from 'next/link'
-import { SetupLinks } from '@/components/integrations/SetupLinks'
 import { setupLinksFor } from '@/lib/integrations/setupLinks'
 import { useRouter } from 'next/navigation'
 import { Activity, KeyRound, Link2, Trash2 } from 'lucide-react'
 import { toast } from '@/lib/toast'
-import { PageViewport } from '@/components/ReusableComponent/PageViewport'
 import { NEW_PARTNER_CHAT, openMessages } from '@/components/messages/openMessages'
-import {
-  Component as DevToolLandingPage,
-  type DemoLine,
-  type FeatureCard,
-  type PromptTab,
-  type PromptTabId,
-} from '@/components/ui/dev-tool-landing-page'
+import type { FeatureCard, PromptTab, PromptTabId } from '@/components/ui/dev-tool-landing-page'
 import {
   createInboundConnector,
   deleteInboundConnector,
@@ -27,6 +19,14 @@ import {
   type IntegrationPromptStage,
 } from '@/lib/partners/integrationPrompts'
 import { guardAction } from '@/lib/clientActionErrors'
+import {
+  IntegrationLanding,
+  landingButton,
+  landingFieldClass,
+  landingHeaderAction,
+  textToDemoLines,
+  useAppOrigin,
+} from './IntegrationLanding'
 
 type ConnectorRow = {
   id: string
@@ -45,21 +45,6 @@ type Props = {
   connector: ConnectorRow | null
 }
 
-function textToDemoLines(source: string): DemoLine[] {
-  return source.split('\n').slice(0, 28).map((text, index) => {
-    const num = index + 1
-    if (!text.trim()) return { num, type: 'empty' as const }
-    if (text.startsWith('#') || text.startsWith('//')) {
-      return { num, type: 'comment' as const, text }
-    }
-    return {
-      num,
-      type: 'code' as const,
-      tokens: [{ text, className: 'text-zinc-300' }],
-    }
-  })
-}
-
 const PROMPT_TABS: Array<{
   id: PromptTabId
   label: string
@@ -71,8 +56,7 @@ const PROMPT_TABS: Array<{
   { id: 'universal', label: 'Universal', fileName: (stage) => `${stage}-universal.md` },
 ]
 
-const fieldClassName =
-  'mt-5 h-9 w-full max-w-md rounded-md border border-zinc-800 bg-[#0d0d0f] px-3 font-mono text-xs text-zinc-300 outline-none placeholder:text-zinc-600 focus:border-zinc-600'
+const fieldClassName = `mt-5 ${landingFieldClass}`
 
 export function PartnerIntegrationPage({
   kind,
@@ -88,9 +72,9 @@ export function PartnerIntegrationPage({
   const [mcpUrl, setMcpUrl] = useState(connector?.mcpUrl || guide.defaultUrl)
   const [authSecret, setAuthSecret] = useState('')
 
+  const appBaseUrl = useAppOrigin()
+
   const prompts = useMemo(() => {
-    const appBaseUrl =
-      typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'
     return buildIntegrationAiPrompts({
       kind: guide.kind,
       label: label || guide.label,
@@ -102,6 +86,7 @@ export function PartnerIntegrationPage({
       connected: Boolean(connector),
     })
   }, [
+    appBaseUrl,
     connector,
     guide.defaultUrl,
     guide.kind,
@@ -260,7 +245,7 @@ export function PartnerIntegrationPage({
             type="button"
             disabled={isPending}
             onClick={() => handleToggle(!connector.enabled)}
-            className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-200 hover:border-zinc-600"
+            className={landingButton.secondary}
           >
             {connector.enabled ? 'Disable' : 'Enable'}
           </button>
@@ -268,7 +253,7 @@ export function PartnerIntegrationPage({
             type="button"
             disabled={isPending}
             onClick={handleDelete}
-            className="rounded-lg border border-zinc-800 px-3 py-1.5 text-xs text-rose-400 hover:border-rose-500/40"
+            className={landingButton.danger}
           >
             <span className="inline-flex items-center gap-1">
               <Trash2 className="h-3 w-3" />
@@ -278,7 +263,7 @@ export function PartnerIntegrationPage({
           <button
             type="button"
             onClick={() => openMessages(NEW_PARTNER_CHAT)}
-            className="rounded-lg border border-zinc-800 bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-900"
+            className={landingButton.light}
           >
             Open assistant
           </button>
@@ -295,7 +280,7 @@ export function PartnerIntegrationPage({
             type="button"
             disabled={isPending || !mcpUrl.trim()}
             onClick={handleCreate}
-            className="rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-900 disabled:opacity-40"
+            className={landingButton.primary}
           >
             {isPending ? 'Connecting…' : `Connect ${guide.label}`}
           </button>
@@ -314,48 +299,25 @@ export function PartnerIntegrationPage({
   ]
 
   return (
-    <PageViewport scrollable>
-      <DevToolLandingPage
-        header={
-          <div className="flex items-center justify-between gap-3 border-b border-zinc-800/50 px-6 py-4 md:px-12">
-            <Link
-              href="/integrations"
-              className="inline-flex items-center gap-2 text-sm text-zinc-400 transition-colors hover:text-zinc-100"
-            >
-              All partners
-            </Link>
-            <p className="text-sm font-medium text-zinc-200">{guide.label}</p>
-            <button
-              type="button"
-              onClick={() => openMessages(NEW_PARTNER_CHAT)}
-              className="inline-flex items-center gap-2 text-sm text-zinc-400 transition-colors hover:text-zinc-100"
-            >
-              Assistant
-            </button>
-          </div>
-        }
-        badge={`${guide.label} integration`}
-        heroTitle="Zero-config previews."
-        heroDescription={guide.zeroConfigBody}
-        walkthroughLabel="Walkthrough"
-        explanations={{
-          1: guide.walkthrough.install,
-          2: guide.walkthrough.connect,
-          3: guide.walkthrough.test,
-        }}
-        walkthroughLines={[1, 2, 3]}
-        promptTabsByStep={promptTabsByStep}
-        defaultPromptTab="cursor"
-        defaultWalkthroughLine={1}
-        featuresTitle="Engineered for constraints."
-        featuresDescription={guide.constraintsBody}
-        features={features}
-      />
-      {setupLinksFor(guide.kind) ? (
-        <div className="mx-auto w-full max-w-3xl px-6 pb-10 md:px-12">
-          <SetupLinks links={setupLinksFor(guide.kind)?.links ?? []} note={setupLinksFor(guide.kind)?.note} />
-        </div>
-      ) : null}
-    </PageViewport>
+    <IntegrationLanding
+      label={guide.label}
+      backLabel="All partners"
+      headerAction={
+        <button type="button" onClick={() => openMessages(NEW_PARTNER_CHAT)} className={landingHeaderAction}>
+          Assistant
+        </button>
+      }
+      badge={`${guide.label} integration`}
+      heroDescription={guide.zeroConfigBody}
+      explanations={{
+        1: guide.walkthrough.install,
+        2: guide.walkthrough.connect,
+        3: guide.walkthrough.test,
+      }}
+      promptTabsByStep={promptTabsByStep}
+      featuresDescription={guide.constraintsBody}
+      features={features}
+      setup={setupLinksFor(guide.kind)}
+    />
   )
 }

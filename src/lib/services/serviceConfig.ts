@@ -1,4 +1,5 @@
 import 'server-only'
+import { agentVisibleTo } from '@/lib/agents/agentVisibility'
 import { WebServiceKind, type Prisma } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
 import { LOOK_KEYS, canRunService, isAssistantService, type AssistantService } from '@/lib/agents/assistantServices'
@@ -77,8 +78,8 @@ export async function getBusinessServices(workspaceId: string): Promise<Business
   const agentIds = [...new Set(rows.map((row) => linkedAgentId(row.config)).filter((id): id is string => Boolean(id)))]
   const agents = agentIds.length
     ? await prismaClient.liveKitAgent.findMany({
-        // Only the business owner's assistants (or classic unowned ones) can run its services.
-        where: { id: { in: agentIds }, OR: [{ userId: workspace?.userId ?? '' }, { userId: null }] },
+        // Only the business owner's assistants (or classic unowned ones linked to their business).
+        where: { id: { in: agentIds }, ...agentVisibleTo(workspace?.userId ?? '') },
         select: ASSISTANT_SELECT,
       })
     : []

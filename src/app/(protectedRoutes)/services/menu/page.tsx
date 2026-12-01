@@ -1,5 +1,6 @@
-import { SiteEditorPage } from '../publish/_components/SiteEditorPage'
+import { redirect } from 'next/navigation'
 
-export default function MenuPage() {
-  return <SiteEditorPage editor="menu" title="Menu" />
+/** Moved: this part of the business brain now lives under AI Agents → Brain. */
+export default function MovedMenuPage() {
+  redirect('/ai-agents/brain/menu')
 }

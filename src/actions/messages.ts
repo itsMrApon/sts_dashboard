@@ -8,6 +8,7 @@ import { deleteDraft } from '@/lib/messages/drafts'
 import { emailSourceFor } from '@/lib/email/sendEmail'
 import {
   createAssistantChat,
+  deleteAssistantChat,
   emailableLeads,
   saveAssistantTurn,
   listInbox,
@@ -15,6 +16,7 @@ import {
   sendInboxReply,
   sendLeadEmail,
   setThreadAiPaused,
+  setThreadState,
   type InboxThread,
   type ThreadDetail,
 } from '@/lib/messages/inbox'
@@ -161,4 +163,39 @@ export async function saveAssistantTurnAction(input: { id: string; ask?: string;
   }
   const thread = await loadThread(userId, input.id)
   return thread ? { ok: true, data: thread } : { ok: false, error: 'Saved, but the conversation could not be reloaded.' }
+}
+
+/** Pin, archive (or unarchive) a conversation, or rename one of your own AI chats. */
+export async function setThreadStateAction(input: {
+  id: string
+  pinned?: boolean
+  archived?: boolean
+  title?: string | null
+}): Promise<Result<null>> {
+  const userId = await currentUserId()
+  if (!userId) return { ok: false, error: 'Sign in again.' }
+  if (typeof input.id !== 'string' || !input.id || input.id.length > 160) return { ok: false, error: 'That conversation is gone.' }
+  if (input.title !== undefined && input.title !== null && typeof input.title !== 'string') return { ok: false, error: 'Give the chat a name.' }
+  try {
+    await setThreadState(userId, input.id, {
+      pinned: typeof input.pinned === 'boolean' ? input.pinned : undefined,
+      archived: typeof input.archived === 'boolean' ? input.archived : undefined,
+      title: input.title,
+    })
+    return { ok: true, data: null }
+  } catch (error) {
+    return { ok: false, error: message(error) }
+  }
+}
+
+/** Deletes one of your own AI chats for good. Customer conversations can only be archived. */
+export async function deleteThreadAction(input: { id: string }): Promise<Result<null>> {
+  const userId = await currentUserId()
+  if (!userId) return { ok: false, error: 'Sign in again.' }
+  try {
+    await deleteAssistantChat(userId, input.id)
+    return { ok: true, data: null }
+  } catch (error) {
+    return { ok: false, error: message(error) }
+  }
 }

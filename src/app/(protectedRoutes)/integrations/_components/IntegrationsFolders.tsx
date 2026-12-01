@@ -2,12 +2,14 @@
 
 import Link from 'next/link'
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, FileUp } from 'lucide-react'
+import { FileUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import Riffle from '@/components/ui/hairline-riffle'
 import { PageViewport } from '@/components/ReusableComponent/PageViewport'
 import { ConnectAgentButton } from '@/components/agent/ConnectAgentButton'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { MenuVertical } from '@/components/ui/menu-vertical'
+import { LEAD_APP_INFO, LEAD_APP_KINDS, type LeadAppKind } from '@/lib/leads/import/leadAppInfo'
 import { PARTNER_PRESETS } from '@/lib/partners/partnerPresets'
 import { normalizePartnerKind } from '@/lib/tenants/tenantServices'
 import { PartnerLogo } from './PartnerLogos'
@@ -22,6 +24,8 @@ type Props = {
   /** The creator's Twilio number is answered by their Voice AI. */
   phoneNumber?: string | null
   leadSources?: { fathomOk: boolean; googleOk: boolean; gcalLinked: boolean; serperOk: boolean }
+  /** The creator's own Twenty, listmonk and Mautic, by address when connected. */
+  leadApps?: Record<LeadAppKind, string | null>
   /** Platform owners only: the trigger.dev project that runs everyone's background jobs. */
   triggerDev?: { connected: boolean } | null
   /** The creator's WhatsApp number when connected ("Connected" when Kapso gave no number). */
@@ -29,6 +33,9 @@ type Props = {
   instagram?: string | null
   email?: string | null
 }
+
+/** The app's purple (the active nav tile), for the menu's hover arrow and label. */
+const MENU_ACCENT = '#a76ef6'
 
 type Item = { title: string; description: string; href: string; status: string | null; logo: ReactNode }
 /** `counted: false` for a folder with nothing to connect (Imports): no "0 of 1 connected". */
@@ -50,6 +57,7 @@ export function IntegrationsFolders({
   telegramLinked = false,
   phoneNumber = null,
   leadSources,
+  leadApps,
   triggerDev = null,
   whatsApp = null,
   instagram = null,
@@ -85,6 +93,13 @@ export function IntegrationsFolders({
         { title: 'Fathom', description: 'Recorded calls and their summaries come in as leads', href: '/integrations/fathom', status: leadSources?.fathomOk ? 'Connected' : null, logo: <PartnerLogo kind="fathom" /> },
         { title: 'Google OAuth', description: 'Link Google Calendar and schedule Meet calls with leads', href: '/integrations/google', status: leadSources?.gcalLinked ? 'Calendar linked' : leadSources?.googleOk ? 'Saved' : null, logo: <PartnerLogo kind="google" /> },
         { title: 'Serper', description: 'Find businesses on Google Maps for your outreach', href: '/integrations/serper', status: leadSources?.serperOk ? 'Connected' : null, logo: <PartnerLogo kind="serper" /> },
+        ...LEAD_APP_KINDS.map((kind) => ({
+          title: LEAD_APP_INFO[kind].label,
+          description: LEAD_APP_INFO[kind].description,
+          href: `/integrations/${kind}`,
+          status: leadApps?.[kind] ? 'Connected' : null,
+          logo: <PartnerLogo kind={kind} />,
+        })),
       ],
     },
     {
@@ -93,7 +108,7 @@ export function IntegrationsFolders({
       hint: 'leads in from a file or another app',
       counted: false,
       items: [
-        { title: 'Lead imports', description: 'CSV, Sellbird and n8n webhooks bring leads in. Export is on the lead list', href: '/lead', status: null, logo: <FileUp className="text-violet-500" aria-hidden /> },
+        { title: 'Lead apps', description: 'Import from CSV, Sellbird, Drive, n8n, Twenty, listmonk and Mautic. Export is on the lead list', href: '/lead/apps', status: null, logo: <FileUp className="text-violet-500" aria-hidden /> },
       ],
     },
     {
@@ -146,6 +161,7 @@ export function IntegrationsFolders({
         <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain pb-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="flex w-full max-w-xl flex-col items-center">
             <Riffle
+              pageKeys
               aria-label="Integrations, as folders. Hover or use the arrow keys to pull one, then click or press Enter to open it."
               labels={folders.map((f) => f.label)}
               className="text-foreground w-full max-w-[min(28rem,50dvh)]"
@@ -208,32 +224,32 @@ export function IntegrationsFolders({
       </div>
 
       <Dialog open={Boolean(openFolder)} onOpenChange={(next) => !next && setOpen(null)}>
-        <DialogContent className="gap-4 sm:max-w-lg">
+        <DialogContent className="gap-5 border-0 sm:max-w-lg">
           {openFolder ? (
             <>
               <DialogHeader>
                 <DialogTitle>{openFolder.label}</DialogTitle>
                 <DialogDescription>{openFolder.note ?? `${openFolder.hint[0].toUpperCase()}${openFolder.hint.slice(1)}.`}</DialogDescription>
               </DialogHeader>
-              <ul className="divide-border -mx-1 max-h-[60dvh] divide-y overflow-y-auto">
-                {openFolder.items.map((item) => (
-                  <li key={item.href}>
-                    <Link href={item.href} className="hover:bg-muted flex items-center gap-3 rounded-md px-1 py-2.5">
-                      <span className="grid size-9 flex-none place-items-center rounded-md border border-border [&_svg]:size-5">{item.logo}</span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2 text-sm font-medium">
-                          {item.title}
-                          {item.status ? (
-                            <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-500">{item.status}</span>
-                          ) : null}
-                        </span>
-                        <span className="text-muted-foreground block truncate text-xs">{item.description}</span>
+              {/* Big names that slide right with an arrow on hover; a green dot marks what's connected. */}
+              {/* px-0: the hidden arrow sits just left of the labels, so they line up with the title. */}
+              <div className="max-h-[60dvh] overflow-x-hidden overflow-y-auto py-1">
+                <MenuVertical
+                  color={MENU_ACCENT}
+                  className="gap-3 px-0"
+                  labelClassName="text-2xl font-semibold tracking-tight sm:text-3xl"
+                  menuItems={openFolder.items.map((item) => ({
+                    label: item.title,
+                    href: item.href,
+                    meta: item.status ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-500">
+                        <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden />
+                        {item.status}
                       </span>
-                      <ChevronRight className="text-muted-foreground size-4 flex-none" aria-hidden />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+                    ) : null,
+                  }))}
+                />
+              </div>
             </>
           ) : null}
         </DialogContent>

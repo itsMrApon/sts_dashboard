@@ -32,6 +32,11 @@ export type HairlineOptions = {
   labels?: readonly string[];
   /** sts-ai: a click, Enter or Space on a pulled card; `card` is its number, 1 at the front. */
   onPick?: (card: number) => void;
+  /**
+   * sts-ai: the arrow keys, Enter and Escape work from anywhere on the page, not only while the tray
+   * has focus (for a page that is the tray). Typing in a field, menus and open dialogs are left alone.
+   */
+  pageKeys?: boolean;
 };
 
 export type Figure = {

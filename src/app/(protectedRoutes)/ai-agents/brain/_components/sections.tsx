@@ -20,7 +20,7 @@ import {
 } from '@/lib/business/siteContent'
 import type { SectionProps } from './BusinessConfigurator'
 import type { LiveSession } from '@/lib/business/businessOffers'
-import { LiveSessionList } from '../../live/_components/LiveSessionList'
+import { LiveSessionList } from './LiveSessionList'
 
 // Sits inside the editor's section card, so it's a lighter inner panel.
 const CARD = 'space-y-4 rounded-xl border border-border/70 bg-muted/20 p-4'

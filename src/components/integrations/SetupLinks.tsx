@@ -1,4 +1,5 @@
 import { ExternalLink } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import type { SetupLink } from '@/lib/email/smtpProviders'
 
 /**
@@ -9,14 +10,17 @@ export function SetupLinks({
   title = 'Where to get it',
   links,
   note,
+  className,
 }: {
   title?: string
+  /** Replaces the default bordered card look, e.g. a borderless box on a dark partner page. */
+  className?: string
   links: (SetupLink & { detail?: string })[]
   note?: string
 }) {
   if (links.length === 0) return null
   return (
-    <section className="rounded-xl border bg-card p-4 text-sm">
+    <section className={cn('rounded-xl border bg-card p-4 text-sm', className && 'border-0', className)}>
       <h2 className="mb-2 font-medium">{title}</h2>
       <ol className="space-y-1.5">
         {links.map((link, index) => (

@@ -47,6 +47,24 @@ export const SETUP_LINKS: Record<string, { links: IntegrationSetupLink[]; note?:
       { label: 'Turn on the Google Drive API', href: 'https://console.cloud.google.com/apis/library/drive.googleapis.com', detail: 'for files visitors upload in chat' },
     ],
   },
+  twenty: {
+    links: [
+      { label: 'Run Twenty on your server', href: 'https://twenty.com/developers', detail: 'Docker, self-hosted' },
+      { label: 'Make an API key', href: 'https://docs.twenty.com/developers/extend/api', detail: 'Settings → APIs & Webhooks' },
+    ],
+  },
+  listmonk: {
+    links: [
+      { label: 'Run listmonk on your server', href: 'https://listmonk.app/docs/installation/', detail: 'Docker, self-hosted' },
+      { label: 'Make an API user', href: 'https://listmonk.app/docs/apis/apis/', detail: 'Admin → Users → type API' },
+    ],
+  },
+  mautic: {
+    links: [
+      { label: 'Run Mautic on your server', href: 'https://docs.mautic.org/en/5.x/', detail: 'Docker, self-hosted' },
+      { label: 'Turn on the API and basic auth', href: 'https://developer.mautic.org/', detail: 'Settings → Configuration → API Settings' },
+    ],
+  },
   serper: {
     links: [
       { label: 'Sign up for Serper', href: 'https://serper.dev/signup', detail: '2,500 free searches' },

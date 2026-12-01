@@ -40,7 +40,7 @@ export async function saveAgentEngineSettings(
     if (!result.ok) return result
     revalidateTag('livekit-agents')
     revalidatePath('/settings')
-    revalidatePath('/ai-agents')
+    revalidatePath('/ai-agents', 'layout')
     revalidatePath('/ai-agents/config')
     return { ok: true, engine: result.engine, agentsUpdated: result.agentsUpdated }
   } catch (error) {

@@ -51,7 +51,7 @@ export function cleanAssistantBehaviour(service: AssistantService, raw: unknown)
 
 export function revalidateAssistants() {
   revalidateTag('livekit-agents')
-  revalidatePath('/ai-agents')
+  revalidatePath('/ai-agents', 'layout')
   revalidatePath('/services', 'layout')
 }
 

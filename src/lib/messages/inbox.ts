@@ -41,6 +41,12 @@ export type InboxThread = {
   lead: InboxLead | null
   /** Where the conversation happened, e.g. the project an offer chat belongs to. */
   context: string | null
+  /** Pinned to the top of the list. */
+  pinned: boolean
+  /** Archived and nothing newer since: hidden from the main list (Archived filter only). */
+  archived: boolean
+  /** The creator's own AI chat (a partner chat): they can rename and delete it. Customer threads only archive. */
+  mine: boolean
 }
 
 export type InboxMessage = {
@@ -123,7 +129,7 @@ async function ownedConversations(userId: string, filter: { id?: string; externa
     },
     orderBy: { updatedAt: 'desc' },
     take: filter.id ? 1 : THREAD_LIMIT,
-    select: { id: true, externalId: true, messages: true, aiPausedAt: true, updatedAt: true },
+    select: { id: true, externalId: true, messages: true, aiPausedAt: true, updatedAt: true, title: true, pinnedAt: true, archivedAt: true },
   })
 }
 
@@ -138,6 +144,12 @@ function toInboxMessages(stored: StoredMessage[], prefix = '', mine = false): In
     subject: m.subject,
     at: m.timestamp ?? null,
   }))
+}
+
+/** Archived stays archived until a message newer than the archiving arrives (it comes back, like email). */
+function isArchived(archivedAt: Date | null | undefined, lastAt: string | null) {
+  if (!archivedAt) return false
+  return !lastAt || new Date(lastAt).getTime() <= archivedAt.getTime()
 }
 
 function summarize(messages: InboxMessage[]) {
@@ -177,7 +189,7 @@ function describeConversation(c: Conversation, index: LeadIndex, contacts: Await
     lead = index.byEmail.get(key.toLowerCase()) ?? null
   } else if (source === 'assistant') {
     const firstAsk = readStoredMessages(c.messages).find((m) => m.role === 'user')?.content.trim()
-    title = firstAsk ? firstAsk.replace(/\s+/g, ' ').slice(0, 48) : 'New chat'
+    title = c.title?.trim() || (firstAsk ? firstAsk.replace(/\s+/g, ' ').slice(0, 48) : 'New chat')
   } else if (source === 'offer') {
     const [, slug = '', contactId = ''] = c.externalId.split(':')
     const contact = contacts.get(contactId)
@@ -196,13 +208,15 @@ function describeConversation(c: Conversation, index: LeadIndex, contacts: Await
     source,
     title: lead?.name ?? title,
     ...summary,
-    // A new partner chat has no messages yet but still shows in the list.
-    ...(source === 'assistant'
-      ? { preview: summary.preview || 'Ask your apps with /n8n, /medusa…', lastAt: summary.lastAt ?? c.updatedAt.toISOString(), needsReply: false }
-      : {}),
+    // A partner chat never waits on a customer. One with no messages yet has no preview, so the list
+    // skips it: a chat is only kept once its first message is sent.
+    ...(source === 'assistant' ? { needsReply: false } : {}),
     aiPaused: Boolean(c.aiPausedAt),
     lead,
     context,
+    pinned: Boolean(c.pinnedAt),
+    archived: isArchived(c.archivedAt, summary.lastAt),
+    mine: source === 'assistant',
   }
 }
 
@@ -304,6 +318,9 @@ async function instagramThreads(userId: string, index: LeadIndex, conversations:
       aiPaused: false,
       lead,
       context: null,
+      pinned: Boolean(entry.conversation?.pinnedAt),
+      archived: isArchived(entry.conversation?.archivedAt, summary.lastAt),
+      mine: false,
     }
     return { thread, messages }
   })
@@ -559,6 +576,65 @@ export async function createAssistantChat(userId: string): Promise<{ threadId: s
     messages: [],
   })
   return { threadId: conversation.id }
+}
+
+/* ------------------------------------------------------------ list state */
+
+/**
+ * The stored conversation behind a thread id, for pin / archive / rename. An Instagram thread with
+ * only comments has none yet, so one is made (empty) to hold its state.
+ */
+async function conversationForState(userId: string, threadId: string) {
+  if (threadId.startsWith('ig:')) {
+    const senderId = threadId.slice(3)
+    if (!/^[0-9A-Za-z_-]{1,64}$/.test(senderId)) return null
+    const [existing] = await ownedConversations(userId, { externalIds: [`instagram:${senderId}`] })
+    if (existing) return existing
+    const business = await getCreatorBusiness(userId)
+    if (!business) return null
+    const created = await appendToConversation({ roomName: business.roomName, userId, externalId: `instagram:${senderId}`, messages: [] })
+    const [fresh] = await ownedConversations(userId, { id: created.id })
+    return fresh ?? null
+  }
+  if (threadId.startsWith('offer:')) {
+    const [found] = await ownedConversations(userId, { externalIds: [threadId.slice(0, 128)] })
+    return found ?? null
+  }
+  if (!isUuid(threadId)) return null
+  const [found] = await ownedConversations(userId, { id: threadId })
+  return found ?? null
+}
+
+/** Pin, archive (or bring back) a thread, or rename one of the creator's own AI chats. */
+export async function setThreadState(
+  userId: string,
+  threadId: string,
+  input: { pinned?: boolean; archived?: boolean; title?: string | null },
+) {
+  const conversation = await conversationForState(userId, threadId)
+  if (!conversation) throw new Error('That conversation is gone.')
+  const data: { pinnedAt?: Date | null; archivedAt?: Date | null; title?: string | null } = {}
+  if (input.pinned !== undefined) data.pinnedAt = input.pinned ? new Date() : null
+  if (input.archived !== undefined) {
+    data.archivedAt = input.archived ? new Date() : null
+    // An archived chat leaves the pinned group too.
+    if (input.archived) data.pinnedAt = null
+  }
+  if (input.title !== undefined) {
+    if (!conversation.externalId.startsWith('assistant:')) throw new Error('Only your own chats can be renamed.')
+    data.title = input.title?.replace(/\s+/g, ' ').trim().slice(0, 120) || null
+  }
+  // updatedAt is left alone: pinning or archiving is not activity and must not reorder the list.
+  await prismaClient.messageConversation.update({ where: { id: conversation.id }, data: { ...data, updatedAt: conversation.updatedAt } })
+}
+
+/** Deletes one of the creator's own AI chats. Customer conversations are never deleted, only archived. */
+export async function deleteAssistantChat(userId: string, threadId: string) {
+  if (!isUuid(threadId)) throw new Error('That conversation is gone.')
+  const [conversation] = await ownedConversations(userId, { id: threadId })
+  if (!conversation) return
+  if (!conversation.externalId.startsWith('assistant:')) throw new Error('Customer conversations can be archived, not deleted.')
+  await prismaClient.messageConversation.delete({ where: { id: conversation.id } })
 }
 
 /** Saves one turn of a partner chat: what the creator asked (if anything) and the assistant's answer. */

@@ -1,18 +1,12 @@
 'use client'
 import { User } from '.prisma/client'
 import React from 'react'
-import dynamic from 'next/dynamic'
 import { usePathname } from 'next/navigation'
-import PurpleIcon from '../PurpleIcon'
 import STS2 from '@/icons/sts-2'
 import { cn } from '@/lib/utils'
 import { MessagesButton } from '@/components/messages/MessagesButton'
+import { NotificationCenter } from '@/components/notifications/NotificationCenter'
 
-// Creators without a plan: the STS logo pops up Subscribe (loaded only for them).
-const HeaderSubscription = dynamic(
-  () => import('./HeaderSubscription').then((m) => m.default),
-  { ssr: false, loading: () => <div className="h-[33px] w-[65px] rounded-md bg-muted animate-pulse" /> }
-)
 
 type Props = {
   user: User
@@ -20,9 +14,10 @@ type Props = {
 
 const Header = ({ user }: Props) => {
   const pathname = usePathname()
-  // /home draws its cubes background behind the header, so the header is see-through there and
-  // scrolls away with the page (a clear sticky bar would sit on top of the hero text).
-  const overHero = pathname === '/home'
+  // /home (cubes), /projects (the full-bleed carousel) and the questions pages (the project's graded
+  // cover) draw their background behind the header, so the header is see-through there and scrolls
+  // away with the page (a clear sticky bar would sit on top of the hero text).
+  const overHero = pathname === '/home' || /^\/projects(\/questions|\/[^/]+\/questions)?$/.test(pathname)
   return (
     <div
       className={cn(
@@ -35,15 +30,8 @@ const Header = ({ user }: Props) => {
         </div>
         {/* create todo and create a booking button */}
         <div className="flex gap-3 md:gap-6 items-center">
-          {user.subscription ? (
-            <PurpleIcon className="hidden sm:flex">
-              <STS2 className="w-8 h-8" />
-            </PurpleIcon>
-          ) : (
-            <HeaderSubscription>
-              <STS2 className="w-8 h-8" />
-            </HeaderSubscription>
-          )}
+          {/* The STS logo is every creator's notification centre (and Subscribe on the free plan). */}
+          <NotificationCenter logo={<STS2 className="w-8 h-8" />} subscribed={Boolean(user.subscription)} />
           {/* Every conversation (WhatsApp, Instagram, website, projects, email) opens from here. */}
           <MessagesButton />
 

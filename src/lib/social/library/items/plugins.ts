@@ -405,6 +405,6 @@ export const PLUGIN_ITEMS: SocialItem[] = [
       'Define the ideal customer from the brain.',
       'Run a small batch (25) and review every email before sending.',
     ],
-    output: 'A reviewed outreach batch; leads can be imported into sts-ai (Lead → Intel → Sellbird).',
+    output: 'A reviewed outreach batch; leads can be imported into sts-ai (Lead → Apps → Sellbird).',
   },
 ]

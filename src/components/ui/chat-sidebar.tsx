@@ -149,6 +149,10 @@ export interface ChatThread {
   status?: ThreadStatus
   /** Project the thread belongs to, if any. */
   projectId?: string
+  /** False hides Rename for this row even when `onRename` is set. */
+  renamable?: boolean
+  /** False hides Delete for this row even when `onDelete` is set. */
+  deletable?: boolean
 }
 
 interface GroupThreadsOptions {
@@ -2197,8 +2201,8 @@ export function ChatSidebar({
       href={getHref?.(thread)}
       onSelect={() => select(thread.id)}
       highlight={highlight}
-      onRename={onRename ? (title) => onRename(thread.id, title) : undefined}
-      onDelete={onDelete ? () => remove(thread) : undefined}
+      onRename={onRename && thread.renamable !== false ? (title) => onRename(thread.id, title) : undefined}
+      onDelete={onDelete && thread.deletable !== false ? () => remove(thread) : undefined}
       onPinChange={onPinChange ? (pinned) => onPinChange(thread.id, pinned) : undefined}
       onShare={onShare ? () => onShare(thread.id) : undefined}
       menuItems={renderMenuItems?.(thread)}

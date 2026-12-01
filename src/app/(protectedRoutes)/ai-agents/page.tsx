@@ -1,102 +1,53 @@
-import { cookies } from 'next/headers'
-import { getAssistantServiceSettings, listAssistants } from '@/actions/assistants'
-import { getAgentEngineSettings } from '@/actions/agentEngine'
-import { PageViewport } from '@/components/ReusableComponent/PageViewport'
-import { ASSISTANT_SERVICE_META, LOOK_KEYS, isAssistantService, type AssistantService } from '@/lib/agents/assistantServices'
-import { describeEngine, engineSpeaksBangla } from '@/lib/agents/engineOptions'
-import { getBusinessServices } from '@/lib/services/serviceConfig'
-import { canSendEmail } from '@/lib/email/sendEmail'
-import { sanitizeChatConfig, sanitizeFormConfig, sanitizeSpeakConfig } from '@/lib/services/types'
-import { getOrCreateBusinessWizard } from '@/lib/wizard/wizardRepo'
-import { getFirstAgentBuild } from '@/lib/onboarding/firstAgent'
+import { redirect } from 'next/navigation'
+import { describeEngine } from '@/lib/agents/engineOptions'
+import { getEngineForUser } from '@/lib/agents/engineSettings'
 import { loadServicesContext } from '../services/_lib/servicesContext'
-import { RAIL_COOKIE } from './_components/railCookie'
-import { AssistantWorkspace, type AssistantBehaviour } from './_components/AssistantWorkspace'
-import { FirstAgentsBuilding } from './_components/FirstAgentsBuilding'
+import { loadBrainSummary } from './brain/_lib/loadBrainSummary'
+import { AgentsFolders } from './_components/AgentsFolders'
 
-type Props = { searchParams: Promise<{ assistant?: string; new?: string; list?: string }> }
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> }
 
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
-}
+/** The old single page took ?assistant, ?new and ?list: those links now open Assistants. */
+const ASSISTANT_PARAMS = ['assistant', 'new', 'list'] as const
 
-/** Drops a service's look keys: behaviour drafts never carry colours or the orb. */
-function behaviourOnly(service: 'chat' | 'voice' | 'form', config: Record<string, unknown>) {
-  const look: readonly string[] = LOOK_KEYS[service]
-  return Object.fromEntries(Object.entries(config).filter(([key]) => !look.includes(key)))
-}
-
-/**
- * AI Agents: your assistants, one per service (Chat, Voice, Form, Tour). Each holds its prompt and
- * its service's behaviour; /services keeps only the looks, switch and website code.
- */
+/** AI Agents home: three folders, Config (the engine), Assistants (who talks) and Brain (what they know). */
 export default async function AiAgentsPage({ searchParams }: Props) {
-  const [{ business, user }, params, cookieStore] = await Promise.all([loadServicesContext(), searchParams, cookies()])
-  // The assistants rail starts collapsed (more room for the editor) until someone opens it.
-  const railCollapsed = cookieStore.get(RAIL_COOKIE)?.value !== 'open'
-  const [assistants, engineResult, services] = await Promise.all([
-    listAssistants(),
-    getAgentEngineSettings(),
-    getBusinessServices(business.workspaceId),
-  ])
-  const engineView = engineResult.ok
-    ? { engine: engineResult.engine, source: engineResult.source, voiceLabel: engineResult.voiceLabel }
-    : null
-  const engineSummary = engineView ? describeEngine(engineView.engine, engineView.voiceLabel) : null
-
-  const newService: AssistantService | 'pick' | null = isAssistantService(params.new)
-    ? params.new
-    : params.new !== undefined || assistants.length === 0
-      ? 'pick'
-      : null
-  // ?list (phones: Back) shows the list instead of opening the first assistant.
-  const selected = newService || params.list !== undefined ? null : (assistants.find((assistant) => assistant.id === params.assistant) ?? assistants[0] ?? null)
-
-  // The selected assistant's behaviour for each service it can run. It starts from what the live
-  // service uses (so a new assistant isn't blank) and its own saved settings win.
-  let behaviour: AssistantBehaviour | null = null
-  if (selected) {
-    const stored = await getAssistantServiceSettings(selected.id)
-    const own = stored.ok ? stored.settings : {}
-    behaviour = {
-      chat: sanitizeChatConfig({ ...services.chat.config, ...behaviourOnly('chat', record(own.chat)) }),
-      voice: sanitizeSpeakConfig({ ...services.speak.config, ...behaviourOnly('voice', record(own.voice)) }),
-      form: sanitizeFormConfig({ ...services.form.config, ...behaviourOnly('form', record(own.form)) }),
+  const params = await searchParams
+  if (ASSISTANT_PARAMS.some((key) => key in params)) {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) {
+      for (const item of Array.isArray(value) ? value : [value ?? '']) query.append(key, item)
     }
+    redirect(`/ai-agents/assistants?${query.toString()}`)
   }
-  // Tour content belongs to the business tour; only a Tour-capable assistant edits it.
-  const tour = selected && (selected.service === 'tour' || selected.service === null) ? await getOrCreateBusinessWizard(business) : null
-  // Setup's assistants build in the background; say so while they do, or the list looks short.
-  const firstBuild = getFirstAgentBuild(user.id)
-  const building = firstBuild?.status === 'building' ? firstBuild.services.map((id) => ASSISTANT_SERVICE_META[id].noun) : null
+
+  const { user } = await loadServicesContext()
+  const [engineView, brain] = await Promise.all([getEngineForUser(user.id), loadBrainSummary()])
+  const engine = describeEngine(engineView.engine, engineView.voiceLabel)
+
+  const filledParts = [
+    brain.menu.items > 0,
+    brain.docs.count > 0,
+    brain.links.platforms.length > 0,
+    brain.live.shown > 0,
+    brain.contact.ready,
+    brain.reviews.approved > 0,
+  ].filter(Boolean).length
+  const assistantCount = brain.assistants.length
 
   return (
-    // Pull the workspace up into the layout's top padding and keep a small bottom gap: the list
-    // and editor scroll inside it, so the extra page padding was just empty bands.
-    <PageViewport bottomPad={16} className="flex min-h-0 w-full flex-col overflow-hidden md:-mt-6">
-      {building ? <FirstAgentsBuilding labels={building} /> : null}
-      <AssistantWorkspace
-        key={selected?.id ?? `new-${newService}`}
-        roomName={business.roomName}
-        businessName={business.name}
-        assistants={assistants}
-        selected={selected}
-        behaviour={behaviour}
-        tour={tour}
-        tourAssistantId={services.tour.agent?.id ?? null}
-        newService={newService}
-        engine={
-          engineSummary
-            ? { llm: engineSummary.llm, llmProvider: engineSummary.llmProvider, voice: engineSummary.voice, voiceProvider: engineSummary.voiceProvider, stt: engineSummary.stt }
-            : null
-        }
-        railCollapsed={railCollapsed}
-        autoSelected={Boolean(selected) && selected?.id !== params.assistant}
-        voiceLabel={engineSummary ? `${engineSummary.voice} · ${engineSummary.voiceProvider}` : 'Default voice'}
-        voiceSpeaksBangla={engineView ? engineSpeaksBangla(engineView.engine) : false}
-        ownerEmail={user.email ?? ''}
-        emailReady={await canSendEmail(user.id)}
-      />
-    </PageViewport>
+    <AgentsFolders
+      status={{
+        config: {
+          on: engineView.source === 'settings',
+          label: `${engine.llm}${engineView.source === 'settings' ? '' : ' (default)'}`,
+        },
+        assistants: {
+          on: assistantCount > 0,
+          label: assistantCount > 0 ? `${assistantCount} assistant${assistantCount === 1 ? '' : 's'}` : 'None yet',
+        },
+        brain: { on: filledParts > 0, label: `${filledParts} of 6 parts filled` },
+      }}
+    />
   )
 }

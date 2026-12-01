@@ -82,16 +82,21 @@ const getLiveKitAgentsCached = unstable_cache(
   { revalidate: 30, tags: ['livekit-agents'] },
 );
 
-/** Agents the signed-in user owns, plus legacy unowned agents (claimed on first edit). */
+/** Agents the signed-in user owns, plus legacy unowned agents linked to their business. */
 export const getLiveKitAgents = async () => {
   try {
     const userId = await currentUserId();
     if (!userId) {
       return { success: false, status: 401, error: 'UNAUTHENTICATED', data: [] as LiveKitUiAgentConfig[] };
     }
-    const all = await getLiveKitAgentsCached();
+    const [all, linked] = await Promise.all([
+      getLiveKitAgentsCached(),
+      // Legacy unowned agents count only when linked to this creator's business (agentVisibility).
+      prismaClient.publishAgent.findMany({ where: { publishProfile: { userId } }, select: { agentId: true } }),
+    ]);
+    const linkedIds = new Set(linked.map((row) => row.agentId));
     const data: LiveKitUiAgentConfig[] = all
-      .filter((agent) => agent.ownerUserId === null || agent.ownerUserId === userId)
+      .filter((agent) => agent.ownerUserId === userId || (agent.ownerUserId === null && linkedIds.has(agent.id)))
       .map((agent) => mapToUiConfig(agent));
     return {
       success: true,

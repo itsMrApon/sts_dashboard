@@ -14,31 +14,25 @@ export type HubStatus = { label: string; on: boolean }
 /** The command that asks: connect the AI agent, set up the website, or both. */
 const SETUP_COMMAND = `npx --yes @sts-ai/cli@${STS_CLI_VERSION} init`
 
-export type ServiceKey = 'assistants' | 'chat' | 'speak' | 'form' | 'wizard' | 'menu' | 'docs' | 'links' | 'live' | 'contact'
+export type ServiceKey = 'chat' | 'speak' | 'form' | 'wizard'
 
-/** The folders, front of the tray first: the assistants that run the services, then each service. */
+/** The folders, front of the tray first: one per AI website service. */
 const FOLDERS: { key: ServiceKey; label: string; hint: string; href: string }[] = [
-  { key: 'assistants', label: 'AI assistants', hint: 'the AI that runs each service', href: '/ai-agents' },
   { key: 'chat', label: 'Chat AI', hint: 'text chat in your own chat box', href: '/services/chat' },
   { key: 'speak', label: 'Voice AI', hint: 'real-time voice calls with your AI', href: '/services/speak' },
   { key: 'form', label: 'Form', hint: 'callback and lead form, your design', href: '/services/form' },
   { key: 'wizard', label: 'Tour', hint: 'voice-guided tour of your website', href: '/services/wizard' },
-  { key: 'menu', label: 'Menu', hint: 'your products and services, with order links', href: '/services/menu' },
-  { key: 'docs', label: 'Docs', hint: 'forms and PDFs your customers need', href: '/services/docs' },
-  { key: 'links', label: 'Links', hint: 'your socials and a link-in-bio page', href: '/services/links' },
-  { key: 'live', label: 'Live', hint: 'upcoming webinars with a countdown', href: '/services/live' },
-  { key: 'contact', label: 'Contact', hint: 'call, WhatsApp, map, hours and badges', href: '/services/contact' },
 ]
 
 /**
- * /services: the same folder tray as /lead and /social, one folder per website service (plus the
- * AI assistants that run them), on a page that does not scroll, with Install over it.
+ * /services: the same folder tray as /lead and /social, one folder per AI website service,
+ * on a page that does not scroll, with Install over it.
  */
-export function ServicesFolders({ status }: { status: Record<Exclude<ServiceKey, 'assistants'>, HubStatus> }) {
+export function ServicesFolders({ status }: { status: Record<ServiceKey, HubStatus> }) {
   const router = useRouter()
   const [pulled, setPulled] = useState<ServiceKey | null>(null)
   const folder = FOLDERS.find((f) => f.key === pulled) ?? null
-  const statusOf = (key: ServiceKey): HubStatus | null => (key === 'assistants' ? null : status[key])
+  const statusOf = (key: ServiceKey): HubStatus | null => status[key]
 
   return (
     <PageViewport bottomPad={16}>
@@ -49,6 +43,7 @@ export function ServicesFolders({ status }: { status: Record<Exclude<ServiceKey,
         <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain pb-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="flex w-full max-w-xl flex-col items-center">
             <Riffle
+              pageKeys
               aria-label="Your website services, as folders. Hover or use the arrow keys to pull one, then click or press Enter to open it."
               labels={FOLDERS.map((f) => f.label)}
               className="text-foreground w-full max-w-[min(28rem,50dvh)]"

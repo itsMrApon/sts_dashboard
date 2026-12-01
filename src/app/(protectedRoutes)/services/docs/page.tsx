@@ -1,5 +1,6 @@
-import { SiteEditorPage } from '../publish/_components/SiteEditorPage'
+import { redirect } from 'next/navigation'
 
-export default function DocsPage() {
-  return <SiteEditorPage editor="docs" title="Docs" />
+/** Moved: this part of the business brain now lives under AI Agents → Brain. */
+export default function MovedDocsPage() {
+  redirect('/ai-agents/brain/docs')
 }

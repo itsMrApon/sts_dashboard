@@ -147,7 +147,34 @@ export function EmailLogo() {
   )
 }
 
+/** Plain marks for the self-hosted lead apps: their initials on a tile, not their logos. */
+function InitialsMark({ text, className, fontSize = 9 }: { text: string; className: string; fontSize?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <rect x="2" y="2" width="20" height="20" rx="5" fill="currentColor" />
+      <text x="12" y="12.5" textAnchor="middle" dominantBaseline="middle" fontSize={fontSize} fontWeight="700" fill="white" fontFamily="ui-sans-serif, system-ui">
+        {text}
+      </text>
+    </svg>
+  )
+}
+
+export function TwentyMark() {
+  return <InitialsMark text="20" className="text-zinc-700 dark:text-zinc-500" />
+}
+
+export function ListmonkMark() {
+  return <InitialsMark text="lm" className="text-sky-600" />
+}
+
+export function MauticMark() {
+  return <InitialsMark text="M" className="text-indigo-700" fontSize={11} />
+}
+
 const PARTNER_LOGOS: Record<string, ComponentType> = {
+  twenty: TwentyMark,
+  listmonk: ListmonkMark,
+  mautic: MauticMark,
   email: EmailLogo,
   trigger: TriggerDevLogo,
   instagram: InstagramLogo,

@@ -84,7 +84,7 @@ export function AssistantWorkspace(props: Props) {
         toast.success(`${assistant.name} deleted`)
         setToDelete(null)
         // Deleting the open assistant: go back to the list (the first one opens).
-        if (selected?.id === assistant.id) router.push('/ai-agents')
+        if (selected?.id === assistant.id) router.push('/ai-agents/assistants')
         router.refresh()
       }),
     )
@@ -102,9 +102,8 @@ export function AssistantWorkspace(props: Props) {
           activeId={newService ? null : (selected?.id ?? null)}
           initialCollapsed={props.railCollapsed}
           creating={Boolean(newService)}
-          onOpen={(assistant) => go(`/ai-agents?assistant=${assistant.id}`)}
-          onCreate={() => go('/ai-agents?new')}
-          onConfig={() => go('/ai-agents/config')}
+          onOpen={(assistant) => go(`/ai-agents/assistants?assistant=${assistant.id}`)}
+          onCreate={() => go('/ai-agents/assistants?new')}
           onDelete={setToDelete}
         />
       </aside>
@@ -113,7 +112,7 @@ export function AssistantWorkspace(props: Props) {
         {detailShown ? (
           <button
             type="button"
-            onClick={() => go('/ai-agents?list')}
+            onClick={() => go('/ai-agents/assistants?list')}
             className="mx-4 mt-3 inline-flex items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground md:hidden"
           >
             Assistants
@@ -211,7 +210,7 @@ function AssistantDetail({
     // Another agent runs this channel: open that agent.
     if (configKey.startsWith('assistant:')) {
       if (promptDirty && !window.confirm('You have unsaved changes to this prompt. Leave without saving?')) return
-      router.push(`/ai-agents?assistant=${encodeURIComponent(configKey.slice('assistant:'.length))}`)
+      router.push(`/ai-agents/assistants?assistant=${encodeURIComponent(configKey.slice('assistant:'.length))}`)
       return
     }
     if (configKey === 'engine') {

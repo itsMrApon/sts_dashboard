@@ -1,4 +1,4 @@
-import { Sparkle, Webcam, Home, Users, Settings, MessageCircle, Megaphone, Share2 } from 'lucide-react'
+import { Sparkle, Webcam, Home, Users, Settings, Globe, Megaphone, Share2 } from 'lucide-react'
 export const sidebarData = [
   {
     id: 1,
@@ -15,7 +15,7 @@ export const sidebarData = [
   {
     id: 3,
     title: 'Services',
-    icon: MessageCircle,
+    icon: Globe,
     link: '/services',
   },
   {

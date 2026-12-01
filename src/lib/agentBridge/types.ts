@@ -7,7 +7,7 @@
  *
  * - read: answered at once (business facts, lists, statuses).
  * - write: never acts directly. It becomes an AgentRequest the creator allows or denies in
- *   Lead → Approval; `apply` runs only after that (or at once if they "always allowed" the tool).
+ *   Notifications (the STS button); `apply` runs only after that (or at once if they "always allowed" the tool).
  */
 
 export type AgentContext = {
@@ -51,7 +51,7 @@ export type AgentReadTool = ToolBase & {
 export type AgentWriteTool = ToolBase & {
   kind: 'write'
   /**
-   * approve (default): waits in Lead → Approval. direct: applied at once and only logged, for
+   * approve (default): waits in Notifications (the STS button). direct: applied at once and only logged, for
    * internal, low-risk edits (answers, the description) where asking adds no value.
    */
   policy?: 'approve' | 'direct'
@@ -67,14 +67,14 @@ export type AgentTool = AgentReadTool | AgentWriteTool
 export type AgentToolOutput = string | { text: string; structured?: Record<string, unknown> }
 
 export const AGENT_AREAS = {
-  brain: { label: 'Business brain', href: '/services/publish' },
+  brain: { label: 'Business brain', href: '/ai-agents/brain' },
   knowledge: { label: 'Knowledge', href: '/projects/questions' },
   integrations: { label: 'Integrations', href: '/integrations' },
   leads: { label: 'Leads', href: '/lead/list' },
   messages: { label: 'Messages', href: '/social?inbox=1' },
   social: { label: 'Social', href: '/social' },
   services: { label: 'Services', href: '/services' },
-  requests: { label: 'Approvals', href: '/lead/approval' },
+  requests: { label: 'Approvals', href: '/home?notifications=1' },
 } as const
 
 export type AgentArea = keyof typeof AGENT_AREAS

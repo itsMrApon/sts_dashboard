@@ -38,6 +38,7 @@ async function myBusiness(): Promise<CreatorBusiness | null> {
 
 function revalidateBusiness() {
   revalidatePath('/services', 'layout')
+  revalidatePath('/ai-agents/brain', 'layout')
 }
 
 /**

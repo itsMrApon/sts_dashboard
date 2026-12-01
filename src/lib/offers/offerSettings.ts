@@ -24,6 +24,7 @@ import {
   type OfferSettingsView,
   type OrderModesInput,
 } from './offerTypes'
+import { agentVisibleTo } from '@/lib/agents/agentVisibility'
 
 // ---------------------------------------------------------------------------
 // Kind + legacy link fields
@@ -69,10 +70,8 @@ export function defaultOrderModes(kind: OfferKindInput, hasAgent: boolean): Orde
 // Agents
 // ---------------------------------------------------------------------------
 
-/** Same visibility as getLiveKitAgents: the creator's agents plus legacy unowned ones. */
-export function agentVisibleTo(userId: string): Prisma.LiveKitAgentWhereInput {
-  return { OR: [{ userId }, { userId: null }] }
-}
+/** Same visibility as getLiveKitAgents: see agentVisibility. Re-exported for existing callers. */
+export { agentVisibleTo }
 
 // ---------------------------------------------------------------------------
 // Pricing

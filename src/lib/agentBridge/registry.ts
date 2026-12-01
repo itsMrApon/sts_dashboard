@@ -11,7 +11,7 @@ import type { AgentTool } from './types'
 
 /**
  * Every tool the creator's agent can use, by area. A new page plugs in by adding its file under
- * ./areas (read tools answer at once; write tools go through Lead → Approval) and listing it here.
+ * ./areas (read tools answer at once; write tools go through Notifications (the STS button)) and listing it here.
  */
 export const AGENT_TOOLS: AgentTool[] = [
   ...BRAIN_TOOLS,

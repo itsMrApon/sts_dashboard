@@ -2,19 +2,20 @@ import React from 'react'
 import { userCanGoLive } from '@/lib/billing/paidAccess'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { Webcam, MessageCircle, HomeIcon } from 'lucide-react'
-import PageHeader from '@/components/ReusableComponent/PageHeader'
+import { PageViewport } from '@/components/ReusableComponent/PageViewport'
 import { onAuthenticateUser } from '@/actions/auth'
-import ProjectCard from './_components/ProjectCard '
+import { ProjectsCarousel } from './_components/ProjectsCarousel'
 import ProjectsEmptyState from './_components/ProjectsEmptyState'
 import { ProjectWizard } from './_components/ProjectWizard'
-import { Button } from '@/components/ui/button'
 import { listCreatorOffers, parseOfferFilter, type OfferFilter } from '@/lib/offers/creatorOffers'
 import { cn } from '@/lib/utils'
 
 type Props = {
   searchParams: Promise<{ filter?: string }>
 }
+
+/** Filters and + New in the carousel's type: small mono capitals, no backgrounds or borders. */
+const TAB = 'font-mono text-[12px] uppercase tracking-[0.14em] underline-offset-[6px] transition-opacity focus-visible:underline focus-visible:outline-none'
 
 const FILTER_TABS: { value: OfferFilter; label: string }[] = [
   { value: 'all', label: 'All' },
@@ -23,7 +24,10 @@ const FILTER_TABS: { value: OfferFilter; label: string }[] = [
   { value: 'ended', label: 'Ended' },
 ]
 
-/** Products and webinars: one card each, filtered via ?filter=. The project popup opens with ?new=1 or ?edit=<id>. */
+/**
+ * Products and webinars as a filmstrip hero (filtered via ?filter=): the focused project fills the
+ * background with its actions. The project popup opens with ?new=1 or ?edit=<id>.
+ */
 const page = async ({ searchParams }: Props) => {
   const [{ filter: filterParam }, checkUser] = await Promise.all([
     searchParams,
@@ -43,59 +47,50 @@ const page = async ({ searchParams }: Props) => {
     userCanGoLive(checkUser.user.id),
   ])
 
+  const overImage = offers.length > 0
+
   return (
     <>
       <ProjectWizard canCreate={canGoLive} />
-      <div className="flex w-full flex-col gap-8">
-        <PageHeader
-          leftIcon={<HomeIcon className="h-3 w-3" />}
-          mainIcon={<Webcam className="h-12 w-12" />}
-          rightIcon={<MessageCircle className="h-4 w-4" />}
-          heading="Your products & webinars"
-          mobileHeading="Projects"
-          hideSearch
+      {offers.length > 0 ? (
+        // Full bleed: the carousel fills the whole content area, up under the see-through header.
+        <div className="fixed inset-x-0 top-0 bottom-14 z-0 md:bottom-0 md:left-28">
+          {/* A new filter starts the strip from its first project. */}
+          <ProjectsCarousel key={filter} projects={offers} />
+        </div>
+      ) : null}
+      {/* PageViewport keeps the page itself from scrolling; the filters float over the carousel. */}
+      <PageViewport bottomPad={16} className="pointer-events-none relative z-20 flex min-h-0 w-full flex-col gap-6">
+        <nav
+          aria-label="Filter projects"
+          className={cn('pointer-events-auto flex w-full shrink-0 flex-wrap items-center gap-x-7 gap-y-3', overImage ? 'text-white' : 'text-foreground')}
         >
-          <nav aria-label="Filter projects" className="flex w-full flex-wrap items-center gap-2">
-            {FILTER_TABS.map((tab) => (
-              <Link
-                key={tab.value}
-                href={tab.value === 'all' ? '/projects' : `/projects?filter=${tab.value}`}
-                aria-current={filter === tab.value ? 'page' : undefined}
-                className={cn(
-                  'rounded-md bg-secondary px-5 py-2.5 text-sm transition-opacity',
-                  filter === tab.value ? 'font-medium opacity-100' : 'opacity-50 hover:opacity-80',
-                )}
-              >
-                {tab.label}
-              </Link>
-            ))}
+          {FILTER_TABS.map((tab) => (
             <Link
-              href="/projects/questions"
-              className="rounded-md bg-secondary px-5 py-2.5 text-sm opacity-50 transition-opacity hover:opacity-80"
+              key={tab.value}
+              href={tab.value === 'all' ? '/projects' : `/projects?filter=${tab.value}`}
+              aria-current={filter === tab.value ? 'page' : undefined}
+              className={cn(TAB, filter === tab.value ? 'underline opacity-100' : 'opacity-60 hover:opacity-100')}
             >
-              General questions
+              {tab.label}
             </Link>
-            {canGoLive ? (
-              // Far right, and the same 40px height as the filter tabs.
-              <Button asChild className="ml-auto h-10 px-5">
-                <Link href={`/projects?${filter === 'all' ? '' : `filter=${filter}&`}new=1`} scroll={false}>
-                  + New
-                </Link>
-              </Button>
-            ) : null}
-          </nav>
-        </PageHeader>
+          ))}
+          <Link href="/projects/questions" className={cn(TAB, 'opacity-60 hover:opacity-100')}>
+            General questions
+          </Link>
+          {canGoLive ? (
+            <Link href={`/projects?${filter === 'all' ? '' : `filter=${filter}&`}new=1`} scroll={false} className={cn(TAB, 'ml-auto opacity-100 hover:underline')}>
+              + New
+            </Link>
+          ) : null}
+        </nav>
 
-        {offers.length > 0 ? (
-          <div className="grid w-full grid-cols-1 place-content-start place-items-start gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {offers.map((offer) => (
-              <ProjectCard key={offer.id} project={offer} />
-            ))}
+        {overImage ? null : (
+          <div className="pointer-events-auto">
+            <ProjectsEmptyState filter={filter} canCreate={canGoLive} />
           </div>
-        ) : (
-          <ProjectsEmptyState filter={filter} canCreate={canGoLive} />
         )}
-      </div>
+      </PageViewport>
     </>
   )
 }

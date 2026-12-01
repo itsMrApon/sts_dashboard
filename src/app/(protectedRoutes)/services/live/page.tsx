@@ -1,6 +1,6 @@
-import { SiteEditorPage } from '../publish/_components/SiteEditorPage'
+import { redirect } from 'next/navigation'
 
-/** Live: upcoming webinars from Projects with a countdown and a Join link, and how they show on the website. */
-export default function LivePage() {
-  return <SiteEditorPage editor="live" title="Live" />
+/** Moved: this part of the business brain now lives under AI Agents → Brain. */
+export default function MovedLivePage() {
+  redirect('/ai-agents/brain/live')
 }

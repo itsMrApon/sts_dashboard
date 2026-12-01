@@ -29,7 +29,7 @@ export function ServiceAssistantPicker({
   const meta = ASSISTANT_SERVICE_META[service]
   const eligible = assistants.filter((assistant) => canRunService(assistant.service, service))
   const current = eligible.find((assistant) => assistant.id === currentId) ?? null
-  const createHref = `/ai-agents?new=${service}`
+  const createHref = `/ai-agents/assistants?new=${service}`
 
   const pick = (agentId: string) =>
     startTransition(
@@ -64,7 +64,7 @@ export function ServiceAssistantPicker({
             <p className="truncate text-sm font-medium">{current.name}</p>
           </div>
           <Link
-            href={`/ai-agents?assistant=${current.id}`}
+            href={`/ai-agents/assistants?assistant=${current.id}`}
             className="flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
           >
             Edit behaviour <ArrowUpRight className="h-3.5 w-3.5" />

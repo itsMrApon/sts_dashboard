@@ -471,7 +471,7 @@ export function NewAssistantFlow({ initialService, businessName }: { initialServ
               </Button>
             ) : null}
             {created ? (
-              <Button onClick={() => router.push(`/ai-agents?assistant=${created.id}`)}>
+              <Button onClick={() => router.push(`/ai-agents/assistants?assistant=${created.id}`)}>
                 Open {created.name}
                 <ArrowRight className="ml-1.5 h-4 w-4" />
               </Button>

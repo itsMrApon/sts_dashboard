@@ -7,7 +7,7 @@ import { findAgentTool } from './registry'
 import { AgentInputError, type AgentContext, type AgentWriteTool } from './types'
 
 /**
- * Write requests: the agent asks, the creator allows (Lead → Approval), then the change is
+ * Write requests: the agent asks, the creator allows (Notifications (the STS button)), then the change is
  * applied. "Always allow <tool>" skips the asking for that tool from then on.
  */
 

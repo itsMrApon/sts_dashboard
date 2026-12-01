@@ -238,7 +238,7 @@ function InteractiveCodeHero({
       <div className="grid w-full max-w-4xl grid-cols-1 items-center gap-8 lg:grid-cols-12">
         <div className="space-y-8 lg:col-span-5">
           <div className="space-y-4">
-            <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-900 px-3 py-1 text-xs font-medium text-zinc-400">
+            <div className="inline-flex items-center gap-2 rounded-full bg-zinc-900 px-3 py-1 text-xs font-medium text-zinc-400">
               <Terminal className="h-3.5 w-3.5" />
               <span>{badge}</span>
             </div>
@@ -273,18 +273,18 @@ function InteractiveCodeHero({
                 onMouseLeave={() => {
                   if (!usesStepPrompts) setHoveredLine(null)
                 }}
-                className={`group w-full rounded-xl border p-4 text-left transition-all duration-300 ${
+                className={`group w-full rounded-xl p-4 text-left transition-all duration-300 ${
                   isSelected
-                    ? 'border-zinc-700 bg-zinc-900/80 shadow-lg shadow-black/50'
-                    : 'border-transparent bg-transparent hover:border-zinc-800 hover:bg-zinc-900/30'
+                    ? 'bg-zinc-900/80 shadow-lg shadow-black/50'
+                    : 'bg-transparent hover:bg-zinc-900/40'
                 }`}
               >
                 <div className="flex items-start gap-3">
                   <div
-                    className={`mt-0.5 flex h-5 w-5 items-center justify-center rounded-full border text-[10px] transition-colors ${
+                    className={`mt-0.5 flex h-5 w-5 flex-none items-center justify-center rounded-full text-[10px] transition-colors ${
                       isSelected
-                        ? 'border-rose-500 text-rose-400'
-                        : 'border-zinc-700 text-zinc-500'
+                        ? 'bg-rose-500/15 text-rose-400'
+                        : 'bg-zinc-800 text-zinc-500'
                     }`}
                   >
                     {lineNum}
@@ -305,15 +305,15 @@ function InteractiveCodeHero({
 
         <div className="group relative lg:col-span-7">
           <div className="absolute -inset-0.5 rounded-2xl bg-gradient-to-b from-zinc-800 to-zinc-900 opacity-30 blur transition duration-1000 group-hover:opacity-50" />
-          <div className="relative overflow-hidden rounded-xl border border-zinc-800/80 bg-[#0d0d0f] shadow-2xl">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#111115] px-4 py-3">
+          <div className="relative overflow-hidden rounded-xl bg-[#0d0d0f] shadow-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#111115] px-4 py-3">
               <div className="flex items-center gap-3">
                 <div className="flex gap-1.5">
                   <div className="h-2.5 w-2.5 rounded-full bg-zinc-700/50" />
                   <div className="h-2.5 w-2.5 rounded-full bg-zinc-700/50" />
                   <div className="h-2.5 w-2.5 rounded-full bg-zinc-700/50" />
                 </div>
-                <div className="flex items-center gap-2 rounded-md border border-zinc-800 bg-zinc-900/50 px-2 py-1 font-mono text-xs text-zinc-400">
+                <div className="flex items-center gap-2 rounded-md bg-zinc-900/50 px-2 py-1 font-mono text-xs text-zinc-400">
                   <FileCode2 className="h-3.5 w-3.5 text-zinc-500" />
                   {shownFileName}
                 </div>
@@ -323,7 +323,7 @@ function InteractiveCodeHero({
                   <div
                     role="tablist"
                     aria-label="Prompt variant"
-                    className="flex items-center gap-0.5 rounded-md border border-zinc-800 bg-zinc-900/60 p-0.5"
+                    className="flex items-center gap-0.5 rounded-md bg-zinc-900/60 p-0.5"
                   >
                     {PROMPT_TAB_ORDER.map((tabId) => {
                       const tab = stepTabs?.find((item) => item.id === tabId)
@@ -437,12 +437,12 @@ function ClaimAndProofFeatures({
               key={feature.id}
               onMouseEnter={() => setHoveredId(feature.id)}
               onMouseLeave={() => setHoveredId(null)}
-              className={`group relative flex flex-col items-stretch overflow-hidden rounded-2xl border border-zinc-800/80 bg-[#111115] transition-all duration-500 hover:border-zinc-700 hover:bg-[#15151a] md:flex-row ${feature.glow}`}
+              className={`group relative flex flex-col items-stretch overflow-hidden rounded-2xl bg-[#111115] transition-all duration-500 hover:bg-[#15151a] md:flex-row ${feature.glow}`}
             >
               <div className="relative z-10 flex flex-1 flex-col justify-center p-6 md:p-8">
                 <div className="mb-4 flex items-center gap-4">
                   <div
-                    className={`rounded-lg border border-zinc-800/50 bg-zinc-900 p-2 transition-colors duration-300 ${feature.accent}`}
+                    className={`rounded-lg bg-zinc-900 p-2 transition-colors duration-300 ${feature.accent}`}
                   >
                     <feature.icon className="h-5 w-5" />
                   </div>
@@ -453,8 +453,8 @@ function ClaimAndProofFeatures({
                 </p>
                 {feature.extra}
               </div>
-              <div className="relative flex flex-col overflow-hidden border-t border-zinc-800/50 bg-[#0d0d0f] md:w-80 md:border-t-0 md:border-l">
-                <div className="flex items-center justify-between border-b border-zinc-800/50 bg-[#111115] px-4 py-2">
+              <div className="relative flex flex-col overflow-hidden bg-[#0d0d0f] md:w-80">
+                <div className="flex items-center justify-between bg-[#141418] px-4 py-2">
                   <span className="text-[10px] font-semibold tracking-widest text-zinc-500 uppercase">
                     {feature.proof.label}
                   </span>

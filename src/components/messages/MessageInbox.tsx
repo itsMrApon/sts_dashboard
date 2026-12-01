@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { formatDistanceToNowStrict } from 'date-fns'
-import { ArrowLeft, BrainCircuit, CornerDownLeft, Loader2 } from 'lucide-react'
+import { ArrowLeft, BrainCircuit, CornerDownLeft, Loader2, SquarePen } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
@@ -14,12 +14,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { ChatSidebar, type ChatThread } from '@/components/ui/chat-sidebar'
+import { ChatSidebar, MenuItem, type ChatThread } from '@/components/ui/chat-sidebar'
 import {
   composeDraftAction,
   composeLeadEmailAction,
   createAssistantChatAction,
+  deleteThreadAction,
   saveAssistantTurnAction,
+  setThreadStateAction,
   discardDraftAction,
   loadThreadAction,
   searchEmailLeadsAction,
@@ -38,7 +40,7 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   offer: 'Project chat',
   email: 'Email',
   instagram: 'Instagram',
-  assistant: 'Partner chat',
+  assistant: 'AI chat',
 }
 
 /** The proposal the partner assistant waits on before it changes anything in an app. */
@@ -60,13 +62,19 @@ const WRITE_KINDS = [
 const LIST_REFRESH_MS = 15_000
 const THREAD_REFRESH_MS = 5_000
 
-type Filter = 'all' | 'waiting' | 'drafts' | InboxSource
+type Filter = 'all' | 'waiting' | 'drafts' | 'archived' | InboxSource
 
 const ago = (iso: string | null) => (iso ? formatDistanceToNowStrict(new Date(iso), { addSuffix: false }) : '')
 
+/** Changes made here before the list reloads (pin, archive, rename, delete), so the list answers at once. */
+type ThreadPatch = { pinned?: boolean; archived?: boolean; title?: string; deleted?: boolean }
+
 /**
- * Messages: every conversation in a chatcn sidebar, one open thread, and the composer.
- * The AI never sends: "Write with AI" and allowed lead matches leave a draft; you click Send.
+ * Messages, like a chat app: it opens on a new chat (nothing is saved until you send), with every
+ * conversation in a chatcn sidebar beside it (a list you open on phones). Your own AI chats can be
+ * renamed, pinned, archived and deleted from their ⋯ menu; customer conversations pin and archive
+ * (an archived one comes back when they write again). The AI never sends to customers: "Write with
+ * AI" and allowed lead matches leave a draft; you click Send.
  */
 export function MessageInbox({
   threads,
@@ -76,13 +84,12 @@ export function MessageInbox({
   urlParam = 't',
   className,
   partnerAssistant = null,
-  startNewChat = false,
 }: {
   threads: InboxThread[]
   canEmail: boolean
-  /** The business room and the apps connected in Integrations, for partner chats ("New chat"). */
+  /** The business room and the apps connected in Integrations, for AI chats. */
   partnerAssistant?: PartnerAssistantInfo | null
-  /** Open with a new partner chat (Integrations → a partner's Assistant button). */
+  /** Kept for callers that open the panel on a new chat; the panel always opens on one now. */
   startNewChat?: boolean
   /** Reload the list (the Messages panel fetches it itself); defaults to refreshing the page. */
   onRefresh?: () => void
@@ -97,9 +104,15 @@ export function MessageInbox({
   refreshRef.current = refresh
   const [filter, setFilter] = useState<Filter>('all')
   const [openId, setOpenId] = useState<string | null>(initialOpenId)
+  /** Phones show one thing at a time: the list, or the open chat (a new chat when none is open). */
+  const [mobileList, setMobileList] = useState(false)
   const [thread, setThread] = useState<ThreadDetail | null>(null)
   const [, startLoading] = useTransition()
   const [composing, setComposing] = useState(false)
+  const [patches, setPatches] = useState<Record<string, ThreadPatch>>({})
+  /** The first message of a chat just created from the new-chat box, sent once it opens. */
+  const [firstAsk, setFirstAsk] = useState<{ threadId: string; text: string } | null>(null)
+  const [starting, setStarting] = useState(false)
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -144,45 +157,118 @@ export function MessageInbox({
     return () => window.clearInterval(timer)
   }, [openId])
 
-  const sources = useMemo(() => [...new Set(threads.map((t) => t.source))], [threads])
-  const waiting = threads.filter((t) => t.needsReply).length
-  const drafts = threads.filter((t) => t.hasDraft).length
-  const shown = threads.filter((t) =>
-    filter === 'all' ? true : filter === 'waiting' ? t.needsReply : filter === 'drafts' ? t.hasDraft : t.source === filter,
+  const listed = threads
+    .filter((t) => !patches[t.id]?.deleted)
+    .map((t) => {
+      const patch = patches[t.id]
+      return patch ? { ...t, ...patch } : t
+    })
+  const active = listed.filter((t) => !t.archived)
+  const sources = useMemo(() => [...new Set(active.map((t) => t.source))], [active])
+  const waiting = active.filter((t) => t.needsReply).length
+  const drafts = active.filter((t) => t.hasDraft).length
+  const archivedCount = listed.length - active.length
+  const shown = (filter === 'archived' ? listed.filter((t) => t.archived) : active).filter((t) =>
+    filter === 'all' || filter === 'archived'
+      ? true
+      : filter === 'waiting'
+        ? t.needsReply
+        : filter === 'drafts'
+          ? t.hasDraft
+          : t.source === filter,
   )
   const sidebarThreads: ChatThread[] = shown.map((t) => ({
     id: t.id,
     title: t.title,
     updatedAt: t.lastAt ?? 0,
+    pinned: t.pinned,
+    // Only your own AI chats rename and delete; customer conversations archive instead.
+    renamable: t.mine,
+    deletable: t.mine,
     // Hand: they are waiting for you. Dot: a draft is ready to send.
     status: t.needsReply ? ('needs-input' as const) : t.hasDraft ? ('unread' as const) : ('idle' as const),
   }))
+  const byId = new Map(listed.map((t) => [t.id, t]))
 
-  /** A new partner chat: a conversation where the partner assistant answers from the connected apps. */
-  function newChat() {
+  function patch(id: string, next: ThreadPatch) {
+    setPatches((current) => ({ ...current, [id]: { ...current[id], ...next } }))
+  }
+
+  /** Saves a pin / archive / rename, showing it at once and undoing it if the save fails. */
+  function saveState(id: string, next: { pinned?: boolean; archived?: boolean; title?: string }, done?: string) {
+    const before = patches[id]
+    patch(id, next)
     startLoading(
       guardAction(async () => {
-        const res = await createAssistantChatAction()
+        const res = await setThreadStateAction({ id, ...next })
         if (!res.ok) {
           toast.error(res.error)
+          setPatches((current) => ({ ...current, [id]: before ?? {} }))
           return
         }
-        setFilter('all')
+        if (done) {
+          toast.success(done, next.archived ? { action: { label: 'Undo', onClick: () => saveState(id, { archived: false }) } } : undefined)
+        }
         refresh()
-        setOpenId(res.data.threadId)
       }),
     )
   }
 
-  // Opened to start a partner chat: make one once, as soon as the panel opens.
-  const startedNewChat = useRef(false)
-  useEffect(() => {
-    if (!startNewChat || startedNewChat.current || !partnerAssistant) return
-    startedNewChat.current = true
-    newChat()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opening
-  }, [startNewChat, partnerAssistant])
+  function archive(id: string, archived: boolean) {
+    if (archived && openId === id) setOpenId(null)
+    saveState(id, { archived }, archived ? 'Archived' : 'Back in your list')
+  }
+
+  function remove(id: string) {
+    patch(id, { deleted: true })
+    if (openId === id) setOpenId(null)
+    startLoading(
+      guardAction(async () => {
+        const res = await deleteThreadAction({ id })
+        if (!res.ok) {
+          toast.error(res.error)
+          patch(id, { deleted: false })
+          return
+        }
+        refresh()
+      }),
+    )
+  }
+
+  function openThread(id: string) {
+    setOpenId(id)
+    setMobileList(false)
+  }
+
+  function openNewChat() {
+    setOpenId(null)
+    setMobileList(false)
+  }
+
+  /** The first message of a new chat: the chat is made now, then the message goes in as it opens. */
+  function startChat(text: string) {
+    if (starting) return
+    setStarting(true)
+    startLoading(
+      guardAction(async () => {
+        try {
+          const res = await createAssistantChatAction()
+          if (!res.ok) {
+            toast.error(res.error)
+            return
+          }
+          setFilter('all')
+          setFirstAsk({ threadId: res.data.threadId, text })
+          openThread(res.data.threadId)
+        } finally {
+          setStarting(false)
+        }
+      }),
+    )
+  }
+
   const activeId = thread?.id && shown.some((t) => t.id === thread.id) ? thread.id : openId
+  const filters: Filter[] = ['all', 'waiting', 'drafts', ...sources, ...(archivedCount || filter === 'archived' ? (['archived'] as Filter[]) : [])]
 
   return (
     // data-sakuga="off": the chatcn sidebar puts icons first in its buttons, which the app's
@@ -191,11 +277,19 @@ export function MessageInbox({
       data-sakuga="off"
       className={cn('flex min-h-[560px] overflow-hidden', className ?? 'h-[calc(100dvh-15rem)] rounded-xl border border-border')}
     >
-      <div className={cn('min-h-0', openId ? 'hidden md:flex' : 'flex w-full md:w-auto')}>
+      <div className={cn('min-h-0', mobileList ? 'flex w-full md:w-auto' : 'hidden md:flex')}>
         <ChatSidebar
           threads={sidebarThreads}
           activeId={activeId}
-          onSelect={(id) => setOpenId(id)}
+          onSelect={openThread}
+          onNewChat={openNewChat}
+          onRename={(id, title) => saveState(id, { title })}
+          onPinChange={(id, pinned) => saveState(id, { pinned })}
+          onDelete={remove}
+          renderMenuItems={(row) => {
+            const archived = byId.get(row.id)?.archived ?? false
+            return <MenuItem onClick={() => archive(row.id, !archived)}>{archived ? 'Unarchive' : 'Archive'}</MenuItem>
+          }}
           brand="Conversations"
           searchPlaceholder="Search conversations…"
           hotkeys={false}
@@ -205,46 +299,46 @@ export function MessageInbox({
           // collapse button (there is nothing beside it to make room for).
           className="pt-(--panel-top) max-md:!w-full max-md:border-e-0 max-md:[&_button[aria-label='Close_sidebar']]:hidden"
           header={
-            <div className="flex flex-col gap-2 pt-1">
-              <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter conversations">
-                {(['all', 'waiting', 'drafts', ...sources] as Filter[]).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    role="tab"
-                    aria-selected={filter === f}
-                    onClick={() => setFilter(f)}
-                    className={cn(
-                      'h-6 rounded-full px-2 text-[11px] transition-colors',
-                      filter === f ? 'bg-foreground text-background font-medium' : 'text-muted-foreground hover:bg-muted',
-                    )}
-                  >
-                    {f === 'all'
-                      ? 'All'
-                      : f === 'waiting'
-                        ? `Waiting${waiting ? ` ${waiting}` : ''}`
-                        : f === 'drafts'
-                          ? `Drafts${drafts ? ` ${drafts}` : ''}`
+            <div className="flex flex-wrap gap-1 pt-1" role="tablist" aria-label="Filter conversations">
+              {filters.map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === f}
+                  onClick={() => setFilter(f)}
+                  className={cn(
+                    'h-6 rounded-full px-2 text-[11px] transition-colors',
+                    filter === f ? 'bg-foreground text-background font-medium' : 'text-muted-foreground hover:bg-muted',
+                  )}
+                >
+                  {f === 'all'
+                    ? 'All'
+                    : f === 'waiting'
+                      ? `Waiting${waiting ? ` ${waiting}` : ''}`
+                      : f === 'drafts'
+                        ? `Drafts${drafts ? ` ${drafts}` : ''}`
+                        : f === 'archived'
+                          ? `Archived${archivedCount ? ` ${archivedCount}` : ''}`
                           : SOURCE_LABEL[f]}
-                  </button>
-                ))}
-              </div>
-              <Button size="sm" variant="outline" onClick={() => setComposing(true)}>
-                New email to a lead
-              </Button>
-              {partnerAssistant ? (
-                <Button size="sm" variant="outline" onClick={newChat} title="Ask the apps connected in Integrations (n8n, Medusa, ERPNext…)">
-                  New chat
-                </Button>
-              ) : null}
+                </button>
+              ))}
             </div>
           }
         />
       </div>
 
-      <section className={cn('min-w-0 flex-1 flex-col pt-(--panel-top)', openId ? 'flex' : 'hidden md:flex')}>
+      <section className={cn('min-w-0 flex-1 flex-col pt-(--panel-top)', mobileList ? 'hidden md:flex' : 'flex')}>
         {!openId ? (
-          <EmptyThread hasThreads={threads.length > 0} />
+          <NewChatView
+            partner={partnerAssistant}
+            canEmail={canEmail}
+            starting={starting}
+            waiting={waiting}
+            onStart={startChat}
+            onEmail={() => setComposing(true)}
+            onShowList={() => setMobileList(true)}
+          />
         ) : !thread ? (
           <div className="text-muted-foreground flex flex-1 items-center justify-center gap-2 text-sm">
             <Loader2 className="size-4 animate-spin" /> Loading…
@@ -254,7 +348,13 @@ export function MessageInbox({
             key={thread.id}
             thread={thread}
             partner={partnerAssistant}
-            onBack={() => setOpenId(null)}
+            firstAsk={firstAsk?.threadId === thread.id ? firstAsk.text : undefined}
+            onFirstAskSent={() => setFirstAsk(null)}
+            onBack={() => {
+              setOpenId(null)
+              setMobileList(true)
+            }}
+            onNewChat={openNewChat}
             onChange={(next) => {
               setThread(next)
               refresh()
@@ -270,26 +370,238 @@ export function MessageInbox({
         onOpenThread={(threadId) => {
           setComposing(false)
           refresh()
-          setOpenId(threadId)
+          openThread(threadId)
         }}
       />
     </div>
   )
 }
 
-function EmptyThread({ hasThreads }: { hasThreads: boolean }) {
+/** The slash-command app list, shared by the new-chat box and an open AI chat. */
+function AppMenu({
+  commands,
+  connectedKinds,
+  emptyText,
+  onPick,
+}: {
+  commands: typeof PARTNER_SLASH_COMMANDS
+  connectedKinds: Set<string>
+  emptyText?: string | null
+  onPick: (prefix: string) => void
+}) {
   return (
-    <div className="flex flex-1 items-center justify-center p-8 text-center">
-      <div className="max-w-sm space-y-2">
-        <p className="font-medium">{hasThreads ? 'Pick a conversation' : 'Your conversations land here'}</p>
-        <p className="text-muted-foreground text-sm">
-          WhatsApp, Instagram, your website chat, project chats and emails to leads. The AI writes drafts for you; you always click
-          Send. Leads that need what you sell show up in{' '}
-          <Link href="/lead/approval" className="text-foreground underline underline-offset-2">
-            Lead → Approval
-          </Link>
-          .
-        </p>
+    <div role="listbox" aria-label="Apps" className="border-border bg-popover absolute right-0 bottom-full z-30 mb-2 w-72 rounded-xl border p-1 shadow-lg">
+      {commands.map((c) => {
+        // Green: connected in Integrations → Partner apps, so the command can run.
+        const on = connectedKinds.has(c.serviceKind)
+        return (
+          <button
+            key={c.id}
+            type="button"
+            role="option"
+            aria-selected={false}
+            onClick={() => onPick(c.prefix)}
+            className="hover:bg-muted flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left"
+          >
+            <span aria-hidden className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', on ? 'bg-emerald-500' : 'bg-muted-foreground/40')} />
+            <span className="min-w-0">
+              <span className="block font-mono text-xs">{c.prefix}</span>
+              <span className="text-muted-foreground block text-xs">
+                {c.description}
+                {on ? '' : ' · connect it in Integrations'}
+              </span>
+            </span>
+          </button>
+        )
+      })}
+      {emptyText ? <p className="text-muted-foreground px-2.5 py-2 text-xs">{emptyText}</p> : null}
+    </div>
+  )
+}
+
+function connectedKindsOf(partner: PartnerAssistantInfo | null) {
+  return new Set(
+    (partner?.connectedPartners ?? []).map((p) => {
+      const kind = normalizePartnerKind(p.kind)
+      return kind.startsWith('custom') ? 'custom' : kind
+    }),
+  )
+}
+
+/**
+ * What the panel opens on, like claude.ai/new: one box to ask your connected apps. Nothing is saved
+ * until you send; the first message makes the chat and files it in the list under its own title.
+ */
+function NewChatView({
+  partner,
+  canEmail,
+  starting,
+  waiting,
+  onStart,
+  onEmail,
+  onShowList,
+}: {
+  partner: PartnerAssistantInfo | null
+  canEmail: boolean
+  starting: boolean
+  waiting: number
+  onStart: (text: string) => void
+  onEmail: () => void
+  onShowList: () => void
+}) {
+  const [text, setText] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const connectedKinds = connectedKindsOf(partner)
+  const appCommands = PARTNER_SLASH_COMMANDS.filter((c) => c.showInBar)
+  const slashOnly = /^\/\S*$/.test(text)
+  const slashMatches = slashOnly ? appCommands.filter((c) => c.prefix.startsWith(text.toLowerCase())) : []
+  const appMenu = pickerOpen || slashOnly
+  const connected = appCommands.filter((c) => connectedKinds.has(c.serviceKind))
+  // One suggestion per connected app (its first command), then the apps to connect.
+  const suggestions = [...new Map(connected.map((c) => [c.serviceKind, c])).values()].slice(0, 3)
+
+  useEffect(() => {
+    if (!pickerOpen) return
+    const close = (event: PointerEvent) => {
+      if (!(event.target as Element | null)?.closest('[data-app-picker]')) setPickerOpen(false)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [pickerOpen])
+
+  function pickApp(prefix: string) {
+    setText((current) => `${prefix} ${current.replace(/^\/\S*\s*/, '')}`)
+    setPickerOpen(false)
+  }
+
+  function send() {
+    const ask = text.trim()
+    if (!ask || starting || !partner) return
+    onStart(ask)
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Phones: the list is one tap away, top left (the panel's X is top right). */}
+      <div className="flex h-10 shrink-0 items-center px-3 md:hidden">
+        <button type="button" onClick={onShowList} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-sm">
+          <ArrowLeft className="size-4" />
+          Chats
+          {waiting ? <span className="rounded-full bg-emerald-500/15 px-1.5 text-[11px] font-medium text-emerald-500">{waiting} waiting</span> : null}
+        </button>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4">
+        <div className="w-full max-w-xl space-y-5">
+          <h2 className="text-center text-2xl font-semibold tracking-tight">What should we work on?</h2>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              send()
+            }}
+          >
+            <div className="border-border bg-background focus-within:border-foreground/30 flex items-end gap-1 rounded-2xl border py-1.5 pr-1.5 pl-3 transition-colors">
+              <textarea
+                autoFocus
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && appMenu) {
+                    e.preventDefault()
+                    setPickerOpen(false)
+                    if (slashOnly) setText('')
+                    return
+                  }
+                  if (appMenu && e.key === 'Enter' && !e.shiftKey && slashMatches[0]) {
+                    e.preventDefault()
+                    pickApp(slashMatches[0].prefix)
+                    return
+                  }
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    send()
+                  }
+                }}
+                placeholder={partner ? 'Ask your apps, or type / to pick one' : 'Set up your business first to start a chat'}
+                disabled={!partner}
+                aria-label="New chat"
+                rows={2}
+                className="placeholder:text-muted-foreground block max-h-48 min-h-14 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base outline-none [field-sizing:content] md:text-sm"
+              />
+              <div data-app-picker className="relative flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Pick an app"
+                  title="Pick an app (or type /)"
+                  aria-expanded={appMenu}
+                  disabled={!partner}
+                  onClick={() => setPickerOpen((open) => !open)}
+                  className={cn(
+                    'text-muted-foreground hover:text-foreground hover:border-border grid size-8 place-items-center rounded-lg border border-transparent transition-colors disabled:opacity-50',
+                    appMenu && 'border-border text-foreground',
+                  )}
+                >
+                  <BrainCircuit className="size-4" />
+                </button>
+                {text.trim() || starting ? (
+                  <button
+                    type="submit"
+                    aria-label="Send"
+                    disabled={starting || !text.trim() || !partner}
+                    className="text-foreground hover:border-border grid size-8 place-items-center rounded-lg border border-transparent transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {starting ? <Loader2 className="size-4 animate-spin" /> : <CornerDownLeft className="size-4" strokeWidth={2.25} />}
+                  </button>
+                ) : null}
+                {appMenu && partner ? (
+                  <AppMenu
+                    commands={slashOnly ? slashMatches : appCommands}
+                    connectedKinds={connectedKinds}
+                    emptyText={slashOnly && slashMatches.length === 0 ? `No app starts with ${text.trim()}` : null}
+                    onPick={pickApp}
+                  />
+                ) : null}
+              </div>
+            </div>
+          </form>
+
+          <div className="flex flex-wrap justify-center gap-2">
+            {suggestions.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setText(`${c.prefix} `)}
+                className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors"
+              >
+                {c.prefix} · {c.description}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={onEmail}
+              title={canEmail ? 'Write to a lead from your own mailbox' : 'Connect your email in Integrations first'}
+              className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors"
+            >
+              Email a lead
+            </button>
+            {suggestions.length === 0 && partner ? (
+              <Link href="/integrations" className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors">
+                Connect an app
+              </Link>
+            ) : null}
+          </div>
+
+          {!partner ? (
+            <p className="text-muted-foreground text-center text-sm">
+              Chats run in your business room.{' '}
+              <Link href="/services" className="text-foreground underline underline-offset-2">
+                Set up your business
+              </Link>{' '}
+              first.
+            </p>
+          ) : null}
+        </div>
       </div>
     </div>
   )
@@ -298,12 +610,19 @@ function EmptyThread({ hasThreads }: { hasThreads: boolean }) {
 function ThreadView({
   thread,
   partner,
+  firstAsk,
+  onFirstAskSent,
   onBack,
+  onNewChat,
   onChange,
 }: {
   thread: ThreadDetail
   partner: PartnerAssistantInfo | null
+  /** A chat just started from the new-chat box: send this as its first message. */
+  firstAsk?: string
+  onFirstAskSent?: () => void
   onBack: () => void
+  onNewChat: () => void
   onChange: (next: ThreadDetail) => void
 }) {
   const [text, setText] = useState(thread.draft?.body ?? '')
@@ -316,12 +635,7 @@ function ThreadView({
   const isEmail = thread.source === 'email'
   // A partner chat: the creator asks, the partner assistant answers from the connected apps.
   const isPartner = thread.source === 'assistant'
-  const partnerKinds = new Set(
-    (partner?.connectedPartners ?? []).map((p) => {
-      const kind = normalizePartnerKind(p.kind)
-      return kind.startsWith('custom') ? 'custom' : kind
-    }),
-  )
+  const partnerKinds = connectedKindsOf(partner)
   // The app list: opened from the AI button, or by typing / at the start (like Claude Code's / menu).
   const [pickerOpen, setPickerOpen] = useState(false)
   const appCommands = PARTNER_SLASH_COMMANDS.filter((c) => c.showInBar)
@@ -390,10 +704,10 @@ function ThreadView({
     setProposal(next)
   }
 
-  function sendToPartner() {
-    const ask = text.trim()
+  function sendToPartner(value = text) {
+    const ask = value.trim()
     if (!ask || asking) return
-    setText('')
+    if (value === text) setText('')
     setAsking(ask)
     setProposal(null)
     startTransition(
@@ -406,6 +720,16 @@ function ThreadView({
       }),
     )
   }
+
+  // A chat started from the new-chat box: its first message goes in as soon as it opens.
+  const sentFirst = useRef(false)
+  useEffect(() => {
+    if (!firstAsk || sentFirst.current || !isPartner) return
+    sentFirst.current = true
+    sendToPartner(firstAsk)
+    onFirstAskSent?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the chat opens
+  }, [])
 
   function resolveProposal(action: 'confirm' | 'cancel') {
     if (!proposal) return
@@ -497,6 +821,15 @@ function ThreadView({
             ) : null}
           </p>
         </div>
+        <button
+          type="button"
+          onClick={onNewChat}
+          aria-label="New chat"
+          title="New chat"
+          className="text-muted-foreground hover:text-foreground grid size-8 place-items-center rounded-md"
+        >
+          <SquarePen className="size-4" />
+        </button>
         {aiChannel ? (
           <button
             type="button"
@@ -510,7 +843,7 @@ function ThreadView({
         ) : null}
       </header>
 
-      <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-4', isPartner ? 'space-y-5' : 'space-y-3')}>
+      <div className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4', isPartner ? 'space-y-5' : 'space-y-3')}>
         {thread.messages.length === 0 && !asking ? (
           <p className="text-muted-foreground py-8 text-center text-sm">
             {isPartner
@@ -696,38 +1029,12 @@ function ThreadView({
               ) : null}
 
               {isPartner && appMenu ? (
-                <div
-                  role="listbox"
-                  aria-label="Apps"
-                  className="border-border bg-popover absolute right-0 bottom-full z-30 mb-2 w-72 rounded-xl border p-1 shadow-lg"
-                >
-                  {(slashOnly ? slashMatches : appCommands).map((c) => {
-                    // Green: connected in Integrations → Partner apps, so the command can run.
-                    const on = partnerKinds.has(c.serviceKind)
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        role="option"
-                        aria-selected={false}
-                        onClick={() => pickApp(c.prefix)}
-                        className="hover:bg-muted flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left"
-                      >
-                        <span aria-hidden className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', on ? 'bg-emerald-500' : 'bg-muted-foreground/40')} />
-                        <span className="min-w-0">
-                          <span className="block font-mono text-xs">{c.prefix}</span>
-                          <span className="text-muted-foreground block text-xs">
-                            {c.description}
-                            {on ? '' : ' · connect it in Integrations'}
-                          </span>
-                        </span>
-                      </button>
-                    )
-                  })}
-                  {slashOnly && slashMatches.length === 0 ? (
-                    <p className="text-muted-foreground px-2.5 py-2 text-xs">No app starts with {text.trim()}</p>
-                  ) : null}
-                </div>
+                <AppMenu
+                  commands={slashOnly ? slashMatches : appCommands}
+                  connectedKinds={partnerKinds}
+                  emptyText={slashOnly && slashMatches.length === 0 ? `No app starts with ${text.trim()}` : null}
+                  onPick={pickApp}
+                />
               ) : null}
             </div>
           </div>
@@ -835,7 +1142,9 @@ function NewEmailDialog({
         <DialogHeader>
           <DialogTitle>New email to a lead</DialogTitle>
           <DialogDescription>
-            {canEmail ? 'From your own mailbox. Write it yourself, or let the AI write a draft you send.' : 'Connect your email first so it goes out from your own address.'}
+            {canEmail
+              ? 'Pick one of your leads that has an email address. It goes out from your own mailbox (Integrations → Email); write it yourself, or let the AI write a draft you check and send.'
+              : 'This writes to one of your leads from your own email address, so connect your mailbox first (Integrations → Email). Leads come from Lead → List.'}
           </DialogDescription>
         </DialogHeader>
 

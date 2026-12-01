@@ -1,0 +1,291 @@
+import 'server-only'
+import { AGENT_ACTION_LABEL, EDITABLE_EMAIL_TOOLS } from '@/lib/agentBridge/actionLabels'
+import { loadPendingRequests, loadToolGrants } from '@/lib/agentBridge/bridge'
+import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
+import { getWebsiteConnection } from '@/lib/embed/websiteConnection'
+import { prismaClient } from '@/lib/prismaClient'
+
+/**
+ * What the STS button tells a creator: what needs them (approvals, drafts, reviews, questions, setup),
+ * what is coming up (webinars about to start or live) and what happened lately (sales, leads, forms).
+ * Read-only: every action goes through the existing server actions.
+ */
+
+export type NotificationIcon = 'draft' | 'review' | 'question' | 'website' | 'live' | 'calendar' | 'sale' | 'lead' | 'form'
+export type NotificationSection = 'needs' | 'soon' | 'new'
+
+export type CreatorNotification = {
+  /** Stable across loads, e.g. "order:<id>", so the client can tell what is new since it last looked. */
+  id: string
+  section: NotificationSection
+  icon: NotificationIcon
+  title: string
+  detail?: string
+  /** ISO. For "soon" items, when it starts. */
+  at: string
+  href?: string
+  /** Opens the Messages panel instead of a page. */
+  opensMessages?: boolean
+}
+
+/** A lead match: the email the AI drafted, editable before the creator approves it. */
+export type EmailApproval = {
+  id: string
+  to: string
+  offer: string
+  why: string
+  subject: string
+  body: string
+  agent: string
+  at: string
+}
+
+/** Any other change the agent asked for (website services, assistants, connections…). */
+export type ChangeApproval = { id: string; title: string; detail?: string; preview?: string; agent: string; at: string }
+
+/** A kind of change the creator said "Always allow" to: the agent makes it without asking. */
+export type AlwaysAllowed = { id: string; label: string }
+
+export type CreatorNotifications = {
+  items: CreatorNotification[]
+  emailApprovals: EmailApproval[]
+  changeApprovals: ChangeApproval[]
+  /** Not counted as needing them: listed at the bottom so one can be taken back. */
+  alwaysAllowed: AlwaysAllowed[]
+  /** Items in "Needs you", approvals included: they stay until handled. */
+  needsCount: number
+  subscribed: boolean
+}
+
+const CLIENT_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', app: 'STS AI' }
+const RECENT_DAYS = 7
+const SOON_HOURS = 48
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
+const money = (cents: number, currency: string) =>
+  new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase(), maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100)
+const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {})
+const text = (value: unknown) => (typeof value === 'string' ? value : value == null ? '' : String(value))
+
+/** A one-line preview of a change: its new value, an answer, or the message. */
+function previewOf(display: Record<string, unknown>): string | undefined {
+  const value = display.after ?? display.answer ?? display.reply ?? display.message ?? display.greeting
+  const line = text(value).trim()
+  return line ? line.slice(0, 240) : undefined
+}
+
+/** The first field whose key looks like `pattern`, from a form submission's free-form fields. */
+function field(fields: Record<string, unknown>, pattern: RegExp): string {
+  const key = Object.keys(fields).find((k) => pattern.test(k))
+  return key ? text(fields[key]).trim().slice(0, 80) : ''
+}
+
+export async function loadCreatorNotifications(userId: string): Promise<CreatorNotifications> {
+  const business = await getCreatorBusiness(userId)
+  const now = Date.now()
+  const since = new Date(now - RECENT_DAYS * 24 * 60 * 60 * 1000)
+
+  const [user, pending, grants, draftCount, reviewsWaiting, openQuestions, soon, orders, forms, connection] = await Promise.all([
+    prismaClient.user.findUnique({ where: { id: userId }, select: { subscription: true } }),
+    loadPendingRequests(userId),
+    loadToolGrants(userId),
+    prismaClient.messageDraft.count({ where: { userId } }),
+    prismaClient.review.findMany({
+      where: { userId, status: 'SUBMITTED' },
+      orderBy: { submittedAt: 'desc' },
+      select: { id: true, customerName: true, rating: true, submittedAt: true },
+      take: 50,
+    }),
+    prismaClient.questionGroup.findMany({
+      where: { userId, status: 'OPEN', askedCount: { gt: 0 } },
+      orderBy: { askedCount: 'desc' },
+      select: { webinarId: true, label: true, updatedAt: true },
+      take: 50,
+    }),
+    prismaClient.webinar.findMany({
+      where: {
+        presenterId: userId,
+        deletedAt: null,
+        kind: { not: 'PRODUCT' },
+        webinarStatus: { in: ['SCHEDULED', 'WAITING_ROOM', 'LIVE'] },
+        startTime: { gte: new Date(now - 6 * 60 * 60 * 1000), lte: new Date(now + SOON_HOURS * 60 * 60 * 1000) },
+      },
+      orderBy: { startTime: 'asc' },
+      select: { id: true, title: true, slug: true, startTime: true, webinarStatus: true },
+      take: 5,
+    }),
+    prismaClient.order.findMany({
+      where: { userId, createdAt: { gte: since }, status: { in: ['PENDING', 'DEPOSIT_PAID', 'PAID'] } },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        status: true,
+        amountTotalCents: true,
+        amountPaidCents: true,
+        currency: true,
+        createdAt: true,
+        paidAt: true,
+        webinar: { select: { id: true, title: true } },
+        contact: { select: { name: true, email: true, phone: true } },
+      },
+      take: 20,
+    }),
+    business
+      ? prismaClient.formSubmission.findMany({
+          where: { workspaceId: business.workspaceId, createdAt: { gte: since } },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, fields: true, createdAt: true },
+          take: 10,
+        })
+      : [],
+    business ? getWebsiteConnection(business.roomName) : null,
+  ])
+
+  const items: CreatorNotification[] = []
+
+  // Needs you: things that stay until the creator does them.
+  if (draftCount > 0) {
+    items.push({
+      id: 'drafts',
+      section: 'needs',
+      icon: 'draft',
+      title: `${plural(draftCount, 'draft')} ready to send`,
+      detail: `Your AI wrote ${draftCount === 1 ? 'it' : 'them'}. Check and send from Messages.`,
+      at: new Date(now).toISOString(),
+      opensMessages: true,
+    })
+  }
+  if (reviewsWaiting.length > 0) {
+    const latest = reviewsWaiting[0]!
+    items.push({
+      id: `reviews:${latest.id}`,
+      section: 'needs',
+      icon: 'review',
+      title: `${plural(reviewsWaiting.length, 'new review')} to approve`,
+      detail: `${latest.customerName ?? 'A customer'}${latest.rating ? ` gave ${'★'.repeat(latest.rating)}` : ' wrote one'}. Approve it to show it on your website.`,
+      at: (latest.submittedAt ?? new Date(now)).toISOString(),
+      href: '/ai-agents/brain/reviews',
+    })
+  }
+  if (openQuestions.length > 0) {
+    // Send the creator to the project with the most-asked open question.
+    const top = openQuestions[0]!
+    items.push({
+      id: `questions:${openQuestions.length}`,
+      section: 'needs',
+      icon: 'question',
+      title: `${plural(openQuestions.length, 'question')} your AI couldn’t answer`,
+      detail: `Most asked: “${top.label}”. Answer once and every assistant uses it.`,
+      at: top.updatedAt.toISOString(),
+      href: top.webinarId ? `/projects/${top.webinarId}/questions` : '/projects/questions',
+    })
+  }
+  if (connection && !connection.connected) {
+    items.push({
+      id: 'website:none',
+      section: 'needs',
+      icon: 'website',
+      title: 'Connect your website',
+      detail: 'Chat, Voice, Form and Tour go live once your site is connected.',
+      at: new Date(now).toISOString(),
+      href: '/services/connection',
+    })
+  } else if (connection?.localOnly) {
+    items.push({
+      id: 'website:local',
+      section: 'needs',
+      icon: 'website',
+      title: 'Add your live website address',
+      detail: 'Only localhost is allowed, so your services won’t answer on the real site yet.',
+      at: new Date(now).toISOString(),
+      href: '/services/connection',
+    })
+  }
+
+  // Coming up: webinars about to start, or live now.
+  for (const webinar of soon) {
+    const live = webinar.webinarStatus === 'LIVE'
+    items.push({
+      id: `soon:${webinar.id}:${webinar.webinarStatus}`,
+      section: 'soon',
+      icon: live ? 'live' : 'calendar',
+      title: webinar.title,
+      detail: live ? 'Live now. Your audience is in the room.' : webinar.webinarStatus === 'WAITING_ROOM' ? 'The waiting room is open.' : undefined,
+      at: webinar.startTime.toISOString(),
+      href: webinar.slug ? `/live/${webinar.slug}/room` : `/projects?edit=${webinar.id}`,
+    })
+  }
+
+  // What happened lately: sales and new leads per product, form requests.
+  for (const order of orders) {
+    const who = order.contact?.name || order.contact?.email || order.contact?.phone || 'Someone'
+    const product = order.webinar?.title ?? 'your business'
+    const paid = order.status !== 'PENDING'
+    items.push({
+      id: `order:${order.id}:${order.status}`,
+      section: 'new',
+      icon: paid ? 'sale' : 'lead',
+      title: paid
+        ? `${order.status === 'DEPOSIT_PAID' ? 'Deposit' : 'Sale'} · ${money(order.amountPaidCents || order.amountTotalCents, order.currency)} on ${product}`
+        : `New lead on ${product}`,
+      detail: paid ? `${who} paid.` : `${who} started an order. Follow up while they’re interested.`,
+      at: (order.paidAt ?? order.createdAt).toISOString(),
+      href: order.webinar ? `/projects?edit=${order.webinar.id}` : '/projects',
+    })
+  }
+  for (const form of forms) {
+    const fields = record(form.fields)
+    const name = field(fields, /name/i)
+    const reach = field(fields, /phone|mobile|whatsapp/i) || field(fields, /e-?mail/i)
+    items.push({
+      id: `form:${form.id}`,
+      section: 'new',
+      icon: 'form',
+      title: `New form request${name ? ` from ${name}` : ''}`,
+      detail: reach ? `Reach them at ${reach}.` : 'Someone filled in your website form.',
+      at: form.createdAt.toISOString(),
+      href: '/lead',
+    })
+  }
+
+  // Approvals: a lead match shows its email; everything else is one line with Allow / Deny.
+  const emailApprovals: EmailApproval[] = []
+  const changeApprovals: ChangeApproval[] = []
+  for (const request of pending) {
+    const input = record(request.input)
+    const display = record(input.display)
+    const payload = record(input.payload)
+    const agent = `${request.runTitle} · ${CLIENT_LABEL[request.client] ?? request.client}`
+    if (EDITABLE_EMAIL_TOOLS.has(request.tool) && text(payload.body)) {
+      emailApprovals.push({
+        id: request.id,
+        to: text(display.to),
+        offer: text(payload.offer ?? display.offer),
+        why: text(payload.why ?? display.whyItFits),
+        subject: text(payload.subject ?? display.subject),
+        body: text(payload.body),
+        agent,
+        at: request.createdAt.toISOString(),
+      })
+    } else {
+      changeApprovals.push({
+        id: request.id,
+        title: AGENT_ACTION_LABEL[request.tool] ?? request.title,
+        detail: request.detail ?? undefined,
+        preview: previewOf(display),
+        agent,
+        at: request.createdAt.toISOString(),
+      })
+    }
+  }
+
+  const needsItems = items.filter((item) => item.section === 'needs').length
+  return {
+    items,
+    emailApprovals,
+    changeApprovals,
+    alwaysAllowed: grants.map((grant) => ({ id: grant.id, label: AGENT_ACTION_LABEL[grant.tool] ?? grant.tool })),
+    needsCount: needsItems + emailApprovals.length + changeApprovals.length,
+    subscribed: Boolean(user?.subscription),
+  }
+}

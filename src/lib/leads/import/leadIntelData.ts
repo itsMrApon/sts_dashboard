@@ -3,10 +3,12 @@ import { prismaClient } from '@/lib/prismaClient'
 import { decryptToken } from '@/lib/messages/encrypt'
 import { resolveSerperApiKey } from '@/lib/leads/webResearch'
 import { isDatabaseConnectivityError, logDatabaseConnectivityFailure } from '@/lib/prismaErrors'
+import { loadLeadAppUrls } from './leadAppClients'
+import type { LeadAppKind } from './leadAppInfo'
 import { parseImportColumnMapping, type ImportApp, type ImportColumnMapping } from './leadImportApps'
 import { findN8nConnector } from './n8nScripts'
 
-/** What /lead/intel renders. Loaded on the server for the signed-in user only. */
+/** What Lead → Apps renders. Loaded on the server for the signed-in user only. */
 
 export function appBaseUrl() {
   return (
@@ -43,6 +45,8 @@ export type LeadIntelData = {
     niche: string
     recentSearches: Array<{ location: string; niche: string }>
   }
+  /** The creator's own Twenty, listmonk and Mautic: their address when connected. */
+  leadApps: Record<LeadAppKind, string | null>
   batches: LeadIntelBatch[]
 }
 
@@ -58,6 +62,7 @@ export async function getLeadIntelData(userId: string): Promise<LeadIntelData | 
       searches,
       serperKey,
       n8nConnector,
+      leadApps,
     ] =
       await Promise.all([
         prismaClient.callIntelSettings.findUnique({
@@ -88,6 +93,7 @@ export async function getLeadIntelData(userId: string): Promise<LeadIntelData | 
         }),
         resolveSerperApiKey(userId),
         findN8nConnector(userId),
+        loadLeadAppUrls(userId),
       ])
 
     const mappings: LeadIntelData['mappings'] = {}
@@ -127,6 +133,7 @@ export async function getLeadIntelData(userId: string): Promise<LeadIntelData | 
         niche: settings?.businessNiche?.trim() || '',
         recentSearches: recentSearches.slice(0, 6),
       },
+      leadApps,
       batches: batches.map((b) => ({
         id: b.id,
         app: b.app as ImportApp,

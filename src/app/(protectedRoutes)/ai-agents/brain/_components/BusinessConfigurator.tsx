@@ -28,7 +28,7 @@ import { StudioSection, type StudioAccent } from '@/components/services/studio/S
 import { Button } from '@/components/ui/button'
 import type { BusinessSiteContent, SiteSection } from '@/lib/business/siteContent'
 import type { GuideService } from '@/lib/services/snippets'
-import { BusinessProductsCard } from '../../_components/BusinessProductsCard'
+import { BusinessProductsCard } from './BusinessProductsCard'
 import { SakugaTabs } from '@/components/sakuga/SakugaTabs'
 import { DocsSection, FooterSection, KeyDatesSection, LiveSection, ServicesSection, SocialSection } from './sections'
 import type { BusinessOffer, LiveSession } from '@/lib/business/businessOffers'

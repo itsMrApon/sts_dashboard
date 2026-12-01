@@ -8,7 +8,7 @@ import { AgentInputError, int, str, type AgentTool } from '../types'
 /**
  * Messages for the agent: it reads conversations and writes drafts. A draft lands in the
  * conversation at once and only goes out when the creator clicks Send. Lead matches (this lead
- * needs what you sell) wait in Lead → Approval first; allowing one puts its email draft here.
+ * needs what you sell) wait in Notifications (the STS button) first; allowing one puts its email draft here.
  */
 export const MESSAGE_TOOLS: AgentTool[] = [
   {
@@ -144,7 +144,7 @@ export const MESSAGE_TOOLS: AgentTool[] = [
     area: 'leads',
     title: 'Lead match',
     description:
-      'You found a lead (id from list_leads) who needs something the business sells (from get_business_brain / list_offers). Propose the match with why it fits and a first email. The creator approves it in Lead → Approval; then the email waits as a draft in Messages for them to send.',
+      'You found a lead (id from list_leads) who needs something the business sells (from get_business_brain / list_offers). Propose the match with why it fits and a first email. The creator approves it in Notifications (the STS button); then the email waits as a draft in Messages for them to send.',
     inputSchema: {
       type: 'object',
       properties: {

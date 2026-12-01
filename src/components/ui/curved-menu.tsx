@@ -8,12 +8,18 @@
  * current package name, already a dependency).
  */
 
-import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react'
+import { AnimatePresence, motion, useDragControls, type PanInfo } from 'motion/react'
+import { useEffect, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
 
 const EASE = [0.76, 0, 0.24, 1] as const
+
+/** A swipe right this far (px), or this fast (px/s), closes the panel. */
+const SWIPE_CLOSE_DISTANCE = 90
+const SWIPE_CLOSE_VELOCITY = 500
+/** Touches that start here scroll or edit sideways themselves, so they never drag the panel. */
+const NO_SWIPE = 'input, textarea, select, pre, table, [contenteditable="true"], [data-no-swipe]'
 
 const SLIDE = {
   initial: { x: 'calc(100% + 100px)' },
@@ -100,6 +106,18 @@ export function CurvedPanel({
 
   const [spot, setSpot] = useState<{ top: number; right: number; contentTop: number } | null>(null)
 
+  // Swipe right to close, like a phone sheet: touch only (a mouse drag still selects text), and the
+  // panel follows the finger so the page behind never gets the gesture.
+  const drag = useDragControls()
+  const startSwipe = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'touch') return
+    if ((event.target as Element | null)?.closest(NO_SWIPE)) return
+    drag.start(event)
+  }
+  const endSwipe = (_: unknown, info: PanInfo) => {
+    if (info.offset.x > SWIPE_CLOSE_DISTANCE || info.velocity.x > SWIPE_CLOSE_VELOCITY) onClose()
+  }
+
   // Escape closes; the page behind does not scroll while the panel is open.
   useEffect(() => {
     if (!open) return
@@ -107,12 +125,21 @@ export function CurvedPanel({
       if (event.key === 'Escape' && !event.defaultPrevented) onClose()
     }
     window.addEventListener('keydown', onKey)
+    // Lock both: the page scrolls on <html> in most browsers, so locking <body> alone let swipes and
+    // scrollIntoView move the page behind the panel (and the X with it).
+    const root = document.documentElement
     const overflow = document.body.style.overflow
+    const rootOverflow = root.style.overflow
+    const rootOverscroll = root.style.overscrollBehavior
     document.body.style.overflow = 'hidden'
+    root.style.overflow = 'hidden'
+    root.style.overscrollBehavior = 'none'
     // Measured after the scroll lock, which can remove the scrollbar and shift the header.
     const measure = () => {
       const rect = anchor?.current?.getBoundingClientRect()
       if (!rect || !rect.width) return setSpot(null)
+      // An anchor scrolled off screen would put the X out of reach: keep the last good spot.
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight) return
       setSpot({
         top: rect.top,
         right: document.documentElement.clientWidth - rect.right,
@@ -125,6 +152,8 @@ export function CurvedPanel({
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('resize', measure)
       document.body.style.overflow = overflow
+      root.style.overflow = rootOverflow
+      root.style.overscrollBehavior = rootOverscroll
     }
   }, [open, onClose, anchor])
 
@@ -151,7 +180,19 @@ export function CurvedPanel({
             initial="initial"
             animate="enter"
             exit="exit"
-            className={cn('bg-background fixed top-0 right-0 z-50 flex h-[100dvh] w-screen flex-col', className)}
+            drag="x"
+            dragControls={drag}
+            dragListener={false}
+            dragDirectionLock
+            dragConstraints={{ left: 0, right: 0 }}
+            dragElastic={{ left: 0, right: 0.9 }}
+            dragMomentum={false}
+            onPointerDown={startSwipe}
+            onDragEnd={endSwipe}
+            // pan-y: the browser keeps vertical scrolling; sideways moves come to the swipe instead of
+            // going back a page or scrolling what's behind. overscroll-contain keeps scrolls in here.
+            style={{ touchAction: 'pan-y' }}
+            className={cn('bg-background fixed top-0 right-0 z-50 flex h-[100dvh] w-screen flex-col overscroll-contain', className)}
           >
             <MenuToggle
               active

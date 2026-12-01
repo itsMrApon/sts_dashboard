@@ -52,7 +52,7 @@ export function CliAuthorizeCard({
         <h1 className="text-lg font-semibold">{state === 'approved' ? 'Connected' : 'Refused'}</h1>
         <p className="text-muted-foreground text-sm">
           {state === 'approved'
-            ? `Go back to your terminal. ${clientLabel} is connected; changes it asks for will wait in Lead → Approval.`
+            ? `Go back to your terminal. ${clientLabel} is connected; changes it asks for will wait in your notifications (the STS button, top right).`
             : 'Nothing was connected. You can close this page.'}
         </p>
         <Link href="/social" className="text-sm underline">
@@ -93,7 +93,7 @@ export function CliAuthorizeCard({
         </ul>
         <p className="text-muted-foreground mt-2 text-xs">
           For {clientLabel} and the website set up from this computer. New connections and n8n imports wait for
-          you in Lead → Approval. It never sees payments or customers’ contact details. Disconnect it any time with{' '}
+          you in your notifications (the STS button). It never sees payments or customers’ contact details. Disconnect it any time with{' '}
           <code className="font-mono">npx @sts-ai/cli logout</code>.
         </p>
       </div>

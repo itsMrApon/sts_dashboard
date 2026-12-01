@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation'
 import { sidebarData } from '@/lib/data'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import Link from 'next/link'
-import { UserButton } from '@clerk/nextjs'
+import AccountButton from '@/components/ReusableComponent/AccountButton'
 
 const Sidebar = () => {
   const pathname = usePathname()
@@ -39,7 +39,7 @@ const Sidebar = () => {
         </TooltipProvider>
           ))}
         </div>
-        <UserButton />
+        <AccountButton />
       </div>
     </div>
 

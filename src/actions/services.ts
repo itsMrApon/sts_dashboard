@@ -141,6 +141,7 @@ export async function setBusinessProducts(input: { add: string[]; remove: string
     }
   })
   revalidatePath('/services', 'layout')
+  revalidatePath('/ai-agents/brain', 'layout')
   revalidateTag('projects-list')
   return { ok: true }
 }

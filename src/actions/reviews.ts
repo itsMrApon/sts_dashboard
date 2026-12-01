@@ -30,7 +30,7 @@ export async function createReviewLink(input: { customerName: string }): Promise
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
   const request = await createReviewRequest({ userId, customerName: input.customerName })
-  revalidatePath('/services/reviews')
+  revalidatePath('/ai-agents/brain', 'layout')
   return { ok: true, token: request.token }
 }
 
@@ -42,7 +42,7 @@ export async function setReviewStatus(input: { id: string; status: 'APPROVED' | 
     data: { status: input.status, approvedAt: input.status === 'APPROVED' ? new Date() : null },
   })
   if (updated.count === 0) return { ok: false, error: 'That review is not ready to show yet.' }
-  revalidatePath('/services/reviews')
+  revalidatePath('/ai-agents/brain', 'layout')
   return { ok: true }
 }
 
@@ -50,7 +50,7 @@ export async function deleteReviewRequest(input: { id: string }): Promise<Result
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
   await prismaClient.review.deleteMany({ where: { id: input.id, userId, status: 'REQUESTED' } })
-  revalidatePath('/services/reviews')
+  revalidatePath('/ai-agents/brain', 'layout')
   return { ok: true }
 }
 
@@ -63,6 +63,6 @@ export async function saveReviewSettings(input: { autoRequest: boolean; delayDay
     create: { userId, autoRequest: input.autoRequest, delayDays },
     update: { autoRequest: input.autoRequest, delayDays },
   })
-  revalidatePath('/services/reviews')
+  revalidatePath('/ai-agents/brain', 'layout')
   return { ok: true, message: input.autoRequest ? `Buyers are asked ${delayDays} days after paying.` : 'Automatic requests are off.' }
 }

@@ -11,7 +11,7 @@ import { findAgentTool } from '@/lib/agentBridge/registry'
 /**
  * Lead matches: the AI reads the creator's open leads next to what the business sells and picks
  * the leads that clearly need one of the offers. Each strong fit becomes a "Lead match" card in
- * Lead → Approval with the reason and a first email. Allowing it puts the email as a draft in
+ * Notifications (the STS button) with the reason and a first email. Allowing it puts the email as a draft in
  * Messages; nothing is sent until the creator clicks Send.
  */
 

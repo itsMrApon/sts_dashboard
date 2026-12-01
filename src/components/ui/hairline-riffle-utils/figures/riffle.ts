@@ -115,13 +115,27 @@ export const mount = ({ stage, svg, read, options }: FigureEls, value: number): 
   bag.on(stage, "click", pick);
 
   bag.add(pointer(stage, { move: (p) => setActive(hit(p)), leave: () => setActive(-1) }));
-  bag.on(stage, "keydown", (e) => {
-    if (e.key === "ArrowLeft" || e.key === "ArrowDown") { setActive(act < 0 ? N - 1 : Math.min(N - 1, act + 1)); e.preventDefault(); }
-    else if (e.key === "ArrowRight" || e.key === "ArrowUp") { setActive(act < 0 ? N - 1 : Math.max(0, act - 1)); e.preventDefault(); }
+  // sts-ai: Right/Down pull the next folder and Left/Up the one before, like the Projects carousel
+  // (the first press pulls folder 1). `fromPage` keys skip Space, which belongs to the page.
+  function onKey(e: KeyboardEvent, fromPage: boolean) {
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") { setActive(act < 0 ? N - 1 : Math.max(0, act - 1)); e.preventDefault(); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { setActive(act < 0 ? N - 1 : Math.min(N - 1, act + 1)); e.preventDefault(); }
     // Escape puts a pulled card back and claims the key; at rest it passes on to the page.
     else if (e.key === "Escape" && act >= 0) { setActive(-1); e.preventDefault(); }
-    else if ((e.key === "Enter" || e.key === " ") && act >= 0) { pick(); e.preventDefault(); }
-  });
+    else if ((e.key === "Enter" || (!fromPage && e.key === " ")) && act >= 0) { pick(); e.preventDefault(); }
+  }
+  bag.on(stage, "keydown", (e) => onKey(e, false));
+  // sts-ai: page-wide keys, read from the live options so `pageKeys` can change after mount.
+  const onPageKey = (e: KeyboardEvent) => {
+    if (!options?.pageKeys || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (target && stage.contains(target)) return; // the stage's own listener has it
+    if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="menu"], [role="listbox"]')) return;
+    if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+    onKey(e, true);
+  };
+  window.addEventListener("keydown", onPageKey);
+  bag.add(() => window.removeEventListener("keydown", onPageKey));
   bag.on(stage, "blur", () => setActive(-1));
   bag.add(() => svg.replaceChildren());
 

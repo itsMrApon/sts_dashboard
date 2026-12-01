@@ -13,8 +13,9 @@ export type VerifyRoomOwnershipResult =
   | { ok: false; reason: 'UNAUTHENTICATED' | 'FORBIDDEN' }
 
 /**
- * Messaging room access: agent exists, or current user owns a MessageChannel for this roomName
- * (covers orphan channels after agent deletion and channel-only navigation).
+ * Messaging room access: the room's agent belongs to the current user (directly or through their
+ * business), or the user owns a MessageChannel for this roomName (covers orphan channels after agent
+ * deletion and channel-only navigation).
  */
 export async function verifyRoomOwnership(
   roomName: string,
@@ -49,8 +50,18 @@ export async function verifyRoomOwnership(
   )
 
   if (agent) {
-    timer.end({ result: 'agent' })
-    return { ok: true, agent }
+    // The agent must be this creator's: its own row, or linked to their business. An agent merely
+    // existing is not enough (any signed-in creator could otherwise read or change another
+    // creator's website settings by its room name).
+    const owned =
+      agent.userId === user.id ||
+      (await prismaClient.publishAgent.count({ where: { agentId: agent.id, publishProfile: { userId: user.id } } })) > 0
+    if (owned) {
+      timer.end({ result: 'agent' })
+      return { ok: true, agent }
+    }
+    timer.end({ result: 'forbidden' })
+    return { ok: false, reason: 'FORBIDDEN' }
   }
 
   const userScopedChannel = await timeAsync(

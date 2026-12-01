@@ -3,7 +3,7 @@
 import React from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { UserButton } from '@clerk/nextjs'
+import AccountButton from '@/components/ReusableComponent/AccountButton'
 import { sidebarData } from '@/lib/data'
 import { cn } from '@/lib/utils'
 
@@ -39,7 +39,7 @@ export default function MobileNav() {
           )
         })}
         <li className="flex h-11 w-11 items-center justify-center">
-          <UserButton />
+          <AccountButton />
         </li>
       </ul>
     </nav>

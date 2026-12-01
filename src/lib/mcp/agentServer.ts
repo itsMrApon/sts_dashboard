@@ -8,7 +8,7 @@ import { brainToMarkdown, loadApprovedReviews, loadBusinessBrain } from './busin
  * A small, stateless MCP server (Streamable HTTP transport, JSON responses, no SSE) for the
  * creator's own AI agent: Claude Code, Codex or Cursor, set up by `npx @sts-ai/cli init`.
  * Tools come from the agent bridge registry: read tools answer at once, write tools become
- * requests the creator approves in Lead → Approval.
+ * requests the creator approves in Notifications (the STS button).
  */
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const
@@ -22,7 +22,7 @@ const INSTRUCTIONS = [
   'Answers and the business description are saved at once (propose_answer, propose_business_description):',
   'when the creator tells you facts about their business, save them. Anything that reaches a customer',
   '(draft_reply, draft_email_to_lead) or touches connections (propose_connection, import_n8n_workflow,',
-  'act_on_connection) waits for the creator in sts-ai → Lead → Approval. So do changes to the website',
+  'act_on_connection) waits for the creator in sts-ai → Notifications (the STS button, top right). So do changes to the website',
   'services and their assistants (create_assistant, set_service_assistant, update_assistant,',
   'set_chat_greeting, set_form_questions, update_tour); set_service_on is applied at once.',
   'Read list_services and list_assistants first. Pass a short `task` and a `why`;',
@@ -56,7 +56,7 @@ function describe(tool: AgentTool) {
   return {
     name: tool.name,
     title: tool.title,
-    description: tool.policy === 'direct' ? tool.description : `${tool.description} (Needs the creator’s approval in sts-ai → Lead → Approval.)`,
+    description: tool.policy === 'direct' ? tool.description : `${tool.description} (Needs the creator’s approval in sts-ai → Notifications (the STS button, top right).)`,
     inputSchema: { ...schema, properties: { ...(schema.properties ?? {}), ...WRITE_TOOL_EXTRA_PROPERTIES } },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: tool.area === 'integrations' },
   }
@@ -71,10 +71,10 @@ async function callTool(ctx: AgentContext, name: string, args: Record<string, un
       return typeof output === 'string' ? text(output) : text(output.text, output.structured ? { structuredContent: output.structured } : undefined)
     }
     const outcome = await submitWriteRequest(ctx, tool, args)
-    const approvalUrl = `${process.env.NEXT_PUBLIC_APP_URL || ''}/lead/approval`
+    const approvalUrl = `${process.env.NEXT_PUBLIC_APP_URL || ''}/home?notifications=1`
     if (outcome.status === 'PENDING') {
       return text(
-        `Request ${outcome.requestId} is waiting for the creator’s approval in sts-ai → Lead → Approval (${approvalUrl}). Nothing has changed yet. Tell the creator, then check with get_request_status.`,
+        `Request ${outcome.requestId} is waiting for the creator’s approval in sts-ai → Notifications (the STS button, top right) (${approvalUrl}). Nothing has changed yet. Tell the creator, then check with get_request_status.`,
         { structuredContent: { ...outcome } },
       )
     }

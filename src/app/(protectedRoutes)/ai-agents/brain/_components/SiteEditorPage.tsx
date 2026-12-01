@@ -3,8 +3,8 @@ import { headers } from 'next/headers'
 import { loadBusinessOffers, loadUpcomingLiveSessions } from '@/lib/business/businessOffers'
 import { siteContentFromLegacy } from '@/lib/business/siteContent'
 import { loadPublicBusiness } from '@/lib/public/publicService'
-import { loadServicesContext } from '../../_lib/servicesContext'
-import { ServicesShell } from '../../_components/ServicesShell'
+import { loadServicesContext } from '../../../services/_lib/servicesContext'
+import { BrainShell } from './BrainShell'
 import { BusinessConfigurator, type SiteEditorId } from './BusinessConfigurator'
 
 /**
@@ -57,7 +57,7 @@ export async function SiteEditorPage({ editor, title }: { editor: SiteEditorId; 
   })
 
   return (
-    <ServicesShell title={title}>
+    <BrainShell title={title}>
       <BusinessConfigurator
         editor={editor}
         businessName={business.name}
@@ -72,6 +72,6 @@ export async function SiteEditorPage({ editor, title }: { editor: SiteEditorId; 
         linkedProjectIds={linked.map((row) => row.webinarId)}
         liveSessions={liveSessions}
       />
-    </ServicesShell>
+    </BrainShell>
   )
 }

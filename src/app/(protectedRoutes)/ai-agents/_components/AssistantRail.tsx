@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Bot, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings2, X } from 'lucide-react'
+import { Bot, PanelLeftClose, PanelLeftOpen, Plus, Search, X } from 'lucide-react'
 import type { AssistantSummary } from '@/actions/assistants'
 import { Button } from '@/components/ui/button'
 import { CategoryList, type Category } from '@/components/ui/category-list'
@@ -19,7 +19,6 @@ type Props = {
   creating: boolean
   onOpen: (assistant: AssistantSummary) => void
   onCreate: () => void
-  onConfig: () => void
   onDelete: (assistant: AssistantSummary) => void
 }
 
@@ -67,7 +66,7 @@ function writeCookie(collapsed: boolean) {
  * The assistants list as a rail: a 64px strip of letter tiles, or the full boxed list. The state is
  * remembered in a cookie; `[` toggles it from anywhere on the page outside a text field.
  */
-export function AssistantRail({ assistants, activeId, initialCollapsed, creating, onOpen, onCreate, onConfig, onDelete }: Props) {
+export function AssistantRail({ assistants, activeId, initialCollapsed, creating, onOpen, onCreate, onDelete }: Props) {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [query, setQuery] = useState('')
 
@@ -183,13 +182,6 @@ export function AssistantRail({ assistants, activeId, initialCollapsed, creating
             }
           />
         </div>
-        {/* Settings live at the bottom, like the collapsed strip's gear. */}
-        <div className="border-t border-border p-4">
-          <Button variant="outline" className="w-full bg-background/60" onClick={onConfig}>
-            <Settings2 className="mr-1.5 h-4 w-4" />
-            Config Agent
-          </Button>
-        </div>
       </div>
 
       {/* Collapsed strip of letter tiles (md+ only). */}
@@ -264,21 +256,6 @@ export function AssistantRail({ assistants, activeId, initialCollapsed, creating
               </li>
             </ul>
           </nav>
-          <div className="border-t border-border py-3">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={onConfig}
-                  aria-label="Config Agent"
-                  className="flex h-10 w-10 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <Settings2 className="h-4 w-4" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right">Config Agent</TooltipContent>
-            </Tooltip>
-          </div>
         </div>
       ) : null}
     </div>

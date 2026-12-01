@@ -33,7 +33,7 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 
 function make(name: string, mount: (el: HTMLElement, options?: HairlineOptions) => Figure): HairlineComponent {
   const Component = forwardRef<HTMLDivElement, HairlineProps>(function Hairline(props, ref) {
-    const { intensity, theme, label, onRead, onPick, labels, play, style, ...attrs } = props;
+    const { intensity, theme, label, onRead, onPick, labels, play, pageKeys, style, ...attrs } = props;
     /* aria-label stays on the div and is the figure's label too, so the two never disagree about the name */
     const named = label ?? props["aria-label"];
 
@@ -51,7 +51,7 @@ function make(name: string, mount: (el: HTMLElement, options?: HairlineOptions) 
 
     useIsoLayoutEffect(() => {
       const f = mount(el.current!, {
-        intensity, theme, label: named, labels, play,
+        intensity, theme, label: named, labels, play, pageKeys,
         onRead: (text) => read.current?.(text),
         onPick: (card) => picked.current?.(card),
       });
@@ -61,7 +61,7 @@ function make(name: string, mount: (el: HTMLElement, options?: HairlineOptions) 
     }, []);
 
     /* every key is sent, so a prop that was removed goes back to its default */
-    useIsoLayoutEffect(() => { figure.current?.update({ intensity, theme, label: named, play }); }, [intensity, theme, named, play]);
+    useIsoLayoutEffect(() => { figure.current?.update({ intensity, theme, label: named, play, pageKeys }); }, [intensity, theme, named, play, pageKeys]);
 
     return <div {...attrs} ref={set} style={{ aspectRatio: "5 / 4", ...style }} />;
   });
@@ -69,7 +69,7 @@ function make(name: string, mount: (el: HTMLElement, options?: HairlineOptions) 
   return Component;
 }
 
-/** A tray of folders. The folder under the pointer stands up; the arrow keys walk the folders. `intensity` spreads the ripple further from the pulled folder. */
+/** A tray of folders. The folder under the pointer stands up; the arrow keys walk the folders (page-wide with `pageKeys`). `intensity` spreads the ripple further from the pulled folder. */
 export const Riffle = make("Riffle", riffle);
 
 export default Riffle;

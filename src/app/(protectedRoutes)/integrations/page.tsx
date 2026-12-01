@@ -4,6 +4,7 @@ import { getPartnerConnectorsForWorkspace } from '@/actions/inboundConnectors'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { prismaClient } from '@/lib/prismaClient'
 import { startPerf, timeAsync } from '@/lib/dev/perf'
+import { loadLeadAppUrls } from '@/lib/leads/import/leadAppClients'
 import { loadLeadConnectionSettings } from '@/lib/leads/leadConnectionSettings'
 import { loadTriggerSettings } from '@/lib/jobs/triggerSettings'
 import { isPlatformOwner } from '@/lib/platform/platformOwner'
@@ -17,7 +18,7 @@ const page = async () => {
   const business = await getCreatorBusiness(auth.user.id)
   if (!business) redirect('/onboarding')
 
-  const [connectors, telegram, phoneLine, leadSettings] = await Promise.all([
+  const [connectors, telegram, phoneLine, leadSettings, leadApps] = await Promise.all([
     timeAsync('route.integrations.getPartnerConnectors', () =>
       getPartnerConnectorsForWorkspace(business.workspaceId, auth.user.id),
     ),
@@ -30,6 +31,7 @@ const page = async () => {
       select: { phoneNumber: true },
     }),
     loadLeadConnectionSettings(auth.user.id),
+    loadLeadAppUrls(auth.user.id),
   ])
   const [whatsAppRow, instagramRow, emailRow] = await Promise.all([
     prismaClient.whatsAppConnection.findUnique({ where: { userId: auth.user.id }, select: { displayPhone: true } }),
@@ -56,6 +58,7 @@ const page = async () => {
         gcalLinked: leadSettings.gcalOk && !leadSettings.gcalNeedsReconnect,
         serperOk: leadSettings.serperConfigured,
       }}
+      leadApps={leadApps}
       triggerDev={triggerDev}
       whatsApp={whatsAppRow ? whatsAppRow.displayPhone || 'Connected' : null}
       instagram={instagramRow ? instagramRow.username || 'your account' : null}

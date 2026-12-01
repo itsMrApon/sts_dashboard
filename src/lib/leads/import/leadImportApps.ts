@@ -3,12 +3,12 @@
  * the import route and the n8n webhook, so it must stay free of server-only imports.
  */
 
-/** Apps that send leads through an import (a file, a link or a webhook push). */
-export const IMPORT_APPS = ['SELLBIRD', 'N8N', 'CSV', 'GOOGLE_DRIVE'] as const
+/** Apps that send leads through an import (a file, a link, a webhook push or a connected app's API). */
+export const IMPORT_APPS = ['SELLBIRD', 'N8N', 'CSV', 'GOOGLE_DRIVE', 'TWENTY', 'LISTMONK', 'MAUTIC'] as const
 export type ImportApp = (typeof IMPORT_APPS)[number]
 
 /** Every app on the board, including the two that bring leads in on their own. */
-export const LEAD_APPS = ['SELLBIRD', 'GOOGLE_MAPS', 'N8N', 'FATHOM', 'CSV', 'GOOGLE_DRIVE'] as const
+export const LEAD_APPS = ['SELLBIRD', 'GOOGLE_MAPS', 'N8N', 'FATHOM', 'CSV', 'GOOGLE_DRIVE', 'TWENTY', 'LISTMONK', 'MAUTIC'] as const
 export type LeadApp = (typeof LEAD_APPS)[number]
 
 export const LEAD_APP_LABEL: Record<LeadApp, string> = {
@@ -18,6 +18,9 @@ export const LEAD_APP_LABEL: Record<LeadApp, string> = {
   FATHOM: 'Fathom',
   CSV: 'Your own CSV',
   GOOGLE_DRIVE: 'Google Drive',
+  TWENTY: 'Twenty',
+  LISTMONK: 'listmonk',
+  MAUTIC: 'Mautic',
 }
 
 /** What each app brings, shown under its name on the board. */
@@ -28,6 +31,9 @@ export const LEAD_APP_PROVIDES: Record<LeadApp, string> = {
   FATHOM: 'calls · summaries',
   CSV: 'any spreadsheet export',
   GOOGLE_DRIVE: 'a shared CSV or Sheet',
+  TWENTY: 'people · companies',
+  LISTMONK: 'newsletter subscribers',
+  MAUTIC: 'marketing contacts',
 }
 
 export function isImportApp(value: unknown): value is ImportApp {

@@ -1,14 +1,15 @@
-import Link from 'next/link'
 import { notFound, redirect } from 'next/navigation'
-import { ArrowLeft } from 'lucide-react'
 import { onAuthenticateUser } from '@/actions/auth'
+import { WEBINAR_STATUS_LABEL } from '@/lib/offers/offerSummary'
 import { prismaClient } from '@/lib/prismaClient'
 import { loadQuestionGroups } from '@/lib/questions/questionGroups'
 import { QuestionGroupsView } from '../../_components/QuestionGroupsView'
+import { QuestionsShell } from '../../_components/QuestionsShell'
+import { projectLook } from '../../_lib/projectLook'
 
 type Props = { params: Promise<{ projectId: string }> }
 
-/** One project's questions: what buyers asked its AI, grouped, with the creator's answers. */
+/** One project's questions: what buyers asked its AI, grouped, with the creator's answers, over the project's own cover. */
 export default async function ProjectQuestionsPage({ params }: Props) {
   const [{ projectId }, auth] = await Promise.all([params, onAuthenticateUser()])
   if (!auth.user) redirect('/sign-in')
@@ -16,27 +17,25 @@ export default async function ProjectQuestionsPage({ params }: Props) {
 
   const project = await prismaClient.webinar.findFirst({
     where: { id: projectId, presenterId: auth.user.id, deletedAt: null },
-    select: { id: true, title: true },
+    select: { id: true, title: true, kind: true, thumbnail: true, webinarStatus: true },
   })
   if (!project) notFound()
   const groups = await loadQuestionGroups(auth.user.id, project.id)
 
+  const isProduct = project.kind === 'PRODUCT'
+  const eyebrow = ['Questions', isProduct ? 'Product' : 'Webinar', isProduct ? null : WEBINAR_STATUS_LABEL[project.webinarStatus]]
+    .filter(Boolean)
+    .join(' · ')
+
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 py-2">
-      <div className="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
-        <Link href="/projects" className="inline-flex items-center gap-1.5 hover:text-foreground">
-          <ArrowLeft className="size-4" />
-          Projects
-        </Link>
-        <Link href="/projects?inbox=1" className="hover:text-foreground">
-          Conversations
-        </Link>
-      </div>
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Questions · {project.title}</h1>
-        <p className="text-sm text-muted-foreground">What buyers asked this project&apos;s AI, grouped by meaning.</p>
-      </div>
+    <QuestionsShell
+      look={projectLook({ id: project.id, thumbnail: project.thumbnail, live: !isProduct && project.webinarStatus === 'LIVE' })}
+      eyebrow={eyebrow}
+      title={project.title}
+      subtitle="What buyers asked this project's AI, grouped by meaning."
+      showConversations
+    >
       <QuestionGroupsView groups={groups} general={false} />
-    </div>
+    </QuestionsShell>
   )
 }

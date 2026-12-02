@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { formatDistanceToNowStrict } from 'date-fns'
-import { ArrowLeft, BrainCircuit, CornerDownLeft, Loader2, SquarePen } from 'lucide-react'
+import { Archive, ArchiveRestore, Bot, BotOff, BrainCircuit, ChevronDown, CornerDownLeft, Loader2, SquarePen } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
@@ -14,7 +14,28 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { ChatSidebar, MenuItem, type ChatThread } from '@/components/ui/chat-sidebar'
+import {
+  ChatSidebar,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+  PanelLeftIcon,
+  PinIcon,
+  Trash2Icon,
+  type ChatThread,
+} from '@/components/ui/chat-sidebar'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import {
   composeDraftAction,
   composeLeadEmailAction,
@@ -25,7 +46,7 @@ import {
   discardDraftAction,
   loadThreadAction,
   searchEmailLeadsAction,
-  sendLeadEmailAction,
+  sendNewEmailAction,
   sendReplyAction,
   setAiPausedAction,
 } from '@/actions/messages'
@@ -145,14 +166,18 @@ export function MessageInbox({
     if (!openId) return
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return
-      void loadThreadAction({ id: openId }).then((res) => {
-        if (!res.ok) return
-        setThread((current) =>
-          current && current.id === res.data.id && current.messages.length === res.data.messages.length && current.aiPaused === res.data.aiPaused
-            ? current
-            : res.data,
-        )
-      })
+      loadThreadAction({ id: openId })
+        .then((res) => {
+          if (!res.ok) return
+          setThread((current) =>
+            current && current.id === res.data.id && current.messages.length === res.data.messages.length && current.aiPaused === res.data.aiPaused
+              ? current
+              : res.data,
+          )
+        })
+        // A background check that the browser cut off (reload, sleep, network blip) just waits for
+        // the next one; left uncaught it surfaced as "Failed to fetch".
+        .catch(() => {})
     }, THREAD_REFRESH_MS)
     return () => window.clearInterval(timer)
   }, [openId])
@@ -182,9 +207,9 @@ export function MessageInbox({
     title: t.title,
     updatedAt: t.lastAt ?? 0,
     pinned: t.pinned,
-    // Only your own AI chats rename and delete; customer conversations archive instead.
+    // Only your own AI chats rename; every thread deletes except Instagram (rebuilt from campaigns).
     renamable: t.mine,
-    deletable: t.mine,
+    deletable: t.deletable,
     // Hand: they are waiting for you. Dot: a draft is ready to send.
     status: t.needsReply ? ('needs-input' as const) : t.hasDraft ? ('unread' as const) : ('idle' as const),
   }))
@@ -297,7 +322,7 @@ export function MessageInbox({
           maxWidth={360}
           // On phones the list is the whole screen (its own width is inline, hence the !), with no
           // collapse button (there is nothing beside it to make room for).
-          className="pt-(--panel-top) max-md:!w-full max-md:border-e-0 max-md:[&_button[aria-label='Close_sidebar']]:hidden"
+          className="pt-(--panel-row) max-md:!w-full max-md:border-e-0 max-md:[&_button[aria-label='Close_sidebar']]:hidden"
           header={
             <div className="flex flex-wrap gap-1 pt-1" role="tablist" aria-label="Filter conversations">
               {filters.map((f) => (
@@ -328,7 +353,7 @@ export function MessageInbox({
         />
       </div>
 
-      <section className={cn('min-w-0 flex-1 flex-col pt-(--panel-top)', mobileList ? 'hidden md:flex' : 'flex')}>
+      <section className={cn('min-w-0 flex-1 flex-col pt-(--panel-row)', mobileList ? 'hidden md:flex' : 'flex')}>
         {!openId ? (
           <NewChatView
             partner={partnerAssistant}
@@ -355,6 +380,11 @@ export function MessageInbox({
               setMobileList(true)
             }}
             onNewChat={openNewChat}
+            pinned={byId.get(thread.id)?.pinned ?? thread.pinned}
+            archived={byId.get(thread.id)?.archived ?? thread.archived}
+            onPin={(pinned) => saveState(thread.id, { pinned }, pinned ? 'Pinned' : 'Unpinned')}
+            onArchive={(next) => archive(thread.id, next)}
+            onDelete={() => remove(thread.id)}
             onChange={(next) => {
               setThread(next)
               refresh()
@@ -374,6 +404,22 @@ export function MessageInbox({
         }}
       />
     </div>
+  )
+}
+
+/** Phones: opens the conversation list, the same sidebar icon chatcn uses; a dot when someone is waiting. */
+function ShowListButton({ onClick, waiting = 0 }: { onClick: () => void; waiting?: number }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={waiting ? `Conversations, ${waiting} waiting` : 'Conversations'}
+      title="Conversations"
+      className="text-muted-foreground hover:text-foreground hover:bg-muted relative grid size-9 shrink-0 place-items-center rounded-md md:hidden"
+    >
+      <PanelLeftIcon className="size-4" />
+      {waiting ? <span aria-hidden className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-emerald-500" /> : null}
+    </button>
   )
 }
 
@@ -483,12 +529,8 @@ function NewChatView({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Phones: the list is one tap away, top left (the panel's X is top right). */}
-      <div className="flex h-10 shrink-0 items-center px-3 md:hidden">
-        <button type="button" onClick={onShowList} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1.5 text-sm">
-          <ArrowLeft className="size-4" />
-          Chats
-          {waiting ? <span className="rounded-full bg-emerald-500/15 px-1.5 text-[11px] font-medium text-emerald-500">{waiting} waiting</span> : null}
-        </button>
+      <div className="flex h-12 shrink-0 items-center pr-(--panel-x-space) pl-2 md:hidden">
+        <ShowListButton onClick={onShowList} waiting={waiting} />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4">
@@ -580,10 +622,10 @@ function NewChatView({
             <button
               type="button"
               onClick={onEmail}
-              title={canEmail ? 'Write to a lead from your own mailbox' : 'Connect your email in Integrations first'}
+              title={canEmail ? 'Write an email from your own mailbox' : 'Connect your email in Integrations first'}
               className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors"
             >
-              Email a lead
+              New email
             </button>
             {suggestions.length === 0 && partner ? (
               <Link href="/integrations" className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors">
@@ -614,6 +656,11 @@ function ThreadView({
   onFirstAskSent,
   onBack,
   onNewChat,
+  pinned,
+  archived,
+  onPin,
+  onArchive,
+  onDelete,
   onChange,
 }: {
   thread: ThreadDetail
@@ -623,6 +670,11 @@ function ThreadView({
   onFirstAskSent?: () => void
   onBack: () => void
   onNewChat: () => void
+  pinned: boolean
+  archived: boolean
+  onPin: (pinned: boolean) => void
+  onArchive: (archived: boolean) => void
+  onDelete: () => void
   onChange: (next: ThreadDetail) => void
 }) {
   const [text, setText] = useState(thread.draft?.body ?? '')
@@ -655,6 +707,7 @@ function ThreadView({
     setPickerOpen(false)
   }
   const [asking, setAsking] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [proposal, setProposal] = useState<PartnerProposal | null>(null)
 
   // A new draft (AI, agent, lead match) replaces what is in the box.
@@ -802,46 +855,108 @@ function ThreadView({
 
   return (
     <>
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
-        <button type="button" onClick={onBack} aria-label="Back to conversations" className="text-muted-foreground hover:text-foreground md:hidden">
-          <ArrowLeft className="size-4" />
-        </button>
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-sm font-medium">{thread.title}</h2>
-          <p className="text-muted-foreground truncate text-[11px]">
-            {SOURCE_LABEL[thread.source]}
-            {thread.context ? ` · ${thread.context}` : ''}
+      {/* One row with the panel's X (pr leaves room for it): list, title, then the actions. */}
+      <header className="border-border flex h-12 shrink-0 items-center gap-1 border-b pr-(--panel-x-space) pl-2 md:pl-4">
+        <ShowListButton onClick={onBack} />
+        {/* The title, then its ⌄ menu right after it (like a chat app's title menu); the rest of the row is free. */}
+        <div className="flex min-w-0 flex-1 items-center">
+          <p className="min-w-0 truncate px-1 text-sm" title={[thread.title, SOURCE_LABEL[thread.source], thread.context].filter(Boolean).join(' · ')}>
+            <span className="font-medium">{thread.title}</span>
+            <span className="text-muted-foreground">
+              {' · '}
+              {SOURCE_LABEL[thread.source]}
+              {thread.context ? ` · ${thread.context}` : ''}
+            </span>
             {thread.lead ? (
-              <>
+              <span className="text-muted-foreground">
                 {' · '}
                 <Link href={`/lead/${thread.lead.id}`} className="hover:text-foreground underline-offset-2 hover:underline">
                   Lead ({STATUS_LABEL[thread.lead.status] ?? thread.lead.status})
                 </Link>
-              </>
+              </span>
             ) : null}
           </p>
+          <Menu>
+            <MenuTrigger
+              aria-label="Conversation actions"
+              title="More"
+              className="text-muted-foreground hover:text-foreground hover:bg-muted data-[popup-open]:bg-muted data-[popup-open]:text-foreground grid size-7 shrink-0 place-items-center rounded-md outline-none"
+            >
+              <ChevronDown className="size-4" />
+            </MenuTrigger>
+            <MenuContent align="start" className="w-48">
+              <MenuItem onClick={() => onPin(!pinned)}>
+                <PinIcon />
+                {pinned ? 'Unpin' : 'Pin'}
+              </MenuItem>
+              <MenuItem onClick={() => onArchive(!archived)}>
+                {archived ? <ArchiveRestore /> : <Archive />}
+                {archived ? 'Unarchive' : 'Archive'}
+              </MenuItem>
+              {thread.deletable ? (
+                <>
+                  <MenuSeparator />
+                  <MenuItem
+                    onClick={() => setConfirmDelete(true)}
+                    className="text-(color:--chatcn-red) [&>svg]:text-(color:--chatcn-red) data-[highlighted]:[&>svg]:text-(color:--chatcn-red)"
+                  >
+                    <Trash2Icon />
+                    Delete
+                  </MenuItem>
+                </>
+              ) : null}
+            </MenuContent>
+          </Menu>
         </div>
-        <button
-          type="button"
-          onClick={onNewChat}
-          aria-label="New chat"
-          title="New chat"
-          className="text-muted-foreground hover:text-foreground grid size-8 place-items-center rounded-md"
-        >
-          <SquarePen className="size-4" />
-        </button>
+        {/* A new chat only makes sense from an AI chat; customer threads are answered, not restarted. */}
+        {isPartner ? (
+          <button
+            type="button"
+            onClick={onNewChat}
+            aria-label="New chat"
+            title="New chat"
+            className="text-muted-foreground hover:text-foreground hover:bg-muted grid size-9 place-items-center rounded-md"
+          >
+            <SquarePen className="size-4" />
+          </button>
+        ) : null}
         {aiChannel ? (
+          // The icon shows who answers now: the robot while Chat AI does, crossed out while you do.
           <button
             type="button"
             disabled={pending}
             onClick={toggleAi}
-            title="Your Chat AI answers customers on this channel. Take over to answer them yourself."
-            className="text-muted-foreground hover:text-foreground rounded-md border border-border px-2.5 py-1 text-xs disabled:opacity-50"
+            aria-label={thread.aiPaused ? 'Hand back to Chat AI' : 'Take over from Chat AI'}
+            aria-pressed={thread.aiPaused}
+            title={
+              thread.aiPaused
+                ? 'You are answering. Tap to hand the chat back to Chat AI.'
+                : 'Chat AI is answering. Tap to take over and answer yourself.'
+            }
+            // Black and white like the other header icons; the icon itself (crossed out or not) shows the state.
+            className="text-foreground hover:bg-muted grid size-9 place-items-center rounded-md transition-colors disabled:opacity-50"
           >
-            {thread.aiPaused ? 'Hand back to Chat AI' : 'Take over from Chat AI'}
+            {thread.aiPaused ? <BotOff className="size-4" /> : <Bot className="size-4" />}
           </button>
         ) : null}
       </header>
+
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this conversation?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {isPartner
+                ? 'The chat and its answers are removed for good.'
+                : `Its history is removed from STS for good. Nothing is unsent, and if ${thread.title} writes again, a new conversation starts.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={onDelete}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <div className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4', isPartner ? 'space-y-5' : 'space-y-3')}>
         {thread.messages.length === 0 && !asking ? (
@@ -864,17 +979,27 @@ function ThreadView({
               <PartnerAnswer key={m.id} text={m.text} />
             )
           ) : (
-            <div key={m.id} className={cn('flex flex-col', m.who === 'them' ? 'items-start' : 'items-end')}>
+            // People (the customer and you) get a bubble; what an AI wrote is plain text, like the AI chat.
+            <div
+              key={m.id}
+              className={cn('flex flex-col', m.who === 'them' ? 'items-start' : m.who === 'you' ? 'items-end' : 'items-stretch')}
+            >
               <div
                 className={cn(
-                  'max-w-[80%] rounded-2xl px-3.5 py-2 text-sm whitespace-pre-wrap',
-                  m.who === 'them' ? 'bg-muted rounded-bl-md' : 'bg-primary/10 rounded-br-md',
+                  'text-sm whitespace-pre-wrap',
+                  m.who === 'them'
+                    ? 'bg-muted max-w-[80%] rounded-2xl rounded-bl-md px-3.5 py-2'
+                    : m.who === 'you'
+                      ? 'bg-primary/10 max-w-[80%] rounded-2xl rounded-br-md px-3.5 py-2'
+                      : 'leading-relaxed',
                 )}
               >
                 {m.subject ? <p className="mb-1 font-medium">{m.subject}</p> : null}
                 {m.text}
               </div>
-              <span className="text-muted-foreground mt-0.5 px-1 text-[11px]">{[WHO_LABEL[m.who], ago(m.at)].filter(Boolean).join(' · ')}</span>
+              <span className={cn('text-muted-foreground mt-0.5 text-[11px]', m.who === 'ai' || m.who === 'agent' ? '' : 'px-1')}>
+                {[WHO_LABEL[m.who], ago(m.at)].filter(Boolean).join(' · ')}
+              </span>
             </div>
           ),
         )}
@@ -921,7 +1046,8 @@ function ThreadView({
             </div>
           </div>
         ) : null}
-        {thread.replyNote && !isPartner ? <p className="text-muted-foreground text-xs">{thread.replyNote}</p> : null}
+        {/* Only when it explains why you can't reply (the 24-hour window, a channel to connect). */}
+        {thread.replyNote && !isPartner && !thread.canReply ? <p className="text-muted-foreground text-xs">{thread.replyNote}</p> : null}
 
         {writing ? (
           <div className="space-y-2 rounded-md border border-border p-2.5">
@@ -1077,6 +1203,14 @@ function CallCard({ message }: { message: ThreadDetail['messages'][number] }) {
   )
 }
 
+const EMAIL_ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+type EmailLead = { id: string; name: string; email: string; status: string }
+
+/**
+ * New email, like any mail app: To, Subject, Message, Send. To takes any address; typing also
+ * suggests your leads (name, company or address), and picking one lets the AI write the draft.
+ */
 function NewEmailDialog({
   open,
   canEmail,
@@ -1088,35 +1222,56 @@ function NewEmailDialog({
   onClose: () => void
   onOpenThread: (threadId: string) => void
 }) {
-  const [search, setSearch] = useState('')
-  const [leads, setLeads] = useState<{ id: string; name: string; email: string; status: string }[]>([])
-  const [lead, setLead] = useState<{ id: string; name: string; email: string } | null>(null)
+  const [to, setTo] = useState('')
+  const [suggestions, setSuggestions] = useState<EmailLead[]>([])
+  const [showSuggestions, setShowSuggestions] = useState(false)
+  const [lead, setLead] = useState<EmailLead | null>(null)
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [pending, startTransition] = useTransition()
 
   useEffect(() => {
-    if (!open || !canEmail || lead) return
+    if (!open || !canEmail) return
+    let cancelled = false
     const timer = window.setTimeout(() => {
-      void searchEmailLeadsAction({ search }).then((res) => {
-        if (res.ok) setLeads(res.data)
-      })
+      searchEmailLeadsAction({ search: to.trim() })
+        .then((res) => {
+          if (!cancelled && res.ok) setSuggestions(res.data)
+        })
+        // A search cut off (closing the dialog, a reload) is fine: the next keystroke searches again.
+        .catch(() => {})
     }, 200)
-    return () => window.clearTimeout(timer)
-  }, [open, canEmail, search, lead])
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [open, canEmail, to])
+
+  const address = to.trim()
+  const validAddress = EMAIL_ADDRESS.test(address)
+  // Typing a lead's address by hand counts as picking them.
+  const matched = lead && lead.email.toLowerCase() === address.toLowerCase() ? lead : suggestions.find((l) => l.email.toLowerCase() === address.toLowerCase()) ?? null
+  const shownSuggestions = showSuggestions && !matched ? suggestions.slice(0, 5) : []
 
   function reset() {
+    setTo('')
     setLead(null)
-    setSearch('')
     setSubject('')
     setBody('')
+    setShowSuggestions(false)
+  }
+
+  function pick(next: EmailLead) {
+    setLead(next)
+    setTo(next.email)
+    setShowSuggestions(false)
   }
 
   function aiWrite(kind: string) {
-    if (!lead) return
+    if (!matched) return
     startTransition(
       guardAction(async () => {
-        const res = await composeLeadEmailAction({ leadId: lead.id, kind })
+        const res = await composeLeadEmailAction({ leadId: matched.id, kind })
         if (!res.ok) {
           toast.error(res.error)
           return
@@ -1140,11 +1295,11 @@ function NewEmailDialog({
     >
       <DialogContent className="gap-4 sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>New email to a lead</DialogTitle>
+          <DialogTitle>New email</DialogTitle>
           <DialogDescription>
             {canEmail
-              ? 'Pick one of your leads that has an email address. It goes out from your own mailbox (Integrations → Email); write it yourself, or let the AI write a draft you check and send.'
-              : 'This writes to one of your leads from your own email address, so connect your mailbox first (Integrations → Email). Leads come from Lead → List.'}
+              ? 'Goes out from the mailbox you connected in Integrations → Email. The reply shows up here in Messages.'
+              : 'Emails go out from your own address, so connect your mailbox first.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -1154,25 +1309,6 @@ function NewEmailDialog({
               <Link href="/integrations/email">Connect email</Link>
             </Button>
           </DialogFooter>
-        ) : !lead ? (
-          <div className="space-y-2">
-            <Input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search leads with an email…" aria-label="Search leads" />
-            <ul className="max-h-64 overflow-y-auto rounded-md border border-border">
-              {leads.length === 0 ? (
-                <li className="text-muted-foreground px-3 py-6 text-center text-sm">No leads with an email address.</li>
-              ) : (
-                leads.map((l) => (
-                  <li key={l.id}>
-                    <button type="button" onClick={() => setLead(l)} className="hover:bg-muted flex w-full items-baseline gap-2 px-3 py-2 text-left text-sm">
-                      <span className="truncate font-medium">{l.name}</span>
-                      <span className="text-muted-foreground truncate text-xs">{l.email}</span>
-                      <span className="text-muted-foreground ml-auto text-[11px]">{STATUS_LABEL[l.status] ?? l.status}</span>
-                    </button>
-                  </li>
-                ))
-              )}
-            </ul>
-          </div>
         ) : (
           <form
             className="space-y-2"
@@ -1180,43 +1316,91 @@ function NewEmailDialog({
               e.preventDefault()
               startTransition(
                 guardAction(async () => {
-                  const res = await sendLeadEmailAction({ leadId: lead.id, subject, text: body })
+                  const res = await sendNewEmailAction({ to: address, subject, text: body })
                   if (!res.ok) {
                     toast.error(res.error)
                     return
                   }
-                  toast.success(`Sent to ${lead.name}`)
+                  toast.success(`Sent to ${matched?.name ?? address}`)
                   reset()
                   onOpenThread(res.data.threadId)
                 }),
               )
             }}
           >
-            <p className="text-sm">
-              To <span className="font-medium">{lead.name}</span> <span className="text-muted-foreground">&lt;{lead.email}&gt;</span>{' '}
-              <button type="button" onClick={() => setLead(null)} className="text-muted-foreground text-xs underline">
-                change
-              </button>
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="text-muted-foreground">Write with AI:</span>
-              {(['email', 'offer', 'greeting'] as const).map((kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  disabled={pending}
-                  onClick={() => aiWrite(kind)}
-                  className="border-border hover:bg-muted rounded-full border px-2.5 py-1 disabled:opacity-50"
-                >
-                  {kind === 'email' ? 'First email' : kind === 'offer' ? 'An offer that fits' : 'Greeting'}
-                </button>
-              ))}
-              {pending ? <Loader2 className="size-3 animate-spin" /> : null}
+            <div className="relative">
+              <div className="border-border focus-within:ring-ring/50 flex items-center gap-2 rounded-md border px-3 focus-within:ring-[3px]">
+                <label htmlFor="new-email-to" className="text-muted-foreground text-sm">
+                  To
+                </label>
+                <input
+                  id="new-email-to"
+                  autoFocus
+                  type="email"
+                  inputMode="email"
+                  autoComplete="off"
+                  value={to}
+                  onChange={(e) => {
+                    setTo(e.target.value)
+                    setShowSuggestions(true)
+                  }}
+                  onFocus={() => setShowSuggestions(true)}
+                  onBlur={() => window.setTimeout(() => setShowSuggestions(false), 150)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && shownSuggestions.length) {
+                      e.preventDefault()
+                      setShowSuggestions(false)
+                    }
+                  }}
+                  placeholder="name@company.com, or a lead's name"
+                  className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
+                />
+                {matched ? <span className="text-muted-foreground shrink-0 truncate text-xs">{matched.name}</span> : null}
+              </div>
+              {shownSuggestions.length ? (
+                <ul className="border-border bg-popover absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-md border shadow-md" role="listbox" aria-label="Your leads">
+                  {shownSuggestions.map((l) => (
+                    <li key={l.id}>
+                      <button
+                        type="button"
+                        // mousedown, before the field's blur hides the list.
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          pick(l)
+                        }}
+                        className="hover:bg-muted flex w-full items-baseline gap-2 px-3 py-2 text-left text-sm"
+                      >
+                        <span className="truncate font-medium">{l.name}</span>
+                        <span className="text-muted-foreground truncate text-xs">{l.email}</span>
+                        <span className="text-muted-foreground ml-auto shrink-0 text-[11px]">{STATUS_LABEL[l.status] ?? l.status}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
+            {matched ? (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="text-muted-foreground">Let the AI write it:</span>
+                {(['email', 'offer', 'greeting'] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    disabled={pending}
+                    onClick={() => aiWrite(kind)}
+                    className="bg-muted/60 hover:bg-muted rounded-full px-2.5 py-1 disabled:opacity-50"
+                  >
+                    {kind === 'email' ? 'First email' : kind === 'offer' ? 'An offer that fits' : 'Greeting'}
+                  </button>
+                ))}
+                {pending ? <Loader2 className="size-3 animate-spin" /> : null}
+              </div>
+            ) : null}
             <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" aria-label="Subject" />
-            <Textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Or write it yourself…" aria-label="Email" rows={7} />
+            <Textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Message" aria-label="Message" rows={8} />
             <DialogFooter>
-              <Button type="submit" disabled={pending || !subject.trim() || !body.trim()}>
+              <Button type="submit" disabled={pending || !validAddress || !subject.trim() || !body.trim()}>
+                {pending ? <Loader2 className="size-4 animate-spin" /> : null}
                 Send
               </Button>
             </DialogFooter>

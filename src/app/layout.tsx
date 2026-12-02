@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Manrope } from "next/font/google";
 import "./globals.css";
 
@@ -16,6 +16,15 @@ const manrope = Manrope ({
 export const metadata: Metadata = {
   title: "STS - Clerk Next.js App",
   description: "A Next.js app with Clerk authentication",
+};
+
+// resizes-content: on Android the on-screen keyboard shrinks the layout (and 100dvh) instead of
+// covering it, so fixed headers and composers stay visible. iOS ignores it; the Messages panel
+// follows window.visualViewport for that (CurvedPanel).
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  interactiveWidget: "resizes-content",
 };
 
 export default function RootLayout({

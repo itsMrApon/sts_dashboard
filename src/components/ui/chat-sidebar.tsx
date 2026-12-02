@@ -1142,7 +1142,7 @@ const iconNode4: IconNode = [
   ["path", {"d":"m13.25 7.21 3.54 3.54"}],
 ]
 
-const PencilIcon: Icon = /* @__PURE__ */ createIcon("pencil", iconNode4)
+export const PencilIcon: Icon = /* @__PURE__ */ createIcon("pencil", iconNode4)
 
 /** Shortcut hint at the end of an item, for example `⌘K`. Decorative: the item stays the name. */
 function MenuShortcut({ className, ...props }: React.ComponentProps<"span">) {
@@ -1161,7 +1161,7 @@ const iconNode5: IconNode = [
   ["path", {"d":"M12 15.75v5.5"}],
 ]
 
-const PinIcon: Icon = /* @__PURE__ */ createIcon("pin", iconNode5)
+export const PinIcon: Icon = /* @__PURE__ */ createIcon("pin", iconNode5)
 
 const iconNode6: IconNode = [
   ["path", {"d":"M4.5 11v6.75a3 3 0 0 0 3 3h9a3 3 0 0 0 3-3V11"}],
@@ -1171,7 +1171,7 @@ const iconNode6: IconNode = [
 
 export const ShareIcon: Icon = /* @__PURE__ */ createIcon("share", iconNode6)
 
-function MenuSeparator({
+export function MenuSeparator({
   className,
   ...props
 }: React.ComponentProps<typeof MenuPrimitive.Separator>) {
@@ -1192,7 +1192,7 @@ const iconNode7: IconNode = [
   ["path", {"d":"M14 11.5V17"}],
 ]
 
-const Trash2Icon: Icon = /* @__PURE__ */ createIcon("trash-2", iconNode7)
+export const Trash2Icon: Icon = /* @__PURE__ */ createIcon("trash-2", iconNode7)
 
 /**
  * One thread. The title fades out at the end instead of an ellipsis. Hover or focus reveals the

@@ -28,7 +28,7 @@ type Connection = {
 
 type Props = { ownerEmail: string; platformFallback: boolean; connection: Connection | null }
 
-const USES = ['Form answers to you', 'Callback requests', 'Review requests to buyers', 'Webinar reminders to attendees']
+const USES = ['Emails to leads from Messages', 'Form answers to you', 'Callback requests', 'Review requests to buyers', 'Webinar reminders to attendees']
 
 export function EmailSettings({ ownerEmail, platformFallback, connection }: Props) {
   const router = useRouter()
@@ -44,6 +44,9 @@ export function EmailSettings({ ownerEmail, platformFallback, connection }: Prop
     fromName: connection?.fromName ?? '',
   })
   const provider = smtpProvider(form.provider)
+  const [testTo, setTestTo] = useState(ownerEmail)
+  // Resend sends through its API: only the key and the From address matter, the rest is fixed.
+  const isResend = form.provider === 'resend'
 
   const pickProvider = (id: SmtpProviderId) => {
     const next = smtpProvider(id)
@@ -80,12 +83,21 @@ export function EmailSettings({ ownerEmail, platformFallback, connection }: Prop
                 : 'Nothing yet: forms and reminders can’t send email until you connect one.'}
           </p>
           {connection?.lastError ? <p className="mt-1 text-xs text-rose-500">Last send failed: {connection.lastError}</p> : null}
+          {connection ? (
+            <div className="mt-3 grid max-w-sm gap-1.5">
+              <Label htmlFor="test-to">Send the test to</Label>
+              <Input id="test-to" type="email" value={testTo} onChange={(e) => setTestTo(e.target.value)} />
+              {connection.host === 'smtp.resend.com' && connection.fromEmail.endsWith('@resend.dev') ? (
+                <p className="text-xs text-muted-foreground">Resend&apos;s test sender only delivers to the email on your Resend account.</p>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           {connection ? <Badge variant="secondary">Connected</Badge> : null}
           {connection ? (
             <>
-              <Button size="sm" variant="outline" disabled={pending} onClick={() => run(sendTestEmail)}>
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => run(() => sendTestEmail({ to: testTo }))}>
                 Send test email
               </Button>
               <Button size="sm" variant="ghost" disabled={pending} onClick={() => run(disconnectEmail)}>
@@ -125,33 +137,37 @@ export function EmailSettings({ ownerEmail, platformFallback, connection }: Prop
 
         <SetupLinks title={`Get your ${provider.label} details`} links={provider.links} />
 
-        <div className="grid gap-3 sm:grid-cols-[1fr_110px_auto]">
-          <div className="grid gap-1.5">
-            <Label htmlFor="smtp-host">SMTP server</Label>
-            <Input id="smtp-host" value={form.host} placeholder="smtp.example.com" onChange={(e) => setForm({ ...form, host: e.target.value })} />
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="smtp-port">Port</Label>
-            <Input id="smtp-port" inputMode="numeric" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
-          </div>
-          <label className="flex items-end gap-2 pb-2 text-sm">
-            <Switch checked={form.secure} onCheckedChange={(secure) => setForm({ ...form, secure, port: secure ? 465 : 587 })} />
-            SSL
-          </label>
-        </div>
+        {isResend ? null : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-[1fr_110px_auto]">
+              <div className="grid gap-1.5">
+                <Label htmlFor="smtp-host">SMTP server</Label>
+                <Input id="smtp-host" value={form.host} placeholder="smtp.example.com" onChange={(e) => setForm({ ...form, host: e.target.value })} />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="smtp-port">Port</Label>
+                <Input id="smtp-port" inputMode="numeric" value={form.port} onChange={(e) => setForm({ ...form, port: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
+              </div>
+              <label className="flex items-end gap-2 pb-2 text-sm">
+                <Switch checked={form.secure} onCheckedChange={(secure) => setForm({ ...form, secure, port: secure ? 465 : 587 })} />
+                SSL
+              </label>
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="smtp-user">Username</Label>
+              <Input id="smtp-user" autoComplete="off" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+              <p className="text-xs text-muted-foreground">{provider.usernameHint}</p>
+            </div>
+          </>
+        )}
         <div className="grid gap-1.5">
-          <Label htmlFor="smtp-user">Username</Label>
-          <Input id="smtp-user" autoComplete="off" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
-          <p className="text-xs text-muted-foreground">{provider.usernameHint}</p>
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="smtp-pass">Password</Label>
+          <Label htmlFor="smtp-pass">{isResend ? 'Resend API key' : 'Password'}</Label>
           <Input
             id="smtp-pass"
             type="password"
             autoComplete="new-password"
             value={form.password}
-            placeholder={connection ? 'Saved. Leave empty to keep it' : ''}
+            placeholder={connection ? 'Saved. Leave empty to keep it' : isResend ? 're_…' : ''}
             onChange={(e) => setForm({ ...form, password: e.target.value })}
           />
           <p className="text-xs text-muted-foreground">{provider.passwordHint}</p>
@@ -160,6 +176,11 @@ export function EmailSettings({ ownerEmail, platformFallback, connection }: Prop
           <div className="grid gap-1.5">
             <Label htmlFor="smtp-from">Send from (email)</Label>
             <Input id="smtp-from" type="email" value={form.fromEmail} onChange={(e) => setForm({ ...form, fromEmail: e.target.value })} />
+            {isResend ? (
+              <p className="text-xs text-muted-foreground">
+                On a domain you verified in Resend. To try it first, use onboarding@resend.dev (it only delivers to your own Resend account email).
+              </p>
+            ) : null}
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="smtp-name">Sender name (optional)</Label>
@@ -169,7 +190,11 @@ export function EmailSettings({ ownerEmail, platformFallback, connection }: Prop
         <Button type="submit" size="sm" disabled={pending}>
           {pending ? 'Checking…' : connection ? 'Save and check' : 'Connect email'}
         </Button>
-        <p className="text-xs text-muted-foreground">sts-ai logs in to your email server to check these before saving. Nothing is sent.</p>
+        <p className="text-xs text-muted-foreground">
+          {isResend
+            ? 'sts-ai checks the key with Resend before saving. Nothing is sent.'
+            : 'sts-ai logs in to your email server to check these before saving. Nothing is sent.'}
+        </p>
       </form>
 
       <section className="rounded-xl border bg-card p-5 text-sm">

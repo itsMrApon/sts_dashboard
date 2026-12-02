@@ -15,6 +15,8 @@ const HOST_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-
 /** Turns the SMTP server's reply into something a creator can act on. */
 function smtpMessage(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
+  // Resend answers in plain words already (bad key, unverified domain, test-only recipient).
+  if (/^(Resend |Could not reach Resend)/.test(text)) return text.slice(0, 300)
   if (/535|534|invalid login|authentication|username and password/i.test(text)) {
     return 'The email server did not accept that username and password. Gmail and Zoho need an app password, Brevo an SMTP key, Resend an API key.'
   }
@@ -40,9 +42,12 @@ export async function saveEmailConnection(input: {
   const userId = auth.user?.id
   if (!userId) return { ok: false, error: 'Sign in again.' }
 
-  const host = input.host.trim().toLowerCase()
-  const port = Math.trunc(Number(input.port))
-  const username = input.username.trim()
+  // Resend: its fixed values, whatever the form sent (it only asks for the key and From).
+  const resend = smtpProvider(input.provider).id === 'resend'
+  const preset = smtpProvider('resend')
+  const host = resend ? preset.host : input.host.trim().toLowerCase()
+  const port = resend ? preset.port : Math.trunc(Number(input.port))
+  const username = resend ? (preset.username ?? 'resend') : input.username.trim()
   const fromEmail = input.fromEmail.trim()
   const fromName = input.fromName.trim().slice(0, 120)
   if (!HOST_PATTERN.test(host)) return { ok: false, error: 'Enter the SMTP server, for example smtp.gmail.com.' }
@@ -52,9 +57,18 @@ export async function saveEmailConnection(input: {
 
   const existing = await prismaClient.emailConnection.findUnique({ where: { userId }, select: { passwordEnc: true } })
   const password = input.password.trim() || decryptToken(existing?.passwordEnc) || ''
-  if (!password) return { ok: false, error: 'Enter the password (or app password / key).' }
+  if (!password) return { ok: false, error: resend ? 'Paste your Resend API key.' : 'Enter the password (or app password / key).' }
+  if (resend && !password.startsWith('re_')) return { ok: false, error: 'A Resend API key starts with re_.' }
 
-  const settings: SmtpSettings = { host, port, secure: Boolean(input.secure), user: username, pass: password, fromEmail, fromName: fromName || null }
+  const settings: SmtpSettings = {
+    host,
+    port,
+    secure: resend ? preset.secure : Boolean(input.secure),
+    user: username,
+    pass: password,
+    fromEmail,
+    fromName: fromName || null,
+  }
   try {
     await verifySmtp(settings)
   } catch (error) {
@@ -79,16 +93,22 @@ export async function saveEmailConnection(input: {
   return { ok: true, message: 'Email connected. Send yourself a test to be sure.' }
 }
 
-/** Sends a short test email to the creator's own account address, through their connection. */
-export async function sendTestEmail(): Promise<Result> {
+/**
+ * Sends a short test email through the creator's connection, to the address they choose (their
+ * account email by default). Resend's test sender only delivers to the Resend account's own email,
+ * so the creator needs to be able to pick it.
+ */
+export async function sendTestEmail(input?: { to?: string }): Promise<Result> {
   const auth = await onAuthenticateUser()
   const user = auth.user
   if (!user) return { ok: false, error: 'Sign in again.' }
-  if (!user.email) return { ok: false, error: 'Your account has no email address to send the test to.' }
+  const to = (typeof input?.to === 'string' ? input.to.trim() : '') || user.email || ''
+  if (!to) return { ok: false, error: 'Enter an address to send the test to.' }
+  if (!EMAIL_PATTERN.test(to) || to.length > 254) return { ok: false, error: 'That is not an email address.' }
   try {
     const sent = await sendPlainEmail({
       userId: user.id,
-      to: user.email,
+      to,
       subject: 'sts-ai test email ✓',
       text: [
         'This is a test from sts-ai.',
@@ -100,7 +120,7 @@ export async function sendTestEmail(): Promise<Result> {
     if (!sent) return { ok: false, error: 'No email account is connected yet.' }
     await prismaClient.emailConnection.updateMany({ where: { userId: user.id }, data: { lastError: null } })
     revalidatePath('/integrations/email')
-    return { ok: true, message: `Sent to ${user.email}. Check your inbox (and spam).` }
+    return { ok: true, message: `Sent to ${to}. Check your inbox (and spam).` }
   } catch (error) {
     revalidatePath('/integrations/email')
     return { ok: false, error: smtpMessage(error) }

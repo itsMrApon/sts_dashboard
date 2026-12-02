@@ -8,13 +8,13 @@ import { deleteDraft } from '@/lib/messages/drafts'
 import { emailSourceFor } from '@/lib/email/sendEmail'
 import {
   createAssistantChat,
-  deleteAssistantChat,
+  deleteThread,
   emailableLeads,
   saveAssistantTurn,
   listInbox,
   loadThread,
   sendInboxReply,
-  sendLeadEmail,
+  sendNewEmail,
   setThreadAiPaused,
   setThreadState,
   type InboxThread,
@@ -66,11 +66,15 @@ export async function searchEmailLeadsAction(input: { search: string }) {
   return { ok: true as const, data: await emailableLeads(userId, input.search.trim().slice(0, 100)) }
 }
 
-export async function sendLeadEmailAction(input: { leadId: string; subject: string; text: string }): Promise<Result<{ threadId: string }>> {
+/** "New email" in Messages: to any address (a lead's, or one typed in). */
+export async function sendNewEmailAction(input: { to: string; subject: string; text: string }): Promise<Result<{ threadId: string }>> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
+  if (typeof input?.to !== 'string' || typeof input.subject !== 'string' || typeof input.text !== 'string') {
+    return { ok: false, error: 'Write an address, a subject and a message.' }
+  }
   try {
-    const sent = await sendLeadEmail(userId, { ...input, from: 'creator' })
+    const sent = await sendNewEmail(userId, { to: input.to, subject: input.subject, text: input.text, from: 'creator' })
     return { ok: true, data: { threadId: sent.threadId } }
   } catch (error) {
     return { ok: false, error: message(error) }
@@ -188,12 +192,13 @@ export async function setThreadStateAction(input: {
   }
 }
 
-/** Deletes one of your own AI chats for good. Customer conversations can only be archived. */
+/** Deletes a conversation's history from STS for good (nothing is unsent). Instagram threads archive instead. */
 export async function deleteThreadAction(input: { id: string }): Promise<Result<null>> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
+  if (typeof input.id !== 'string' || !input.id || input.id.length > 160) return { ok: false, error: 'That conversation is gone.' }
   try {
-    await deleteAssistantChat(userId, input.id)
+    await deleteThread(userId, input.id)
     return { ok: true, data: null }
   } catch (error) {
     return { ok: false, error: message(error) }

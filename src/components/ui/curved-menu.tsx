@@ -104,7 +104,35 @@ export function CurvedPanel({
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
 
-  const [spot, setSpot] = useState<{ top: number; right: number; contentTop: number } | null>(null)
+  const [spot, setSpot] = useState<{ top: number; right: number; width: number; contentTop: number } | null>(null)
+
+  // The part of the screen you can see. When a phone keyboard opens, the browser shrinks this (not
+  // the page), then scrolls the page to keep the text box in view, which pushed the header and X
+  // off the top. The panel's contents follow the visible area (the panel stays full screen behind
+  // them, so the app never shows through), keeping header, messages and box all on screen.
+  const [visible, setVisible] = useState<{ height: number; top: number } | null>(null)
+  useEffect(() => {
+    const vv = window.visualViewport
+    if (!open || !vv) return
+    let frame = 0
+    const sync = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        // Full height while no keyboard is up, so desktop and normal phone views are unchanged.
+        const keyboard = window.innerHeight - vv.height > 80
+        setVisible(keyboard ? { height: Math.round(vv.height), top: Math.round(vv.offsetTop) } : null)
+      })
+    }
+    sync()
+    vv.addEventListener('resize', sync)
+    vv.addEventListener('scroll', sync)
+    return () => {
+      cancelAnimationFrame(frame)
+      vv.removeEventListener('resize', sync)
+      vv.removeEventListener('scroll', sync)
+      setVisible(null)
+    }
+  }, [open])
 
   // Swipe right to close, like a phone sheet: touch only (a mouse drag still selects text), and the
   // panel follows the finger so the page behind never gets the gesture.
@@ -143,6 +171,7 @@ export function CurvedPanel({
       setSpot({
         top: rect.top,
         right: document.documentElement.clientWidth - rect.right,
+        width: rect.width,
         contentTop: rect.bottom + 16,
       })
     }
@@ -191,21 +220,37 @@ export function CurvedPanel({
             onDragEnd={endSwipe}
             // pan-y: the browser keeps vertical scrolling; sideways moves come to the swipe instead of
             // going back a page or scrolling what's behind. overscroll-contain keeps scrolls in here.
+            // The panel itself always fills the screen (its background covers the app, keyboard or not);
+            // only its contents move into the visible part while a keyboard is up (below).
             style={{ touchAction: 'pan-y' }}
-            className={cn('bg-background fixed top-0 right-0 z-50 flex h-[100dvh] w-screen flex-col overscroll-contain', className)}
+            className={cn(
+              'bg-background fixed inset-y-0 right-0 z-50 flex min-h-[100dvh] w-screen flex-col overscroll-contain',
+              className,
+            )}
           >
             <MenuToggle
               active
               onClick={onClose}
               label={`Close ${title}`}
               className="absolute"
-              style={spot ? { top: spot.top, right: spot.right } : { top: 8, right: 8 }}
+              style={{ top: (spot ? spot.top : 8) + (visible?.top ?? 0), right: spot ? spot.right : 8 }}
             />
-            {/* --panel-top: where content may start below the X. The content pads with it itself,
-                so each column can fill that space in its own colour. */}
+            {/* --panel-top: where content may start below the X. --panel-row: the top of a 48px row
+                centred on the X, so a header can share the X's row; --panel-x-space: how much of that
+                row's right end the X covers. The content pads with them itself, so each column can
+                fill that space in its own colour. */}
             <div
               className="flex min-h-0 flex-1 flex-col"
-              style={{ '--panel-top': `${spot ? spot.contentTop : 48}px` } as CSSProperties}
+              style={
+                {
+                  // Keyboard up: the contents fill just the visible area, so the header, the messages
+                  // and the box above the keyboard all stay on screen.
+                  ...(visible ? { position: 'absolute', left: 0, right: 0, top: visible.top, height: visible.height } : {}),
+                  '--panel-top': `${spot ? spot.contentTop : 48}px`,
+                  '--panel-row': `${spot ? Math.max(0, spot.top - 8) : 0}px`,
+                  '--panel-x-space': `${spot ? spot.right + spot.width + 8 : 48}px`,
+                } as CSSProperties
+              }
             >
               {children}
             </div>

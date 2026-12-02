@@ -45,8 +45,10 @@ export type InboxThread = {
   pinned: boolean
   /** Archived and nothing newer since: hidden from the main list (Archived filter only). */
   archived: boolean
-  /** The creator's own AI chat (a partner chat): they can rename and delete it. Customer threads only archive. */
+  /** The creator's own AI chat (a partner chat): they can rename it. */
   mine: boolean
+  /** Its stored history can be deleted (not Instagram, whose thread is rebuilt from comment-to-DM campaigns). */
+  deletable: boolean
 }
 
 export type InboxMessage = {
@@ -217,6 +219,7 @@ function describeConversation(c: Conversation, index: LeadIndex, contacts: Await
     pinned: Boolean(c.pinnedAt),
     archived: isArchived(c.archivedAt, summary.lastAt),
     mine: source === 'assistant',
+    deletable: true,
   }
 }
 
@@ -321,6 +324,7 @@ async function instagramThreads(userId: string, index: LeadIndex, conversations:
       pinned: Boolean(entry.conversation?.pinnedAt),
       archived: isArchived(entry.conversation?.archivedAt, summary.lastAt),
       mine: false,
+      deletable: false,
     }
     return { thread, messages }
   })
@@ -524,12 +528,19 @@ export async function setThreadAiPaused(userId: string, threadId: string, paused
 
 /** Leads with a real email address, for "New email". */
 export async function emailableLeads(userId: string, search: string) {
+  // Filtered in the query: many leads carry a placeholder address (…@….local), and taking the newest
+  // 40 first and filtering after hid every real one further down the list.
   const leads = await prismaClient.callIntelLead.findMany({
     where: {
       userId,
-      ...(search
-        ? { OR: ['name', 'company', 'email', 'position'].map((field) => ({ [field]: { contains: search, mode: 'insensitive' as const } })) }
-        : {}),
+      AND: [
+        { email: { contains: '@' } },
+        { NOT: { email: { endsWith: '.local', mode: 'insensitive' } } },
+        { NOT: { email: { endsWith: '.invalid', mode: 'insensitive' } } },
+        ...(search
+          ? [{ OR: ['name', 'company', 'email', 'position'].map((field) => ({ [field]: { contains: search, mode: 'insensitive' as const } })) }]
+          : []),
+      ],
     },
     orderBy: { updatedAt: 'desc' },
     take: 40,
@@ -541,26 +552,34 @@ export async function emailableLeads(userId: string, search: string) {
     .map((l) => ({ id: l.id, name: l.company || l.name, email: l.email, status: l.outboundStatus }))
 }
 
-/** Emails a lead from the creator's own mailbox, starts (or continues) the thread and logs it on the lead. */
-export async function sendLeadEmail(userId: string, input: { leadId: string; subject: string; text: string; from: 'creator' | 'agent' }) {
-  const lead = await prismaClient.callIntelLead.findFirst({ where: { id: input.leadId, userId }, select: { email: true } })
-  if (!lead || !isDeliverableEmail(lead.email)) throw new Error('That lead has no email address.')
+/**
+ * A new email from the creator's own mailbox, to any address: starts (or continues) that address's
+ * thread. When the address belongs to one of their leads, it is logged on the lead too.
+ */
+export async function sendNewEmail(userId: string, input: { to: string; subject: string; text: string; from: 'creator' | 'agent' }) {
+  const to = input.to.trim().toLowerCase()
+  if (!isDeliverableEmail(to) || to.length > 254) throw new Error('That is not an email address.')
   if ((await emailSourceFor(userId)) !== 'creator') throw new Error('Connect your email in Integrations to send from your own address.')
   const business = await getCreatorBusiness(userId)
   if (!business) throw new Error('Set up your business first.')
   const subject = input.subject.trim().slice(0, 200)
   const text = input.text.trim().slice(0, 10_000)
   if (!subject || !text) throw new Error('Write a subject and a message.')
-  const sent = await sendPlainEmail({ userId, to: lead.email, subject, text, fromName: business.name })
+  const sent = await sendPlainEmail({ userId, to, subject, text, fromName: business.name })
   if (!sent) throw new Error('The email could not be sent. Check your email connection.')
   const conversation = await appendToConversation({
     roomName: business.roomName,
     userId,
-    externalId: `email:${lead.email.toLowerCase()}`,
+    externalId: `email:${to}`,
     messages: [{ role: 'assistant', from: input.from, content: text, subject, timestamp: new Date().toISOString() }],
   })
-  await logLeadActivity(userId, input.leadId, `${input.from === 'agent' ? 'Your AI agent' : 'You'} emailed: ${subject}`)
-  return { threadId: conversation.id, to: lead.email }
+  const lead = await prismaClient.callIntelLead.findFirst({
+    where: { userId, email: { equals: to, mode: 'insensitive' } },
+    orderBy: { updatedAt: 'desc' },
+    select: { id: true },
+  })
+  if (lead) await logLeadActivity(userId, lead.id, `${input.from === 'agent' ? 'Your AI agent' : 'You'} emailed: ${subject}`)
+  return { threadId: conversation.id, to }
 }
 
 /* ------------------------------------------------------------ partner chats */
@@ -628,12 +647,16 @@ export async function setThreadState(
   await prismaClient.messageConversation.update({ where: { id: conversation.id }, data: { ...data, updatedAt: conversation.updatedAt } })
 }
 
-/** Deletes one of the creator's own AI chats. Customer conversations are never deleted, only archived. */
-export async function deleteAssistantChat(userId: string, threadId: string) {
-  if (!isUuid(threadId)) throw new Error('That conversation is gone.')
-  const [conversation] = await ownedConversations(userId, { id: threadId })
+/**
+ * Deletes a conversation's history from STS (and its draft): an AI chat, or a customer thread. Nothing
+ * is unsent; if the customer writes again, a new thread starts. Instagram threads are rebuilt from
+ * comment-to-DM campaigns, so they archive instead.
+ */
+export async function deleteThread(userId: string, threadId: string) {
+  if (threadId.startsWith('ig:')) throw new Error('Instagram threads come from your campaigns. Archive it instead.')
+  const conversation = await conversationForState(userId, threadId)
   if (!conversation) return
-  if (!conversation.externalId.startsWith('assistant:')) throw new Error('Customer conversations can be archived, not deleted.')
+  if (conversation.externalId.startsWith('instagram:')) throw new Error('Instagram threads come from your campaigns. Archive it instead.')
   await prismaClient.messageConversation.delete({ where: { id: conversation.id } })
 }
 

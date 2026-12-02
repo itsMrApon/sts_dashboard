@@ -2,6 +2,20 @@ import { prismaClient } from '@/lib/prismaClient'
 import { isDeliverableEmail, sendPlainEmail } from '@/lib/email/sendEmail'
 import { linkedTelegram } from '@/lib/telegram/telegramAlerts'
 import { sendTelegramMessage } from '@/lib/telegram/telegramApi'
+import { emailReplyAddress } from '@/lib/email/inboundEmail'
+import { loadPublicOffer } from '@/lib/offers/publicOffer'
+import { phoneFromAttendeeEmail } from '@/lib/offers/offerAttendance'
+import {
+  appendToProjectChat,
+  contactByEmail,
+  contactByPhone,
+  parseTemplateRef,
+  projectChatFor,
+  templateValues,
+} from '@/lib/offers/attendeeChat'
+import { decryptedApiKey } from '@/lib/whatsapp/connection'
+import { fillTemplate, sendTemplate } from '@/lib/whatsapp/kapso'
+import { whatsAppTemplatesFor } from '@/lib/whatsapp/templates'
 
 /** Small scheduled jobs run by trigger.dev (src/trigger/maintenance.ts). */
 
@@ -36,8 +50,9 @@ async function claimOnce(key: string): Promise<boolean> {
 }
 
 /**
- * Webinar reminders by email: about a day before and about an hour before, to everyone who
- * saved a seat. Runs every 15 minutes; each reminder goes out once.
+ * Project reminders about a day and about an hour before, to everyone who saved a seat: by email
+ * for an email sign-up, by the creator's approved WhatsApp reminder template for a WhatsApp one.
+ * Each also lands in the person's project chat. Runs every 15 minutes; each goes out once.
  */
 export async function sendWebinarReminders(baseUrl: string, now = new Date()) {
   const windows = [
@@ -61,27 +76,68 @@ export async function sendWebinarReminders(baseUrl: string, now = new Date()) {
         select: { user: { select: { id: true, email: true, name: true } } },
         take: 2000,
       })
+      const offer = webinar.slug ? await loadPublicOffer(webinar.slug) : null
+      const link = `${baseUrl.replace(/\/+$/, '')}/live/${webinar.slug}`
+      const when = webinar.startTime.toUTCString()
+      const whatsApp = await whatsAppReminderSender(webinar.presenterId)
       for (const { user: attendee } of attendances) {
-        if (!isDeliverableEmail(attendee.email)) continue
+        const phone = phoneFromAttendeeEmail(attendee.email)
+        if (!phone && !isDeliverableEmail(attendee.email)) continue
+        if (phone && !whatsApp) continue
         if (!(await claimOnce(`reminder:${window.kind}:${webinar.id}:${attendee.id}`))) continue
+        const name = attendee.name && attendee.name !== 'Guest' ? attendee.name.split(/\s+/)[0]! : null
+        const contact = phone
+          ? await contactByPhone(webinar.presenterId, phone)
+          : await contactByEmail(webinar.presenterId, attendee.email)
+        const chat = offer && contact ? projectChatFor(offer, contact.id) : null
+
+        if (phone && whatsApp) {
+          const content = await whatsApp
+            .send(phone, { name: name ?? 'there', project: webinar.title, when: `${window.label} (${when})`, link })
+            .catch((error) => {
+              console.warn('[reminders] WhatsApp reminder not sent', error instanceof Error ? error.message : error)
+              return null
+            })
+          if (!content) continue
+          sent += 1
+          if (chat) await appendToProjectChat(chat, [{ role: 'assistant', content, via: 'whatsapp', from: 'agent', timestamp: now.toISOString() }]).catch(() => undefined)
+          continue
+        }
+
+        const subject = `Reminder: ${webinar.title} starts ${window.label}`
+        const text = [name ? `Hi ${name},` : 'Hi,', '', `"${webinar.title}" starts ${window.label} (${when}).`, `Join here: ${link}`].join('\n')
         const ok = await sendPlainEmail({
           userId: webinar.presenterId,
           fromName: webinar.presenter.name,
           to: attendee.email,
-          replyTo: webinar.presenter.email,
-          subject: `Reminder: ${webinar.title} starts ${window.label}`,
-          text: [
-            attendee.name ? `Hi ${attendee.name.split(/\s+/)[0]},` : 'Hi,',
-            '',
-            `"${webinar.title}" starts ${window.label} (${webinar.startTime.toUTCString()}).`,
-            `Join here: ${baseUrl.replace(/\/+$/, '')}/live/${webinar.slug}`,
-          ].join('\n'),
+          replyTo: (await emailReplyAddress(webinar.presenterId)) ?? webinar.presenter.email,
+          subject,
+          text,
         }).catch(() => false)
-        if (ok) sent += 1
+        if (!ok) continue
+        sent += 1
+        if (chat) await appendToProjectChat(chat, [{ role: 'assistant', content: text, subject, via: 'email', from: 'agent', timestamp: now.toISOString() }]).catch(() => undefined)
       }
     }
   }
   return { sent }
+}
+
+/** The creator's WhatsApp reminder template, ready to send; null when none is picked or connected. */
+async function whatsAppReminderSender(userId: string) {
+  const row = await prismaClient.whatsAppConnection.findUnique({ where: { userId }, select: { reminderTemplate: true } })
+  const ref = parseTemplateRef(row?.reminderTemplate)
+  const connection = ref ? await decryptedApiKey(userId) : null
+  if (!ref || !connection) return null
+  const template = (await whatsAppTemplatesFor(userId).catch(() => [])).find((t) => t.name === ref.name && t.language === ref.language)
+  if (!template) return null
+  return {
+    async send(phone: string, known: { name: string; project: string; when: string; link: string }) {
+      const values = templateValues(template.params, template.named, known)
+      await sendTemplate({ apiKey: connection.apiKey, phoneNumberId: connection.phoneNumberId, to: phone.replace(/\D/g, ''), template, values })
+      return [template.header, fillTemplate(template.body, values), template.footer].filter(Boolean).join('\n\n')
+    },
+  }
 }
 
 /**

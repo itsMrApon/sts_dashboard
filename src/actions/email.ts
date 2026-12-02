@@ -6,6 +6,7 @@ import { prismaClient } from '@/lib/prismaClient'
 import { decryptToken, encryptToken } from '@/lib/messages/encrypt'
 import { sendPlainEmail, verifySmtp, type SmtpSettings } from '@/lib/email/sendEmail'
 import { smtpProvider } from '@/lib/email/smtpProviders'
+import { saveEmailReceiving, turnOffEmailReceiving } from '@/lib/email/inboundEmail'
 
 type Result = { ok: true; message?: string } | { ok: false; error: string }
 
@@ -134,4 +135,41 @@ export async function disconnectEmail(): Promise<Result> {
   revalidatePath('/integrations/email')
   revalidatePath('/integrations')
   return { ok: true, message: 'Email disconnected' }
+}
+
+/**
+ * Replies by email (Resend Receiving on the creator's domain): saves the webhook signing secret
+ * and the address replies go to. The webhook URL is made on the first save and then kept.
+ */
+export async function saveEmailReceivingAction(input: { secret: string; replyAddress: string }): Promise<Result> {
+  const auth = await onAuthenticateUser()
+  const userId = auth.user?.id
+  if (!userId) return { ok: false, error: 'Sign in again.' }
+  const secret = input.secret.trim()
+  const replyAddress = input.replyAddress.trim().toLowerCase()
+  if (secret && !/^whsec_[A-Za-z0-9+/=]{16,200}$/.test(secret)) {
+    return { ok: false, error: 'The signing secret starts with whsec_ (Resend → Webhooks → your webhook).' }
+  }
+  if (replyAddress && (!EMAIL_PATTERN.test(replyAddress) || replyAddress.length > 254)) {
+    return { ok: false, error: 'The reply address is not an email address.' }
+  }
+  const existing = await prismaClient.emailConnection.findUnique({ where: { userId }, select: { inboundSecretEnc: true } })
+  try {
+    await saveEmailReceiving(userId, { secret: secret || undefined, replyAddress: replyAddress || null })
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Could not save.' }
+  }
+  revalidatePath('/integrations/email')
+  if (!secret && !existing?.inboundSecretEnc) {
+    return { ok: true, message: 'Webhook address made. Add it in Resend, then paste its signing secret here.' }
+  }
+  return { ok: true, message: 'Receiving replies is on.' }
+}
+
+export async function turnOffEmailReceivingAction(): Promise<Result> {
+  const auth = await onAuthenticateUser()
+  if (!auth.user) return { ok: false, error: 'Sign in again.' }
+  await turnOffEmailReceiving(auth.user.id)
+  revalidatePath('/integrations/email')
+  return { ok: true, message: 'Receiving replies is off' }
 }

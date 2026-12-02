@@ -28,6 +28,7 @@ import { setLeadOutboundStatus } from '@/actions/callIntel'
 import { cn } from '@/lib/utils'
 import type { MeetingScoreDetail } from '@/lib/leads/scoreTypes'
 import { guardAction } from '@/lib/clientActionErrors'
+import { openMessages } from '@/components/messages/openMessages'
 
 export type OutboundStatus = 'NEW' | 'ON_PROCESS' | 'DONE'
 
@@ -73,7 +74,7 @@ export type LeadListRow = {
   lastAppointmentAt: string | null
   updatedAt: string
   nextFollowUpAt?: string | null
-  kind: 'Instant' | 'Calendar' | 'Business' | 'Imported'
+  kind: 'Instant' | 'Calendar' | 'Business' | 'Imported' | 'Project'
   outboundStatus: OutboundStatus
   searchBatchId?: string | null
   /** Set when the lead came in (or was matched) through /lead/intel. */
@@ -109,6 +110,7 @@ type KindFilter = 'ALL' | LeadListRow['kind']
 const KIND_OPTIONS: Array<{ value: KindFilter; label: string }> = [
   { value: 'ALL', label: 'All' },
   { value: 'Business', label: 'Google Maps' },
+  { value: 'Project', label: 'Project' },
   { value: 'Instant', label: 'Fathom' },
   { value: 'Calendar', label: 'Calendar' },
   { value: 'Imported', label: 'Imported' },
@@ -157,6 +159,16 @@ function lastAction(lead: LeadListRow): string {
 const host = (url: string | null | undefined) =>
   url ? url.replace(/^[a-z]+:\/\//i, '').replace(/^www\./, '').split(/[/?#]/)[0] || null : null
 
+/**
+ * Someone Messages can reach: a real address (not a stand-in like …@….local, the same rule Messages
+ * sends by), or a WhatsApp number they gave on a project or product link.
+ */
+function canMessage(lead: LeadListRow): boolean {
+  const realEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email) && !/\.(invalid|local)$/i.test(lead.email)
+  const whatsApp = lead.kind === 'Project' && (lead.phone ?? '').replace(/\D/g, '').length >= 8
+  return realEmail || whatsApp
+}
+
 /** Who this is, under the name: their email, or for a business its phone or site. */
 function leadSubtitle(lead: LeadListRow): string {
   if (!lead.emailIsSynthetic) return lead.email
@@ -167,6 +179,7 @@ function leadSubtitle(lead: LeadListRow): string {
 function sourceOf(lead: LeadListRow): LeadsTableRow['source'] {
   if (lead.kind === 'Imported') return { label: IMPORT_APP_NAME[lead.importApp || ''] ?? 'Import', tone: 'imported' }
   if (lead.kind === 'Business') return { label: 'Google Maps', tone: 'found' }
+  if (lead.kind === 'Project') return { label: 'Project', tone: 'found' }
   if (lead.kind === 'Instant') return { label: 'Fathom', tone: 'found' }
   return { label: 'Calendar', tone: 'found' }
 }
@@ -288,6 +301,7 @@ export function LeadList(props: Props) {
     position: lead.position || null,
     score: lead.fitScore ?? null,
     lastAction: lastAction(lead),
+    canChat: canMessage(lead),
   }))
 
   const byId = useMemo(() => new Map(props.leads.map((l) => [l.id, l])), [props.leads])
@@ -465,6 +479,7 @@ export function LeadList(props: Props) {
         rows={rows}
         toolbar={toolbar}
         footer={footer}
+        onChat={(id) => openMessages(`lead:${id}`)}
         onStatusClick={(id) => {
           const lead = byId.get(id)
           if (!lead || pending) return

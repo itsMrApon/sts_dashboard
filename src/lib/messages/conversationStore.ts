@@ -17,6 +17,10 @@ export type StoredMessage = {
   from?: 'creator' | 'agent'
   /** Emails only. */
   subject?: string
+  /** A project chat message that went over email or WhatsApp (the project page when unset). */
+  via?: 'email' | 'whatsapp'
+  /** Emails only: the Message-ID, so the answer threads under it. */
+  messageId?: string
 }
 
 const MESSAGE_LIMIT = 200

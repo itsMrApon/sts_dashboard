@@ -28,7 +28,7 @@ type Connection = {
 
 type Props = { ownerEmail: string; platformFallback: boolean; connection: Connection | null }
 
-const USES = ['Emails to leads from Messages', 'Form answers to you', 'Callback requests', 'Review requests to buyers', 'Webinar reminders to attendees']
+const USES = ['Emails to leads from Messages', 'Form answers to you', 'Callback requests', 'Review requests to buyers', 'Project welcome emails and reminders', 'AI answers to project attendees’ replies']
 
 export function EmailSettings({ ownerEmail, platformFallback, connection }: Props) {
   const router = useRouter()

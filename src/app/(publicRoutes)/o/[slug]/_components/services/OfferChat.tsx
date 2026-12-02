@@ -123,6 +123,9 @@ export function OfferChat({ offer, initialMessages, onOrderRequested }: Props) {
             >
               {message.content}
             </p>
+            {message.via ? (
+              <span className="mt-0.5 px-1 text-[10px] text-muted-foreground">{message.via === 'email' ? 'By email' : 'On WhatsApp'}</span>
+            ) : null}
           </div>
         ))}
         {thinking ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Thinking" /> : null}

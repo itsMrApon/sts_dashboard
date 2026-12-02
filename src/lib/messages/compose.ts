@@ -5,7 +5,7 @@ import { generateReply } from '@/lib/messages/geminiText'
 import { getUserVoiceCredentialByUserId } from '@/lib/voiceCredentialsRepo'
 import { loadBusinessBrain } from '@/lib/mcp/businessBrain'
 import { draftLeadEmail, ensureConversation, saveDraft, type DraftKind } from './drafts'
-import { loadThread } from './inbox'
+import { loadThread, replyChannelOf } from './inbox'
 
 /**
  * "Write with AI" in Messages. The AI only writes: the result is saved as the
@@ -96,19 +96,27 @@ async function write(userId: string, input: { kind: ComposeKind; channel: string
   return input.asEmail ? parseEmail(result.text) : { subject: '', body: result.text.trim() }
 }
 
-/** Writes a draft for an existing conversation and saves it there. */
-export async function composeThreadDraft(userId: string, threadId: string, kind: ComposeKind, note?: string) {
+const CHANNEL_NAME = { whatsapp: 'WhatsApp', instagram: 'Instagram DM', email: 'email', website: 'the website chat', offer: 'the offer chat' } as const
+
+/**
+ * Writes a draft for an existing conversation and saves it there. For a lead thread it is written
+ * for the channel picked in the reply box (`via`) and saved in their conversation on that channel.
+ */
+export async function composeThreadDraft(userId: string, threadId: string, kind: ComposeKind, note?: string, via?: string) {
   const thread = await loadThread(userId, threadId)
   if (!thread) throw new Error('That conversation is gone.')
   if (thread.source === 'assistant') throw new Error('Partner chats have no customer to write to.')
-  const asEmail = thread.source === 'email'
+  const target = thread.replyChannels ? replyChannelOf(thread, via) : null
+  if (thread.replyChannels && !target) throw new Error('There is no way to reach them yet.')
+  const source = (target?.source ?? thread.source) as keyof typeof CHANNEL_NAME
+  const asEmail = source === 'email'
   const recent = thread.messages
     .filter((m) => m.who !== 'call')
     .slice(-12)
-    .map((m) => `${m.who === 'them' ? 'Customer' : 'Business'}: ${m.subject ? `[${m.subject}] ` : ''}${m.text}`)
+    .map((m) => `${m.who === 'them' ? 'Customer' : 'Business'}${m.channel ? ` (${CHANNEL_NAME[m.channel as keyof typeof CHANNEL_NAME] ?? m.channel})` : ''}: ${m.subject ? `[${m.subject}] ` : ''}${m.text}`)
     .join('\n')
   const lead = thread.lead ? await leadBrief(userId, thread.lead.id) : null
-  const channel = { whatsapp: 'WhatsApp', instagram: 'Instagram DM', email: 'email', website: 'the website chat', offer: 'the offer chat' }[thread.source as Exclude<typeof thread.source, 'assistant'>]
+  const channel = CHANNEL_NAME[source]
   const draft = await write(userId, {
     kind,
     channel,
@@ -116,13 +124,26 @@ export async function composeThreadDraft(userId: string, threadId: string, kind:
     note,
     context: [lead, recent ? `Conversation so far:\n${recent}` : 'No messages yet.'].filter(Boolean).join('\n\n'),
   })
-  const conversationId = thread.conversationId ?? (await ensureConversation(userId, `instagram:${threadId.slice(3)}`))
+  const conversationId = target
+    ? (target.conversationId ??
+      (target.source === 'email' && target.to
+        ? await ensureConversation(userId, `email:${target.to}`)
+        : target.threadId?.startsWith('ig:')
+          ? await ensureConversation(userId, `instagram:${target.threadId.slice(3)}`)
+          : null))
+    : (thread.conversationId ?? (await ensureConversation(userId, `instagram:${threadId.slice(3)}`)))
+  if (!conversationId) throw new Error('There is no way to reach them on this channel.')
+  // One draft per person: a new one replaces any other waiting in their other conversations.
+  if (target) {
+    const others = (thread.replyChannels ?? []).map((c) => c.conversationId).filter((id): id is string => Boolean(id) && id !== conversationId)
+    if (others.length) await prismaClient.messageDraft.deleteMany({ where: { userId, conversationId: { in: others } } })
+  }
   await saveDraft({
     userId,
     conversationId,
     kind: kind as DraftKind,
     source: 'ai',
-    subject: asEmail ? draft.subject || thread.draft?.subject || null : null,
+    subject: asEmail ? draft.subject || thread.draft?.subject || target?.replySubject || null : null,
     body: draft.body,
   })
   return loadThread(userId, threadId)

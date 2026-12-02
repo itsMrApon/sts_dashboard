@@ -38,7 +38,12 @@ export async function loadOfferChatHistory(offer: PublicOfferRecord, contactId: 
   return messages
     .filter((message) => (message.role === 'user' || message.role === 'assistant') && typeof message.content === 'string')
     .slice(-30)
-    .map(({ role, content, from }) => (from === 'creator' ? { role, content, from } : { role, content }))
+    .map(({ role, content, from, via }) => ({
+      role,
+      content,
+      ...(from === 'creator' ? { from } : {}),
+      ...(via === 'email' || via === 'whatsapp' ? { via } : {}),
+    }))
 }
 
 /** When a person has taken the chat over, stores the buyer's message and returns true (the AI stays quiet). */

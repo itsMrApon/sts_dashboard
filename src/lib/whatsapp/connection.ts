@@ -19,12 +19,24 @@ export type WhatsAppConnectionView = {
   aiReplies: boolean
   webhookToken: string | null
   lastInboundAt: string | null
+  /** "name|language" of the templates sent to project sign-ups. */
+  greetingTemplate: string | null
+  reminderTemplate: string | null
 }
 
 export async function loadWhatsAppConnectionView(userId: string): Promise<WhatsAppConnectionView> {
   const row = await prismaClient.whatsAppConnection.findUnique({ where: { userId } })
   if (!row) {
-    return { connected: false, phoneNumberId: null, displayPhone: null, aiReplies: true, webhookToken: null, lastInboundAt: null }
+    return {
+      connected: false,
+      phoneNumberId: null,
+      displayPhone: null,
+      aiReplies: true,
+      webhookToken: null,
+      lastInboundAt: null,
+      greetingTemplate: null,
+      reminderTemplate: null,
+    }
   }
   return {
     connected: true,
@@ -33,6 +45,8 @@ export async function loadWhatsAppConnectionView(userId: string): Promise<WhatsA
     aiReplies: row.aiReplies,
     webhookToken: decryptToken(row.webhookTokenEnc),
     lastInboundAt: row.lastInboundAt?.toISOString() ?? null,
+    greetingTemplate: row.greetingTemplate,
+    reminderTemplate: row.reminderTemplate,
   }
 }
 

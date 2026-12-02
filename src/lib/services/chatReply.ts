@@ -12,7 +12,9 @@ type StoredMessage = {
   content: string
   timestamp?: string
   /** 'creator' when typed by the creator from the pipeline. */
-  from?: 'creator'
+  from?: 'creator' | 'agent'
+  /** The channel a project chat message went over (the page when unset). */
+  via?: 'email' | 'whatsapp'
 }
 
 const HISTORY_LIMIT = 50
@@ -53,8 +55,18 @@ export async function generateRoomChatReply(input: {
   persona?: { name: string; systemPrompt: string | null; firstMessage: string | null } | null
   /** The project an offer chat is about: its approved answers come first. */
   projectId?: string | null
+  /** Tags the stored turn with the channel it came and goes over (project chats). */
+  via?: 'email' | 'whatsapp'
+  /**
+   * 'turn' (default) saves the message and the reply; 'none' saves nothing, for a caller that
+   * sends the reply first and stores it only once it went out (emails, greetings).
+   */
+  store?: 'turn' | 'none'
+  /** The person's messages are already stored (an email): answer the trailing ones instead of `message`. */
+  answerStored?: boolean
 }): Promise<ChatReplyResult> {
-  const { roomName, message, sessionId, extraInstruction, marker, persona, projectId } = input
+  const { roomName, sessionId, extraInstruction, marker, persona, projectId, via } = input
+  let message = input.message
 
   const agent = await prismaClient.liveKitAgent.findUnique({ where: { roomName } })
   if (!agent) return { ok: false, status: 404, error: 'Agent not found' }
@@ -82,13 +94,24 @@ export async function generateRoomChatReply(input: {
   const conversation = await prismaClient.messageConversation.findFirst({
     where: { channelId: channel.id, externalId: sessionId },
   })
-  const history: StoredMessage[] = Array.isArray(conversation?.messages)
+  let history: StoredMessage[] = Array.isArray(conversation?.messages)
     ? (conversation.messages as StoredMessage[])
     : []
+  if (input.answerStored) {
+    let cut = history.length
+    while (cut > 0 && history[cut - 1]?.role === 'user') cut -= 1
+    const waiting = history.slice(cut).map((m) => m.content).join('\n\n').trim()
+    if (!waiting) return { ok: false, status: 409, error: 'Nothing to answer' }
+    message = waiting
+    history = history.slice(0, cut)
+  }
+  // Gemini needs the history to open with the person; a chat we opened (a greeting) does not.
+  const modelHistory = history.slice(-HISTORY_LIMIT)
+  if (modelHistory[0]?.role === 'assistant') modelHistory.unshift({ role: 'user', content: '(start of the conversation)' })
 
   const result = await generateReply({
     userMessage: message,
-    history: history.slice(-HISTORY_LIMIT),
+    history: modelHistory,
     systemPrompt: extraInstruction
       ? `${agentContext.systemInstruction}\n\n${extraInstruction}`
       : agentContext.systemInstruction,
@@ -102,7 +125,21 @@ export async function generateRoomChatReply(input: {
   const markerFound = !!marker && result.text.includes(marker)
   const replyText = marker ? result.text.split(marker).join('').trim() : result.text
 
+  if (input.store === 'none') {
+    return {
+      ok: true,
+      reply: replyText,
+      markerFound,
+      roomJoinLink: agentContext.roomJoinLink,
+      buyNowLink: agentContext.buyNowLink,
+      voiceAgentLinks: agentContext.voiceAgentLinks,
+      productLinks: agentContext.productLinks,
+      socialAccounts: agentContext.socialAccounts,
+    }
+  }
+
   const now = new Date().toISOString()
+  const tag = via ? { via } : {}
   // Re-read before saving: the creator may have replied from the pipeline while the model ran.
   const latest = await prismaClient.messageConversation.findFirst({
     where: { channelId: channel.id, externalId: sessionId },
@@ -111,8 +148,8 @@ export async function generateRoomChatReply(input: {
   const latestHistory: StoredMessage[] = Array.isArray(latest?.messages) ? (latest.messages as StoredMessage[]) : history
   const updatedHistory: StoredMessage[] = [
     ...latestHistory,
-    { role: 'user' as const, content: message, timestamp: now },
-    { role: 'assistant' as const, content: replyText, timestamp: now },
+    { role: 'user' as const, content: message, timestamp: now, ...tag },
+    { role: 'assistant' as const, content: replyText, timestamp: now, ...tag },
   ].slice(-HISTORY_LIMIT)
   await prismaClient.messageConversation.upsert({
     where: { channelId_externalId: { channelId: channel.id, externalId: sessionId } },

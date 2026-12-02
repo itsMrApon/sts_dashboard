@@ -6,6 +6,16 @@ import { getBusinessServices } from '@/lib/services/serviceConfig'
 import { claimDelivery, type ResolvedConnection } from '@/lib/whatsapp/connection'
 import { sendText } from '@/lib/whatsapp/kapso'
 import { appendToConversation } from '@/lib/messages/conversationStore'
+import { sendOfferChatAlert } from '@/lib/telegram/telegramAlerts'
+import {
+  appendToProjectChat,
+  CHANNEL_STYLE,
+  contactByPhone,
+  latestProjectChat,
+  projectChatSetup,
+  projectConversation,
+  type ProjectChat,
+} from '@/lib/offers/attendeeChat'
 
 /** One customer message as Kapso sends it (payload v2). Fields may be missing; read defensively. */
 type KapsoMessageEvent = {
@@ -56,6 +66,14 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
   const senderKey = phone || message.from_user_id
   if (!senderKey) return
 
+  // Someone who signed up for a project: their latest project's AI answers, in their project chat.
+  const contact = phone ? await contactByPhone(connection.userId, phone) : null
+  const project = contact ? await latestProjectChat(connection.userId, contact) : null
+  if (project) {
+    await answerProjectMessage(connection, project, { text, phone, messageId: message.id, fromUserId: message.from_user_id ?? null })
+    return
+  }
+
   const business = await getCreatorBusiness(connection.userId)
   if (!business) return
   const sessionId = `whatsapp:${senderKey}`.slice(0, 128)
@@ -95,4 +113,52 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
     body: result.reply,
     replyTo: message.id,
   })
+}
+
+/**
+ * A project attendee on WhatsApp: the message joins their project chat (with the page chat and
+ * emails), and the project's AI answers unless the creator took that chat over.
+ */
+async function answerProjectMessage(
+  connection: ResolvedConnection,
+  chat: ProjectChat,
+  incoming: { text: string; phone: string | null; messageId: string; fromUserId: string | null },
+) {
+  const conversation = await projectConversation(chat)
+  const alert = {
+    creatorUserId: chat.offer.creatorUserId,
+    webinarId: chat.offer.id,
+    offerSlug: chat.offer.slug,
+    offerTitle: chat.offer.title,
+    contactId: chat.contactId,
+    message: incoming.text,
+  }
+  if (conversation?.aiPausedAt || !connection.aiReplies) {
+    await appendToProjectChat(chat, [{ role: 'user', content: incoming.text, via: 'whatsapp', timestamp: new Date().toISOString() }])
+    if (conversation?.aiPausedAt) await sendOfferChatAlert({ ...alert, reason: 'waiting' })
+    return
+  }
+  const setup = await projectChatSetup(chat.offer, chat.roomName)
+  const result = await generateRoomChatReply({
+    roomName: chat.roomName,
+    message: incoming.text,
+    sessionId: chat.sessionId,
+    extraInstruction: `${setup.instruction}\n\n${CHANNEL_STYLE.whatsapp}`,
+    persona: setup.persona,
+    projectId: chat.offer.id,
+    via: 'whatsapp',
+  })
+  if (!result.ok) {
+    console.warn('[whatsapp] no project reply generated', result.status, result.error)
+    await appendToProjectChat(chat, [{ role: 'user', content: incoming.text, via: 'whatsapp', timestamp: new Date().toISOString() }])
+    return
+  }
+  await sendText({
+    apiKey: connection.apiKey,
+    phoneNumberId: connection.phoneNumberId,
+    to: { phone: incoming.phone, userId: incoming.fromUserId },
+    body: result.reply,
+    replyTo: incoming.messageId,
+  })
+  if (!conversation) await sendOfferChatAlert({ ...alert, reason: 'new' })
 }

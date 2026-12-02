@@ -1,4 +1,5 @@
 import 'server-only'
+import { emailReplyAddress } from '@/lib/email/inboundEmail'
 import { Platform } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
@@ -6,7 +7,8 @@ import { emailSourceFor, isDeliverableEmail, sendPlainEmail } from '@/lib/email/
 import { instagramTokenFor } from '@/lib/instagram/connection'
 import { sendDirectMessage } from '@/lib/instagram/graph'
 import { decryptedApiKey } from '@/lib/whatsapp/connection'
-import { sendText } from '@/lib/whatsapp/kapso'
+import { fillTemplate, KapsoError, sendTemplate, sendText } from '@/lib/whatsapp/kapso'
+import { whatsAppTemplatesFor } from '@/lib/whatsapp/templates'
 import { appendToConversation, appendToConversationById, readStoredMessages, type StoredMessage } from './conversationStore'
 import { deleteDraft, toDraftView, type DraftView } from './drafts'
 
@@ -19,6 +21,11 @@ import { deleteDraft, toDraftView, type DraftView } from './drafts'
  * Storage: MessageConversation on the business room's WEB channel, keyed `whatsapp:<phone>`,
  * `instagram:<sender id>`, `email:<address>`, `offer:<slug>:<contact>`, a website session, or
  * `assistant:<id>` for a partner chat (the creator asking their connected apps, no customer).
+ *
+ * People, not channels: every conversation linked to the same lead shows as one thread,
+ * `lead:<lead id>`, with all their emails, WhatsApp, Instagram, website and project chats and calls
+ * in one timeline. A reply goes out on the channel picked in the reply box (where they last wrote,
+ * by default). Conversations with no lead stay one thread per channel.
  */
 
 export type InboxSource = 'whatsapp' | 'website' | 'offer' | 'email' | 'instagram' | 'assistant'
@@ -49,6 +56,8 @@ export type InboxThread = {
   mine: boolean
   /** Its stored history can be deleted (not Instagram, whose thread is rebuilt from comment-to-DM campaigns). */
   deletable: boolean
+  /** The channels in it: one for a channel thread, every channel the person used for a lead thread. */
+  channels: InboxSource[]
 }
 
 export type InboxMessage = {
@@ -59,6 +68,23 @@ export type InboxMessage = {
   subject?: string
   at: string | null
   call?: { durationSec: number | null; outcome: string | null; lines: { role: 'user' | 'agent'; text: string }[] }
+  /** Lead threads: the channel it came or went on. */
+  channel?: InboxSource
+}
+
+/** A way to answer a person (lead threads): one per channel they can be reached on. */
+export type ReplyChannel = {
+  source: InboxSource
+  /** The channel thread it sends through; null for an email to a lead who has no email thread yet. */
+  threadId: string | null
+  conversationId: string | null
+  /** Their address or number on this channel, when known. */
+  to: string | null
+  canReply: boolean
+  note: string | null
+  replySubject?: string
+  /** WhatsApp outside the 24-hour window: only an approved template can go (then they can answer). */
+  template?: boolean
 }
 
 export type ThreadDetail = InboxThread & {
@@ -69,6 +95,9 @@ export type ThreadDetail = InboxThread & {
   replyNote: string | null
   /** Emails: the subject a reply gets. */
   replySubject?: string
+  /** Lead threads: every channel a reply can go on, and the one picked by default. */
+  replyChannels?: ReplyChannel[]
+  replyVia?: InboxSource
 }
 
 const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -78,6 +107,17 @@ const REPLY_MAX = 4000
 const digits = (value: string | null | undefined) => (value ?? '').replace(/\D/g, '')
 const phoneKey = (value: string | null | undefined) => digits(value).slice(-10)
 const isUuid = (value: string) => /^[0-9a-f-]{36}$/i.test(value)
+
+const LEAD_PREFIX = 'lead:'
+/** The thread that holds every conversation with one lead. */
+export const leadThreadId = (leadId: string) => `${LEAD_PREFIX}${leadId}`
+const leadIdOf = (threadId: string) => {
+  const id = threadId.startsWith(LEAD_PREFIX) ? threadId.slice(LEAD_PREFIX.length) : ''
+  return isUuid(id) ? id : null
+}
+/** Channels where the business's AI answers on its own (and you can take over). */
+const AI_SOURCES = new Set<InboxSource>(['whatsapp', 'website', 'offer'])
+const byLatest = (a: { lastAt: string | null }, b: { lastAt: string | null }) => ((a.lastAt ?? '') < (b.lastAt ?? '') ? 1 : -1)
 
 function sourceOf(externalId: string): InboxSource {
   if (externalId.startsWith('whatsapp:')) return 'whatsapp'
@@ -145,6 +185,8 @@ function toInboxMessages(stored: StoredMessage[], prefix = '', mine = false): In
     text: m.content,
     subject: m.subject,
     at: m.timestamp ?? null,
+    // A project chat message that went by email or WhatsApp.
+    ...(m.via ? { channel: m.via } : {}),
   }))
 }
 
@@ -202,7 +244,10 @@ function describeConversation(c: Conversation, index: LeadIndex, contacts: Await
       (contact?.phone ? index.byPhone.get(phoneKey(contact.phone)) : undefined) ??
       null
   }
-  const summary = summarize(toInboxMessages(readStoredMessages(c.messages), '', source === 'assistant'))
+  const stored = readStoredMessages(c.messages)
+  const summary = summarize(toInboxMessages(stored, '', source === 'assistant'))
+  // A project chat also counts as email / WhatsApp once messages went that way.
+  const vias = source === 'offer' ? [...new Set(stored.map((m) => m.via).filter((v): v is 'email' | 'whatsapp' => Boolean(v)))] : []
   return {
     id: c.id,
     conversationId: c.id,
@@ -220,6 +265,7 @@ function describeConversation(c: Conversation, index: LeadIndex, contacts: Await
     archived: isArchived(c.archivedAt, summary.lastAt),
     mine: source === 'assistant',
     deletable: true,
+    channels: [source, ...vias],
   }
 }
 
@@ -241,17 +287,21 @@ async function offerCalls(userId: string, externalId: string): Promise<InboxMess
     call: {
       durationSec: call.duration,
       outcome: call.outcome,
-      lines: (Array.isArray(call.transcript) ? call.transcript : [])
-        .filter(
-          (line): line is { role: 'user' | 'agent'; text: string } =>
-            !!line &&
-            typeof line === 'object' &&
-            ((line as { role?: string }).role === 'user' || (line as { role?: string }).role === 'agent') &&
-            typeof (line as { text?: unknown }).text === 'string',
-        )
-        .map(({ role, text }) => ({ role, text })),
+      lines: transcriptLines(call.transcript),
     },
   }))
+}
+
+function transcriptLines(transcript: unknown): { role: 'user' | 'agent'; text: string }[] {
+  return (Array.isArray(transcript) ? transcript : [])
+    .filter(
+      (line): line is { role: 'user' | 'agent'; text: string } =>
+        !!line &&
+        typeof line === 'object' &&
+        ((line as { role?: string }).role === 'user' || (line as { role?: string }).role === 'agent') &&
+        typeof (line as { text?: unknown }).text === 'string',
+    )
+    .map(({ role, text }) => ({ role, text }))
 }
 
 /* -------------------------------------------------------------- instagram */
@@ -325,6 +375,7 @@ async function instagramThreads(userId: string, index: LeadIndex, conversations:
       archived: isArchived(entry.conversation?.archivedAt, summary.lastAt),
       mine: false,
       deletable: false,
+      channels: ['instagram'],
     }
     return { thread, messages }
   })
@@ -332,22 +383,55 @@ async function instagramThreads(userId: string, index: LeadIndex, conversations:
 
 /* ------------------------------------------------------------------- read */
 
-export async function listInbox(userId: string): Promise<InboxThread[]> {
-  const [conversations, index] = await Promise.all([ownedConversations(userId), leadIndex(userId)])
+/** Every conversation as its own thread (one per channel), drafts not yet applied. */
+async function channelThreads(userId: string, index: LeadIndex): Promise<InboxThread[]> {
+  const conversations = await ownedConversations(userId)
   const contacts = await contactsFor(userId, conversations)
   const threads = conversations.filter((c) => !c.externalId.startsWith('instagram:')).map((c) => describeConversation(c, index, contacts))
   const ig = await instagramThreads(userId, index, conversations)
-  const all = [...threads, ...ig.map((i) => i.thread)]
+  return [...threads, ...ig.map((i) => i.thread)]
+}
+
+/** The channel threads that belong to one lead (their person thread). */
+async function leadMembers(userId: string, leadId: string, index: LeadIndex) {
+  return (await channelThreads(userId, index)).filter((t) => t.lead?.id === leadId && t.source !== 'assistant')
+}
+
+/** One list row for everything with a lead: the latest conversation leads the way. */
+function personRow(lead: InboxLead, members: InboxThread[]): InboxThread {
+  const sorted = [...members].sort(byLatest)
+  const latest = sorted[0]!
+  const withDraft = sorted.find((m) => m.hasDraft)
+  return {
+    ...latest,
+    id: leadThreadId(lead.id),
+    title: lead.name,
+    conversationId: withDraft?.conversationId ?? latest.conversationId,
+    hasDraft: Boolean(withDraft),
+    aiPaused: members.some((m) => AI_SOURCES.has(m.source) && m.aiPaused),
+    lead,
+    context: null,
+    pinned: members.some((m) => m.pinned),
+    archived: members.every((m) => m.archived),
+    mine: false,
+    deletable: true,
+    channels: [...new Set(sorted.flatMap((m) => m.channels))],
+  }
+}
+
+export async function listInbox(userId: string): Promise<InboxThread[]> {
+  const index = await leadIndex(userId)
+  const all = await channelThreads(userId, index)
   const drafts = await prismaClient.messageDraft.findMany({
     where: { userId, conversationId: { in: all.map((t) => t.conversationId).filter((id): id is string => Boolean(id)) } },
     select: { conversationId: true, subject: true, body: true, updatedAt: true },
   })
   const draftBy = new Map(drafts.map((d) => [d.conversationId, d]))
-  return all
+  const rows = all
     .map((t) => {
       const draft = t.conversationId ? draftBy.get(t.conversationId) : undefined
       if (!draft) return t
-      // A thread that only has a draft (a new email to a lead) shows the draft as its preview.
+      // A thread that only has a draft (a first email to a lead) shows the draft as its preview.
       return {
         ...t,
         hasDraft: true,
@@ -356,7 +440,19 @@ export async function listInbox(userId: string): Promise<InboxThread[]> {
       }
     })
     .filter((t) => t.preview)
-    .sort((a, b) => ((a.lastAt ?? '') < (b.lastAt ?? '') ? 1 : -1))
+
+  // One row per person: everything linked to the same lead folds into their thread.
+  const people = new Map<string, InboxThread[]>()
+  const threads: InboxThread[] = []
+  for (const t of rows) {
+    if (!t.lead || t.source === 'assistant') {
+      threads.push(t)
+      continue
+    }
+    people.set(t.lead.id, [...(people.get(t.lead.id) ?? []), t])
+  }
+  for (const members of people.values()) threads.push(personRow(members[0]!.lead!, members))
+  return threads.sort(byLatest)
 }
 
 function windowNote(messages: InboxMessage[], channel: string): { open: boolean; note: string } {
@@ -372,6 +468,8 @@ function windowNote(messages: InboxMessage[], channel: string): { open: boolean;
 }
 
 export async function loadThread(userId: string, threadId: string): Promise<ThreadDetail | null> {
+  const leadId = leadIdOf(threadId)
+  if (leadId) return loadLeadThread(userId, leadId)
   const thread = await loadThreadWithoutDraft(userId, threadId)
   if (!thread) return null
   const draft = thread.conversationId
@@ -383,8 +481,204 @@ export async function loadThread(userId: string, threadId: string): Promise<Thre
   return { ...thread, draft: draft ? toDraftView(draft) : null, hasDraft: Boolean(draft) }
 }
 
-async function loadThreadWithoutDraft(userId: string, threadId: string): Promise<Omit<ThreadDetail, 'draft'> | null> {
+/** Calls with a lead (phone or the AI on a project) that are not already in one of their chats. */
+async function leadCalls(userId: string, leadId: string, seen: Set<string>): Promise<InboxMessage[]> {
+  const calls = await prismaClient.callTranscript.findMany({
+    where: { userId, leadId },
+    orderBy: { createdAt: 'desc' },
+    take: 20,
+    select: { id: true, createdAt: true, duration: true, summary: true, outcome: true, transcript: true },
+  })
+  return calls
+    .filter((call) => !seen.has(call.id))
+    .map((call) => ({
+      id: `call:${call.id}`,
+      who: 'call' as const,
+      text: call.summary || 'Voice call',
+      at: call.createdAt.toISOString(),
+      call: { durationSec: call.duration, outcome: call.outcome, lines: transcriptLines(call.transcript) },
+    }))
+}
+
+/**
+ * Everything with one lead: each of their conversations (emails, WhatsApp, Instagram, website and
+ * project chats) and calls in one timeline, and every channel a reply can go on.
+ */
+async function loadLeadThread(userId: string, leadId: string): Promise<ThreadDetail | null> {
   const index = await leadIndex(userId)
+  const [row, members] = await Promise.all([
+    prismaClient.callIntelLead.findFirst({
+      where: { id: leadId, userId },
+      select: { id: true, name: true, company: true, outboundStatus: true, email: true, phone: true },
+    }),
+    leadMembers(userId, leadId, index),
+  ])
+  if (!row) return null
+  const lead = leadView(row)
+  const details = (await Promise.all(members.map((m) => loadThreadWithoutDraft(userId, m.id, index))))
+    .filter((d): d is Omit<ThreadDetail, 'draft'> => Boolean(d))
+    .sort(byLatest)
+
+  const messages: InboxMessage[] = []
+  const seenCalls = new Set<string>()
+  for (const d of details) {
+    for (const m of d.messages) {
+      if (m.id.startsWith('call:')) seenCalls.add(m.id.slice('call:'.length))
+      messages.push({ ...m, id: `${d.id}:${m.id}`, channel: m.channel ?? d.source })
+    }
+  }
+  messages.push(...(await leadCalls(userId, leadId, seenCalls)))
+  messages.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
+
+  // One way to answer per channel: the most recent conversation on it.
+  const replyChannels: ReplyChannel[] = []
+  for (const d of details) {
+    if (replyChannels.some((c) => c.source === d.source)) continue
+    replyChannels.push({
+      source: d.source,
+      threadId: d.id,
+      conversationId: d.conversationId,
+      to: null,
+      canReply: d.canReply,
+      note: d.replyNote,
+      replySubject: d.replySubject,
+    })
+  }
+  // WhatsApp: past the 24-hour window (or before they ever wrote), only an approved template can go.
+  const whatsAppConnected = Boolean(await decryptedApiKey(userId))
+  const waNumber = digits(row.phone)
+  const waTemplateNote = 'More than 24 hours since they last wrote on WhatsApp (or they never have), so WhatsApp only allows an approved template. Once they answer, you can write freely.'
+  const email = isDeliverableEmail(row.email) ? row.email.toLowerCase() : null
+  const canEmail = (await emailSourceFor(userId)) === 'creator'
+
+  // A project attendee: email and WhatsApp go through their project chat (the newest), so the
+  // project's AI sees what you wrote and their answers come back to the same chat.
+  const hub = details.find((d) => d.source === 'offer')
+  if (hub) {
+    for (const source of ['email', 'whatsapp'] as const) {
+      const at = replyChannels.findIndex((c) => c.source === source)
+      if (at >= 0) replyChannels.splice(at, 1)
+    }
+    if (waNumber.length >= 8) {
+      const window = windowNote(messages.filter((m) => m.channel === 'whatsapp'), 'WhatsApp')
+      replyChannels.push({
+        source: 'whatsapp',
+        threadId: hub.id,
+        conversationId: hub.conversationId,
+        to: row.phone,
+        canReply: whatsAppConnected,
+        ...(whatsAppConnected && !window.open ? { template: true } : {}),
+        note: !whatsAppConnected
+          ? 'Connect WhatsApp in Integrations to message them.'
+          : window.open
+            ? `${window.note} Goes into their project chat; replying takes it over from the AI.`
+            : waTemplateNote,
+      })
+    }
+    if (email) {
+      const lastSubject = [...messages].reverse().find((m) => m.channel === 'email' && m.subject)?.subject
+      replyChannels.push({
+        source: 'email',
+        threadId: hub.id,
+        conversationId: hub.conversationId,
+        to: email,
+        canReply: canEmail,
+        note: canEmail ? 'Goes into their project chat; replying takes it over from the AI.' : 'Connect your email in Integrations to send from your own address.',
+        replySubject: lastSubject ? `Re: ${lastSubject.replace(/^(re:\s*)+/i, '')}` : 'Hello',
+      })
+    }
+  }
+
+  const waChannel = replyChannels.find((c) => c.source === 'whatsapp')
+  if (waChannel && whatsAppConnected && !waChannel.canReply) {
+    Object.assign(waChannel, { canReply: true, template: true, note: waTemplateNote })
+  }
+  if (!waChannel && waNumber.length >= 8) {
+    replyChannels.push({
+      source: 'whatsapp',
+      threadId: null,
+      conversationId: null,
+      to: row.phone,
+      canReply: whatsAppConnected,
+      template: true,
+      note: whatsAppConnected ? waTemplateNote : 'Connect WhatsApp in Integrations to message them.',
+    })
+  }
+
+  // A lead with an email address can always be emailed, even before any email thread exists.
+  if (!replyChannels.some((c) => c.source === 'email') && email) {
+    replyChannels.push({
+      source: 'email',
+      threadId: null,
+      conversationId: null,
+      to: email,
+      canReply: canEmail,
+      note: canEmail ? null : 'Connect your email in Integrations to send from your own address.',
+      replySubject: 'Hello',
+    })
+  }
+  for (const c of replyChannels) {
+    if (c.source === 'email') c.to = email ?? details.find((d) => d.id === c.threadId)?.title ?? null
+    if (c.source === 'whatsapp') c.to = row.phone
+  }
+
+  // The draft waiting in any of their conversations (the newest), and the channel it is for.
+  const conversationIds = replyChannels.map((c) => c.conversationId).filter((id): id is string => Boolean(id))
+  const draft = conversationIds.length
+    ? await prismaClient.messageDraft.findFirst({
+        where: { userId, conversationId: { in: conversationIds } },
+        orderBy: { updatedAt: 'desc' },
+        select: { conversationId: true, kind: true, source: true, subject: true, body: true, note: true, updatedAt: true },
+      })
+    : null
+
+  // Reply where they last wrote (if you can write freely there), else by email, else wherever is
+  // open; a WhatsApp template only when nothing else is.
+  const lastTheirs = [...messages].reverse().find((m) => m.who === 'them' && m.channel)
+  const free = (source?: InboxSource) => replyChannels.find((c) => c.source === source && c.canReply && !c.template)
+  // A project chat carries several channels: a draft with a subject is an email, else where they last wrote.
+  const draftChannels = draft ? replyChannels.filter((c) => c.conversationId === draft.conversationId) : []
+  const draftVia =
+    draftChannels.length > 1
+      ? draftChannels.find((c) => (draft?.subject ? c.source === 'email' : c.source !== 'email' && c.source === lastTheirs?.channel)) ??
+        draftChannels.find((c) => (draft?.subject ? c.source === 'email' : c.source === 'offer'))
+      : draftChannels[0]
+  const via =
+    draftVia ??
+    free(lastTheirs?.channel) ??
+    free('email') ??
+    replyChannels.find((c) => c.canReply && !c.template) ??
+    replyChannels.find((c) => c.canReply) ??
+    replyChannels[0]
+
+  const summary = summarize(messages)
+  return {
+    id: leadThreadId(leadId),
+    source: via?.source ?? 'email',
+    channels: [...new Set(details.flatMap((d) => d.channels))],
+    title: lead.name,
+    ...summary,
+    conversationId: draft?.conversationId ?? via?.conversationId ?? null,
+    hasDraft: Boolean(draft),
+    aiPaused: details.some((d) => AI_SOURCES.has(d.source) && d.aiPaused),
+    lead,
+    context: null,
+    pinned: members.some((m) => m.pinned),
+    archived: members.length > 0 && members.every((m) => m.archived),
+    mine: false,
+    deletable: true,
+    messages,
+    canReply: Boolean(via?.canReply),
+    replyNote: via?.note ?? (replyChannels.length ? null : 'There is no way to reach them yet: add their email in Lead → List.'),
+    replySubject: via?.replySubject,
+    replyChannels,
+    replyVia: via?.source,
+    draft: draft ? toDraftView(draft) : null,
+  }
+}
+
+async function loadThreadWithoutDraft(userId: string, threadId: string, known?: LeadIndex): Promise<Omit<ThreadDetail, 'draft'> | null> {
+  const index = known ?? (await leadIndex(userId))
 
   if (threadId.startsWith('ig:')) {
     const senderId = threadId.slice(3)
@@ -445,12 +739,35 @@ async function logLeadActivity(userId: string, leadId: string, note: string) {
   if (lead.outboundStatus === 'NEW') await prismaClient.callIntelLead.update({ where: { id: leadId }, data: { outboundStatus: 'ON_PROCESS' } })
 }
 
-/** Sends a reply on the thread's channel and stores it. */
+/** The channel a lead thread's reply goes on: the one asked for, or the thread's default. */
+export function replyChannelOf(thread: ThreadDetail, via?: string) {
+  const channels = thread.replyChannels ?? []
+  return channels.find((c) => c.source === via) ?? channels.find((c) => c.source === thread.replyVia) ?? null
+}
+
+/** Sends a reply on the thread's channel (for a lead thread: the channel picked) and stores it. */
 export async function sendInboxReply(
   userId: string,
   threadId: string,
-  input: { text: string; subject?: string; from?: 'creator' | 'agent' },
+  input: { text: string; subject?: string; from?: 'creator' | 'agent'; via?: string },
 ) {
+  const leadId = leadIdOf(threadId)
+  if (leadId) {
+    const thread = await loadLeadThread(userId, leadId)
+    if (!thread) throw new Error('That conversation is gone.')
+    const channel = replyChannelOf(thread, input.via)
+    if (!channel) throw new Error(thread.replyNote ?? 'There is no way to reach them yet.')
+    if (!channel.canReply) throw new Error(channel.note ?? 'You can’t reply on this channel now.')
+    if (channel.template) throw new Error(channel.note ?? 'WhatsApp only allows an approved template now.')
+    if (channel.threadId) await sendInboxReplyNow(userId, channel.threadId, { ...input, via: channel.source })
+    else if (channel.source === 'email' && channel.to) {
+      await sendNewEmail(userId, { to: channel.to, subject: input.subject || channel.replySubject || 'Hello', text: input.text, from: input.from ?? 'creator' })
+    } else throw new Error('There is no way to reach them on this channel.')
+    // The draft in the box was this message, whichever of their conversations held it.
+    const ids = (thread.replyChannels ?? []).map((c) => c.conversationId).filter((id): id is string => Boolean(id))
+    if (ids.length) await prismaClient.messageDraft.deleteMany({ where: { userId, conversationId: { in: ids } } })
+    return
+  }
   await sendInboxReplyNow(userId, threadId, input)
   // Sent: the draft it came from is done. (An Instagram thread's conversation may be new.)
   const thread = await loadThreadWithoutDraft(userId, threadId)
@@ -460,7 +777,7 @@ export async function sendInboxReply(
 async function sendInboxReplyNow(
   userId: string,
   threadId: string,
-  input: { text: string; subject?: string; from?: 'creator' | 'agent' },
+  input: { text: string; subject?: string; from?: 'creator' | 'agent'; via?: string },
 ) {
   const from = input.from ?? 'creator'
   const text = input.text.trim().slice(0, REPLY_MAX)
@@ -503,6 +820,11 @@ async function sendInboxReplyNow(
     return
   }
 
+  if (thread.source === 'offer' && (input.via === 'email' || input.via === 'whatsapp')) {
+    await sendThroughProjectChat(userId, thread, conversation, { text, subject: input.subject, from, via: input.via, businessName: business.name })
+    return
+  }
+
   if (thread.source === 'whatsapp') {
     const connection = await decryptedApiKey(userId)
     if (!connection) throw new Error('Connect WhatsApp in Integrations to reply.')
@@ -516,7 +838,114 @@ async function sendInboxReplyNow(
   }
 }
 
+/**
+ * A project attendee answered by email or WhatsApp from Messages: it goes out on that channel and
+ * into their project chat (tagged), and the chat is taken over from the AI like any reply.
+ */
+async function sendThroughProjectChat(
+  userId: string,
+  thread: ThreadDetail,
+  conversation: Conversation,
+  input: { text: string; subject?: string; from: 'creator' | 'agent'; via: 'email' | 'whatsapp'; businessName: string },
+) {
+  const contactId = conversation.externalId.match(/^offer:[a-z0-9-]{1,80}:([0-9a-f-]{36})$/)?.[1]
+  const contact = contactId
+    ? await prismaClient.contact.findFirst({ where: { id: contactId, userId }, select: { email: true, phone: true } })
+    : null
+  if (!contact) throw new Error('This project chat has no contact to write to.')
+  const stored = readStoredMessages(conversation.messages)
+  const timestamp = new Date().toISOString()
+  const who = input.from === 'agent' ? 'Your AI agent' : 'You'
+
+  if (input.via === 'email') {
+    if (!isDeliverableEmail(contact.email)) throw new Error('They signed up without an email address.')
+    const lastEmail = [...stored].reverse().find((m) => m.via === 'email' && m.role === 'user')
+    const subject = (input.subject?.trim() || 'Hello').slice(0, 200)
+    const sent = await sendPlainEmail({
+      userId,
+      to: contact.email,
+      subject,
+      text: input.text,
+      fromName: input.businessName,
+      replyTo: await emailReplyAddress(userId),
+      inReplyTo: lastEmail?.messageId,
+    })
+    if (!sent) throw new Error('The email could not be sent. Check your email connection.')
+    await appendToConversationById(conversation.id, [{ role: 'assistant', from: input.from, content: input.text, subject, via: 'email', timestamp }], { pause: true })
+    if (thread.lead) await logLeadActivity(userId, thread.lead.id, `${who} emailed: ${subject}`)
+    return
+  }
+
+  const connection = await decryptedApiKey(userId)
+  if (!connection) throw new Error('Connect WhatsApp in Integrations to reply.')
+  const to = digits(contact.phone)
+  if (to.length < 8) throw new Error('They signed up without a WhatsApp number.')
+  if (!windowNote(thread.messages.filter((m) => m.channel === 'whatsapp'), 'WhatsApp').open) {
+    throw new Error('More than 24 hours since they last wrote on WhatsApp, so only an approved template can go.')
+  }
+  await sendText({ ...connection, to: { phone: to }, body: input.text })
+  await appendToConversationById(conversation.id, [{ role: 'assistant', from: input.from, content: input.text, via: 'whatsapp', timestamp }], { pause: true })
+  if (thread.lead) await logLeadActivity(userId, thread.lead.id, `${who} replied on WhatsApp: ${input.text}`)
+}
+
+/**
+ * Starts (or reopens) a WhatsApp chat with a lead: sends one of the creator's approved templates
+ * with its blanks filled in, and keeps the text it sent in their WhatsApp conversation.
+ */
+export async function sendLeadWhatsAppTemplate(
+  userId: string,
+  threadId: string,
+  input: { name: string; language: string; values: Record<string, string> },
+) {
+  const leadId = leadIdOf(threadId)
+  if (!leadId) throw new Error('Templates are for a lead’s WhatsApp.')
+  const thread = await loadLeadThread(userId, leadId)
+  const channel = thread?.replyChannels?.find((c) => c.source === 'whatsapp')
+  if (!thread || !channel) throw new Error('There is no WhatsApp number for them.')
+  if (!channel.canReply) throw new Error(channel.note ?? 'Connect WhatsApp in Integrations first.')
+  const connection = await decryptedApiKey(userId)
+  if (!connection) throw new Error('Connect WhatsApp in Integrations first.')
+  const template = (await whatsAppTemplatesFor(userId)).find((t) => t.name === input.name && t.language === input.language)
+  if (!template) throw new Error('That template is not approved on your WhatsApp number any more.')
+  const missing = template.params.filter((key) => !input.values[key]?.trim())
+  if (missing.length) throw new Error('Fill in every blank in the template first.')
+
+  // Their number: the WhatsApp chat's own key when it is a number, else the lead's phone.
+  const [conversation] = channel.conversationId ? await ownedConversations(userId, { id: channel.conversationId }) : []
+  const key = conversation?.externalId.slice('whatsapp:'.length) ?? ''
+  const to = /^\d{8,15}$/.test(key) ? key : digits(channel.to)
+  if (to.length < 8) throw new Error('Their phone number is not complete.')
+  try {
+    await sendTemplate({ apiKey: connection.apiKey, phoneNumberId: connection.phoneNumberId, to, template, values: input.values })
+  } catch (error) {
+    if (error instanceof KapsoError) throw new Error(`WhatsApp did not take it (${error.status}): ${error.message}`)
+    throw error
+  }
+  const text = [template.header, fillTemplate(template.body, input.values), template.footer].filter(Boolean).join('\n\n')
+  const timestamp = new Date().toISOString()
+  // A project attendee's template goes into their project chat, tagged WhatsApp.
+  const via = conversation?.externalId.startsWith('offer:') ? ({ via: 'whatsapp' } as const) : {}
+  if (conversation) await appendToConversationById(conversation.id, [{ role: 'assistant', from: 'creator', content: text, timestamp, ...via }])
+  else {
+    const business = await getCreatorBusiness(userId)
+    if (!business) throw new Error('Set up your business first.')
+    await appendToConversation({ roomName: business.roomName, userId, externalId: `whatsapp:${to}`, messages: [{ role: 'assistant', from: 'creator', content: text, timestamp }] })
+  }
+  await logLeadActivity(userId, leadId, `You sent the WhatsApp template “${template.name}”`)
+}
+
 export async function setThreadAiPaused(userId: string, threadId: string, paused: boolean) {
+  const leadId = leadIdOf(threadId)
+  if (leadId) {
+    // A person: the AI goes quiet (or answers again) everywhere it answers them on its own.
+    const members = (await leadMembers(userId, leadId, await leadIndex(userId))).filter((m) => AI_SOURCES.has(m.source) && m.conversationId)
+    if (!members.length) throw new Error('The AI does not answer them on any channel.')
+    await prismaClient.messageConversation.updateMany({
+      where: { id: { in: members.map((m) => m.conversationId!) } },
+      data: { aiPausedAt: paused ? new Date() : null },
+    })
+    return
+  }
   const [conversation] = threadId.startsWith('offer:')
     ? await ownedConversations(userId, { externalIds: [threadId.slice(0, 128)] })
     : isUuid(threadId)
@@ -524,32 +953,6 @@ export async function setThreadAiPaused(userId: string, threadId: string, paused
       : []
   if (!conversation) throw new Error('That conversation is gone.')
   await prismaClient.messageConversation.update({ where: { id: conversation.id }, data: { aiPausedAt: paused ? new Date() : null } })
-}
-
-/** Leads with a real email address, for "New email". */
-export async function emailableLeads(userId: string, search: string) {
-  // Filtered in the query: many leads carry a placeholder address (…@….local), and taking the newest
-  // 40 first and filtering after hid every real one further down the list.
-  const leads = await prismaClient.callIntelLead.findMany({
-    where: {
-      userId,
-      AND: [
-        { email: { contains: '@' } },
-        { NOT: { email: { endsWith: '.local', mode: 'insensitive' } } },
-        { NOT: { email: { endsWith: '.invalid', mode: 'insensitive' } } },
-        ...(search
-          ? [{ OR: ['name', 'company', 'email', 'position'].map((field) => ({ [field]: { contains: search, mode: 'insensitive' as const } })) }]
-          : []),
-      ],
-    },
-    orderBy: { updatedAt: 'desc' },
-    take: 40,
-    select: { id: true, name: true, company: true, email: true, outboundStatus: true },
-  })
-  return leads
-    .filter((l) => isDeliverableEmail(l.email))
-    .slice(0, 20)
-    .map((l) => ({ id: l.id, name: l.company || l.name, email: l.email, status: l.outboundStatus }))
 }
 
 /**
@@ -630,6 +1033,15 @@ export async function setThreadState(
   threadId: string,
   input: { pinned?: boolean; archived?: boolean; title?: string | null },
 ) {
+  const leadId = leadIdOf(threadId)
+  if (leadId) {
+    if (input.title !== undefined) throw new Error('Only your own chats can be renamed.')
+    // A person: every one of their conversations pins or archives together.
+    const members = await leadMembers(userId, leadId, await leadIndex(userId))
+    if (!members.length) throw new Error('That conversation is gone.')
+    for (const member of members) await setThreadState(userId, member.id, input)
+    return
+  }
   const conversation = await conversationForState(userId, threadId)
   if (!conversation) throw new Error('That conversation is gone.')
   const data: { pinnedAt?: Date | null; archivedAt?: Date | null; title?: string | null } = {}
@@ -653,6 +1065,15 @@ export async function setThreadState(
  * comment-to-DM campaigns, so they archive instead.
  */
 export async function deleteThread(userId: string, threadId: string) {
+  const leadId = leadIdOf(threadId)
+  if (leadId) {
+    // A person: every conversation goes, except Instagram's (rebuilt from campaigns), which archives.
+    for (const member of await leadMembers(userId, leadId, await leadIndex(userId))) {
+      if (member.source === 'instagram') await setThreadState(userId, member.id, { archived: true })
+      else await deleteThread(userId, member.id)
+    }
+    return
+  }
   if (threadId.startsWith('ig:')) throw new Error('Instagram threads come from your campaigns. Archive it instead.')
   const conversation = await conversationForState(userId, threadId)
   if (!conversation) return

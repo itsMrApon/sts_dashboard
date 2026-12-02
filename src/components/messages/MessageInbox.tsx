@@ -12,8 +12,6 @@ import { cn } from '@/lib/utils'
 import { guardAction } from '@/lib/clientActionErrors'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   ChatSidebar,
   Menu,
@@ -38,18 +36,18 @@ import {
 } from '@/components/ui/alert-dialog'
 import {
   composeDraftAction,
-  composeLeadEmailAction,
   createAssistantChatAction,
   deleteThreadAction,
   saveAssistantTurnAction,
   setThreadStateAction,
   discardDraftAction,
   loadThreadAction,
-  searchEmailLeadsAction,
-  sendNewEmailAction,
+  listWhatsAppTemplatesAction,
   sendReplyAction,
+  sendWhatsAppTemplateAction,
   setAiPausedAction,
 } from '@/actions/messages'
+import type { WhatsAppTemplate } from '@/lib/whatsapp/kapso'
 import type { InboxSource, InboxThread, ThreadDetail } from '@/lib/messages/inbox'
 import type { PartnerAssistantInfo } from '@/actions/messages'
 import { extractPartnerPrefixes, PARTNER_SLASH_COMMANDS, resolvePartnerServices } from '@/lib/partners/slashCommands'
@@ -66,6 +64,9 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
 
 /** The proposal the partner assistant waits on before it changes anything in an app. */
 type PartnerProposal = { id: string; summary: string; tools: { name: string; connectorKind: string; connectorLabel: string; description: string }[] }
+
+/** Channels where the business's AI answers on its own (and you can take over). */
+const AI_SOURCES = new Set<InboxSource>(['whatsapp', 'website', 'offer'])
 
 const STATUS_LABEL: Record<string, string> = { NEW: 'new', ON_PROCESS: 'in progress', DONE: 'done' }
 const WHO_LABEL = { them: '', ai: 'Chat AI', you: 'You', agent: 'Your agent', call: '' } as const
@@ -99,7 +100,6 @@ type ThreadPatch = { pinned?: boolean; archived?: boolean; title?: string; delet
  */
 export function MessageInbox({
   threads,
-  canEmail,
   onRefresh,
   initialOpenId = null,
   urlParam = 't',
@@ -107,7 +107,8 @@ export function MessageInbox({
   partnerAssistant = null,
 }: {
   threads: InboxThread[]
-  canEmail: boolean
+  /** Whether email can be sent; a lead's thread works it out itself, so this is informational. */
+  canEmail?: boolean
   /** The business room and the apps connected in Integrations, for AI chats. */
   partnerAssistant?: PartnerAssistantInfo | null
   /** Kept for callers that open the panel on a new chat; the panel always opens on one now. */
@@ -129,7 +130,6 @@ export function MessageInbox({
   const [mobileList, setMobileList] = useState(false)
   const [thread, setThread] = useState<ThreadDetail | null>(null)
   const [, startLoading] = useTransition()
-  const [composing, setComposing] = useState(false)
   const [patches, setPatches] = useState<Record<string, ThreadPatch>>({})
   /** The first message of a chat just created from the new-chat box, sent once it opens. */
   const [firstAsk, setFirstAsk] = useState<{ threadId: string; text: string } | null>(null)
@@ -189,7 +189,8 @@ export function MessageInbox({
       return patch ? { ...t, ...patch } : t
     })
   const active = listed.filter((t) => !t.archived)
-  const sources = useMemo(() => [...new Set(active.map((t) => t.source))], [active])
+  // A lead's thread holds several channels; it shows under each of them.
+  const sources = useMemo(() => [...new Set(active.flatMap((t) => t.channels))], [active])
   const waiting = active.filter((t) => t.needsReply).length
   const drafts = active.filter((t) => t.hasDraft).length
   const archivedCount = listed.length - active.length
@@ -200,7 +201,7 @@ export function MessageInbox({
         ? t.needsReply
         : filter === 'drafts'
           ? t.hasDraft
-          : t.source === filter,
+          : t.channels.includes(filter),
   )
   const sidebarThreads: ChatThread[] = shown.map((t) => ({
     id: t.id,
@@ -357,11 +358,9 @@ export function MessageInbox({
         {!openId ? (
           <NewChatView
             partner={partnerAssistant}
-            canEmail={canEmail}
             starting={starting}
             waiting={waiting}
             onStart={startChat}
-            onEmail={() => setComposing(true)}
             onShowList={() => setMobileList(true)}
           />
         ) : !thread ? (
@@ -393,16 +392,6 @@ export function MessageInbox({
         )}
       </section>
 
-      <NewEmailDialog
-        open={composing}
-        canEmail={canEmail}
-        onClose={() => setComposing(false)}
-        onOpenThread={(threadId) => {
-          setComposing(false)
-          refresh()
-          openThread(threadId)
-        }}
-      />
     </div>
   )
 }
@@ -480,19 +469,15 @@ function connectedKindsOf(partner: PartnerAssistantInfo | null) {
  */
 function NewChatView({
   partner,
-  canEmail,
   starting,
   waiting,
   onStart,
-  onEmail,
   onShowList,
 }: {
   partner: PartnerAssistantInfo | null
-  canEmail: boolean
   starting: boolean
   waiting: number
   onStart: (text: string) => void
-  onEmail: () => void
   onShowList: () => void
 }) {
   const [text, setText] = useState('')
@@ -619,14 +604,6 @@ function NewChatView({
                 {c.prefix} · {c.description}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={onEmail}
-              title={canEmail ? 'Write an email from your own mailbox' : 'Connect your email in Integrations first'}
-              className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors"
-            >
-              New email
-            </button>
             {suggestions.length === 0 && partner ? (
               <Link href="/integrations" className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors">
                 Connect an app
@@ -683,8 +660,17 @@ function ThreadView({
   const [note, setNote] = useState('')
   const [pending, startTransition] = useTransition()
   const end = useRef<HTMLDivElement>(null)
-  const aiChannel = thread.source === 'whatsapp' || thread.source === 'website' || thread.source === 'offer'
-  const isEmail = thread.source === 'email'
+  // A lead's thread: one conversation with the person, answered on the channel picked here (where they
+  // last wrote, by default). Other threads answer on their own channel.
+  const channels = thread.replyChannels ?? null
+  const isPerson = channels !== null
+  const [via, setVia] = useState<InboxSource>(thread.replyVia ?? thread.source)
+  const channel = channels?.find((c) => c.source === via) ?? null
+  const canReply = channel ? channel.canReply : thread.canReply
+  const replyNote = channel ? channel.note : thread.replyNote
+  const aiChannel = thread.channels.some((s) => AI_SOURCES.has(s))
+  const isEmail = (channel?.source ?? thread.source) === 'email'
+  const showChannel = isPerson && thread.channels.length > 1
   // A partner chat: the creator asks, the partner assistant answers from the connected apps.
   const isPartner = thread.source === 'assistant'
   const partnerKinds = connectedKindsOf(partner)
@@ -710,14 +696,38 @@ function ThreadView({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [proposal, setProposal] = useState<PartnerProposal | null>(null)
 
-  // A new draft (AI, agent, lead match) replaces what is in the box.
+  // A new draft (AI, agent, lead match) replaces what is in the box, on the channel it was written for.
   const draftStamp = thread.draft?.updatedAt ?? null
   useEffect(() => {
     if (!thread.draft) return
     setText(thread.draft.body)
     if (thread.draft.subject) setSubject(thread.draft.subject)
+    if (thread.replyVia) setVia(thread.replyVia)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a different draft arrives
   }, [draftStamp])
+
+  function pickChannel(next: InboxSource) {
+    setVia(next)
+    const subjectFor = channels?.find((c) => c.source === next)?.replySubject
+    if (next === 'email' && !subject.trim() && subjectFor) setSubject(subjectFor)
+  }
+
+  // Opened from Lead → List with nothing said yet: the AI writes the first message right away, so
+  // the box already holds something to check and send (nothing goes out until you press Send).
+  const [firstDraft, setFirstDraft] = useState<{ writing: boolean; error: string | null }>({ writing: false, error: null })
+  const firstDraftAsked = useRef(false)
+  useEffect(() => {
+    if (firstDraftAsked.current || !isPerson || thread.messages.length || thread.draft || !canReply || channel?.template) return
+    firstDraftAsked.current = true
+    setFirstDraft({ writing: true, error: null })
+    composeDraftAction({ id: thread.id, kind: isEmail ? 'email' : 'message', via })
+      .then((res) => {
+        if (res.ok) onChange(res.data)
+        setFirstDraft({ writing: false, error: res.ok ? null : res.error })
+      })
+      .catch(() => setFirstDraft({ writing: false, error: 'Could not reach the AI.' }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the conversation opens
+  }, [])
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
@@ -799,7 +809,7 @@ function ThreadView({
     if (!text.trim()) return
     startTransition(
       guardAction(async () => {
-        const res = await sendReplyAction({ id: thread.id, text, subject: isEmail ? subject : undefined })
+        const res = await sendReplyAction({ id: thread.id, text, subject: isEmail ? subject : undefined, via: isPerson ? via : undefined })
         if (!res.ok) {
           toast.error(res.error)
           return
@@ -813,7 +823,7 @@ function ThreadView({
   function write(kind: string) {
     startTransition(
       guardAction(async () => {
-        const res = await composeDraftAction({ id: thread.id, kind, note: note || undefined })
+        const res = await composeDraftAction({ id: thread.id, kind, note: note || undefined, via: isPerson ? via : undefined })
         if (!res.ok) {
           toast.error(res.error)
           return
@@ -853,6 +863,8 @@ function ThreadView({
     )
   }
 
+  const channelsLabel = (isPerson ? thread.channels : [thread.source]).map((s) => SOURCE_LABEL[s]).join(', ')
+
   return (
     <>
       {/* One row with the panel's X (pr leaves room for it): list, title, then the actions. */}
@@ -860,11 +872,10 @@ function ThreadView({
         <ShowListButton onClick={onBack} />
         {/* The title, then its ⌄ menu right after it (like a chat app's title menu); the rest of the row is free. */}
         <div className="flex min-w-0 flex-1 items-center">
-          <p className="min-w-0 truncate px-1 text-sm" title={[thread.title, SOURCE_LABEL[thread.source], thread.context].filter(Boolean).join(' · ')}>
+          <p className="min-w-0 truncate px-1 text-sm" title={[thread.title, channelsLabel, thread.context].filter(Boolean).join(' · ')}>
             <span className="font-medium">{thread.title}</span>
             <span className="text-muted-foreground">
-              {' · '}
-              {SOURCE_LABEL[thread.source]}
+              {channelsLabel ? ` · ${channelsLabel}` : ''}
               {thread.context ? ` · ${thread.context}` : ''}
             </span>
             {thread.lead ? (
@@ -948,7 +959,9 @@ function ThreadView({
             <AlertDialogDescription>
               {isPartner
                 ? 'The chat and its answers are removed for good.'
-                : `Its history is removed from STS for good. Nothing is unsent, and if ${thread.title} writes again, a new conversation starts.`}
+                : isPerson
+                  ? `Every conversation with ${thread.title} is removed from STS for good (Instagram ones are archived). Nothing is unsent, and the lead stays in Lead → List.`
+                  : `Its history is removed from STS for good. Nothing is unsent, and if ${thread.title} writes again, a new conversation starts.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -963,7 +976,11 @@ function ThreadView({
           <p className="text-muted-foreground py-8 text-center text-sm">
             {isPartner
               ? 'Ask the apps you connected in Integrations. Start with /n8n, /medusa, /erpnext…'
-              : 'No messages yet. Your draft below is the first one.'}
+              : firstDraft.writing
+                ? `Nothing said yet. The AI is writing a first ${isEmail ? 'email' : 'message'} for you to check.`
+                : thread.draft
+                  ? 'Nothing said yet. Check the draft below, then send it.'
+                  : 'Nothing said yet. Write the first message below.'}
           </p>
         ) : null}
         {thread.messages.map((m) =>
@@ -998,7 +1015,7 @@ function ThreadView({
                 {m.text}
               </div>
               <span className={cn('text-muted-foreground mt-0.5 text-[11px]', m.who === 'ai' || m.who === 'agent' ? '' : 'px-1')}>
-                {[WHO_LABEL[m.who], ago(m.at)].filter(Boolean).join(' · ')}
+                {[WHO_LABEL[m.who], showChannel && m.channel ? SOURCE_LABEL[m.channel] : null, ago(m.at)].filter(Boolean).join(' · ')}
               </span>
             </div>
           ),
@@ -1047,7 +1064,8 @@ function ThreadView({
           </div>
         ) : null}
         {/* Only when it explains why you can't reply (the 24-hour window, a channel to connect). */}
-        {thread.replyNote && !isPartner && !thread.canReply ? <p className="text-muted-foreground text-xs">{thread.replyNote}</p> : null}
+        {replyNote && !isPartner && (!canReply || channel?.template) ? <p className="text-muted-foreground text-xs">{replyNote}</p> : null}
+        {firstDraft.error ? <p className="text-muted-foreground text-xs">The AI could not write it: {firstDraft.error}</p> : null}
 
         {writing ? (
           <div className="space-y-2 rounded-md border border-border p-2.5">
@@ -1090,12 +1108,44 @@ function ThreadView({
             send()
           }}
         >
+          {/* A person: which channel this goes on (where they last wrote is picked), and to whom. */}
+          {channels?.length ? (
+            <div className="flex min-w-0 items-center gap-1 text-xs" role="radiogroup" aria-label="Send on">
+              {channels.map((c) => (
+                <button
+                  key={c.source}
+                  type="button"
+                  role="radio"
+                  aria-checked={via === c.source}
+                  onClick={() => pickChannel(c.source)}
+                  title={c.canReply ? undefined : (c.note ?? undefined)}
+                  className={cn(
+                    'h-6 shrink-0 rounded-full px-2.5 transition-colors',
+                    via === c.source ? 'bg-foreground text-background font-medium' : 'text-muted-foreground hover:bg-muted',
+                    !c.canReply && via !== c.source && 'opacity-60',
+                  )}
+                >
+                  {SOURCE_LABEL[c.source]}
+                </button>
+              ))}
+              {channel?.to ? <span className="text-muted-foreground min-w-0 truncate pl-1">to {channel.to}</span> : null}
+            </div>
+          ) : null}
+          {channel?.template && canReply ? (
+            <TemplateComposer threadId={thread.id} firstName={thread.title.split(/\s+/)[0] ?? ''} onSent={onChange} />
+          ) : null}
           {isEmail ? <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" aria-label="Subject" /> : null}
           {/*
             The message box, like Claude Code: one line to start. Beside it the AI button (the app list in
             a partner chat, Write with AI elsewhere) and, only once there is text, the ↵ send button.
           */}
-          <div className="border-border bg-background focus-within:border-foreground/30 flex items-end gap-1 rounded-2xl border py-1.5 pr-1.5 pl-3 transition-colors">
+          {/* The text box steps aside while only a WhatsApp template can go. */}
+          <div
+            className={cn(
+              'border-border bg-background focus-within:border-foreground/30 flex items-end gap-1 rounded-2xl border py-1.5 pr-1.5 pl-3 transition-colors',
+              channel?.template && 'hidden',
+            )}
+          >
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -1114,13 +1164,15 @@ function ThreadView({
                 const sends = isEmail ? e.key === 'Enter' && (e.metaKey || e.ctrlKey) : e.key === 'Enter' && !e.shiftKey
                 if (sends) {
                   e.preventDefault()
-                  if (thread.canReply && !pending) send()
+                  if (canReply && !pending) send()
                 }
               }}
               placeholder={
                 isPartner
                   ? 'Ask your apps, or type / to pick one'
-                  : isEmail
+                  : firstDraft.writing
+                    ? 'The AI is writing a first draft…'
+                    : isEmail
                     ? 'Write your email… (Cmd/Ctrl + Enter to send)'
                     : 'Write a message…'
               }
@@ -1147,7 +1199,7 @@ function ThreadView({
                 <button
                   type="submit"
                   aria-label="Send"
-                  disabled={pending || !text.trim() || !thread.canReply}
+                  disabled={pending || !text.trim() || !canReply}
                   className="text-foreground hover:border-border grid size-8 place-items-center rounded-lg border border-transparent transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {pending ? <Loader2 className="size-4 animate-spin" /> : <CornerDownLeft className="size-4" strokeWidth={2.25} />}
@@ -1167,6 +1219,120 @@ function ThreadView({
         </form>
       </footer>
     </>
+  )
+}
+
+/**
+ * WhatsApp outside the 24-hour window: pick one of your approved templates, fill in its blanks (the
+ * first one starts as their first name) and send. Once they answer, the normal text box is back.
+ * Not a <form>: it sits inside the reply form.
+ */
+function TemplateComposer({ threadId, firstName, onSent }: { threadId: string; firstName: string; onSent: (next: ThreadDetail) => void }) {
+  const [templates, setTemplates] = useState<WhatsAppTemplate[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [picked, setPicked] = useState<WhatsAppTemplate | null>(null)
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [pending, startTransition] = useTransition()
+
+  useEffect(() => {
+    let cancelled = false
+    listWhatsAppTemplatesAction()
+      .then((res) => {
+        if (cancelled) return
+        if (res.ok) setTemplates(res.data)
+        else setError(res.error)
+      })
+      .catch(() => !cancelled && setError('Could not load your templates. Try again.'))
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  function pick(template: WhatsAppTemplate) {
+    setPicked(template)
+    setValues(template.params.length ? { [template.params[0]!]: firstName } : {})
+  }
+
+  const preview = picked ? picked.body.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (whole, key: string) => values[key]?.trim() || whole) : ''
+  const ready = Boolean(picked && picked.params.every((key) => values[key]?.trim()))
+
+  function send() {
+    if (!picked || !ready) return
+    startTransition(
+      guardAction(async () => {
+        const res = await sendWhatsAppTemplateAction({ id: threadId, name: picked.name, language: picked.language, values })
+        if (!res.ok) {
+          toast.error(res.error)
+          return
+        }
+        toast.success('Sent on WhatsApp', { description: 'When they answer, you can write to them freely.' })
+        setPicked(null)
+        onSent(res.data)
+      }),
+    )
+  }
+
+  if (error) return <p className="text-muted-foreground text-xs">{error}</p>
+  if (!templates) {
+    return (
+      <p className="text-muted-foreground flex items-center gap-1.5 text-xs">
+        <Loader2 className="size-3 animate-spin" /> Loading your WhatsApp templates…
+      </p>
+    )
+  }
+  if (!templates.length) {
+    return (
+      <p className="text-muted-foreground text-xs">
+        Your WhatsApp number has no approved text templates yet. Create one in Kapso (or Meta’s WhatsApp Manager); once Meta approves it, it shows up here.
+      </p>
+    )
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="WhatsApp template">
+        {templates.map((t) => (
+          <button
+            key={`${t.name}:${t.language}`}
+            type="button"
+            role="radio"
+            aria-checked={picked === t}
+            onClick={() => pick(t)}
+            className={cn(
+              'rounded-full px-2.5 py-1 text-xs transition-colors',
+              picked === t ? 'bg-foreground text-background font-medium' : 'bg-muted/60 hover:bg-muted',
+            )}
+          >
+            {t.name.replace(/_/g, ' ')} <span className="opacity-60">· {t.language}</span>
+          </button>
+        ))}
+      </div>
+      {picked ? (
+        <div className="bg-muted/40 space-y-2 rounded-xl px-3 py-2.5 text-sm">
+          {picked.header ? <p className="font-medium">{picked.header}</p> : null}
+          <p className="whitespace-pre-wrap">{preview}</p>
+          {picked.footer ? <p className="text-muted-foreground text-xs">{picked.footer}</p> : null}
+          {picked.params.map((key) => (
+            <label key={key} className="flex items-center gap-2 text-xs">
+              <span className="text-muted-foreground w-16 shrink-0 truncate">{/^\d+$/.test(key) ? `Blank ${key}` : key.replace(/_/g, ' ')}</span>
+              <Input
+                value={values[key] ?? ''}
+                onChange={(e) => setValues((current) => ({ ...current, [key]: e.target.value }))}
+                aria-label={`Template blank ${key}`}
+                className="h-8 text-xs"
+              />
+            </label>
+          ))}
+          <div className="flex justify-end">
+            <Button type="button" size="sm" disabled={!ready || pending} onClick={send}>
+              {pending ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              Send on WhatsApp
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <p className="text-muted-foreground text-xs">Pick a template to start the chat.</p>
+      )}
+    </div>
   )
 }
 
@@ -1200,213 +1366,5 @@ function CallCard({ message }: { message: ThreadDetail['messages'][number] }) {
         </details>
       ) : null}
     </div>
-  )
-}
-
-const EMAIL_ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
-type EmailLead = { id: string; name: string; email: string; status: string }
-
-/**
- * New email, like any mail app: To, Subject, Message, Send. To takes any address; typing also
- * suggests your leads (name, company or address), and picking one lets the AI write the draft.
- */
-function NewEmailDialog({
-  open,
-  canEmail,
-  onClose,
-  onOpenThread,
-}: {
-  open: boolean
-  canEmail: boolean
-  onClose: () => void
-  onOpenThread: (threadId: string) => void
-}) {
-  const [to, setTo] = useState('')
-  const [suggestions, setSuggestions] = useState<EmailLead[]>([])
-  const [showSuggestions, setShowSuggestions] = useState(false)
-  const [lead, setLead] = useState<EmailLead | null>(null)
-  const [subject, setSubject] = useState('')
-  const [body, setBody] = useState('')
-  const [pending, startTransition] = useTransition()
-
-  useEffect(() => {
-    if (!open || !canEmail) return
-    let cancelled = false
-    const timer = window.setTimeout(() => {
-      searchEmailLeadsAction({ search: to.trim() })
-        .then((res) => {
-          if (!cancelled && res.ok) setSuggestions(res.data)
-        })
-        // A search cut off (closing the dialog, a reload) is fine: the next keystroke searches again.
-        .catch(() => {})
-    }, 200)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [open, canEmail, to])
-
-  const address = to.trim()
-  const validAddress = EMAIL_ADDRESS.test(address)
-  // Typing a lead's address by hand counts as picking them.
-  const matched = lead && lead.email.toLowerCase() === address.toLowerCase() ? lead : suggestions.find((l) => l.email.toLowerCase() === address.toLowerCase()) ?? null
-  const shownSuggestions = showSuggestions && !matched ? suggestions.slice(0, 5) : []
-
-  function reset() {
-    setTo('')
-    setLead(null)
-    setSubject('')
-    setBody('')
-    setShowSuggestions(false)
-  }
-
-  function pick(next: EmailLead) {
-    setLead(next)
-    setTo(next.email)
-    setShowSuggestions(false)
-  }
-
-  function aiWrite(kind: string) {
-    if (!matched) return
-    startTransition(
-      guardAction(async () => {
-        const res = await composeLeadEmailAction({ leadId: matched.id, kind })
-        if (!res.ok) {
-          toast.error(res.error)
-          return
-        }
-        toast.success('Draft ready', { description: 'Read it, change anything, then Send.' })
-        reset()
-        onOpenThread(res.data.threadId)
-      }),
-    )
-  }
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) {
-          reset()
-          onClose()
-        }
-      }}
-    >
-      <DialogContent className="gap-4 sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>New email</DialogTitle>
-          <DialogDescription>
-            {canEmail
-              ? 'Goes out from the mailbox you connected in Integrations → Email. The reply shows up here in Messages.'
-              : 'Emails go out from your own address, so connect your mailbox first.'}
-          </DialogDescription>
-        </DialogHeader>
-
-        {!canEmail ? (
-          <DialogFooter>
-            <Button asChild>
-              <Link href="/integrations/email">Connect email</Link>
-            </Button>
-          </DialogFooter>
-        ) : (
-          <form
-            className="space-y-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              startTransition(
-                guardAction(async () => {
-                  const res = await sendNewEmailAction({ to: address, subject, text: body })
-                  if (!res.ok) {
-                    toast.error(res.error)
-                    return
-                  }
-                  toast.success(`Sent to ${matched?.name ?? address}`)
-                  reset()
-                  onOpenThread(res.data.threadId)
-                }),
-              )
-            }}
-          >
-            <div className="relative">
-              <div className="border-border focus-within:ring-ring/50 flex items-center gap-2 rounded-md border px-3 focus-within:ring-[3px]">
-                <label htmlFor="new-email-to" className="text-muted-foreground text-sm">
-                  To
-                </label>
-                <input
-                  id="new-email-to"
-                  autoFocus
-                  type="email"
-                  inputMode="email"
-                  autoComplete="off"
-                  value={to}
-                  onChange={(e) => {
-                    setTo(e.target.value)
-                    setShowSuggestions(true)
-                  }}
-                  onFocus={() => setShowSuggestions(true)}
-                  onBlur={() => window.setTimeout(() => setShowSuggestions(false), 150)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape' && shownSuggestions.length) {
-                      e.preventDefault()
-                      setShowSuggestions(false)
-                    }
-                  }}
-                  placeholder="name@company.com, or a lead's name"
-                  className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none"
-                />
-                {matched ? <span className="text-muted-foreground shrink-0 truncate text-xs">{matched.name}</span> : null}
-              </div>
-              {shownSuggestions.length ? (
-                <ul className="border-border bg-popover absolute inset-x-0 top-full z-10 mt-1 overflow-hidden rounded-md border shadow-md" role="listbox" aria-label="Your leads">
-                  {shownSuggestions.map((l) => (
-                    <li key={l.id}>
-                      <button
-                        type="button"
-                        // mousedown, before the field's blur hides the list.
-                        onMouseDown={(e) => {
-                          e.preventDefault()
-                          pick(l)
-                        }}
-                        className="hover:bg-muted flex w-full items-baseline gap-2 px-3 py-2 text-left text-sm"
-                      >
-                        <span className="truncate font-medium">{l.name}</span>
-                        <span className="text-muted-foreground truncate text-xs">{l.email}</span>
-                        <span className="text-muted-foreground ml-auto shrink-0 text-[11px]">{STATUS_LABEL[l.status] ?? l.status}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-            {matched ? (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="text-muted-foreground">Let the AI write it:</span>
-                {(['email', 'offer', 'greeting'] as const).map((kind) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    disabled={pending}
-                    onClick={() => aiWrite(kind)}
-                    className="bg-muted/60 hover:bg-muted rounded-full px-2.5 py-1 disabled:opacity-50"
-                  >
-                    {kind === 'email' ? 'First email' : kind === 'offer' ? 'An offer that fits' : 'Greeting'}
-                  </button>
-                ))}
-                {pending ? <Loader2 className="size-3 animate-spin" /> : null}
-              </div>
-            ) : null}
-            <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" aria-label="Subject" />
-            <Textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Message" aria-label="Message" rows={8} />
-            <DialogFooter>
-              <Button type="submit" disabled={pending || !validAddress || !subject.trim() || !body.trim()}>
-                {pending ? <Loader2 className="size-4 animate-spin" /> : null}
-                Send
-              </Button>
-            </DialogFooter>
-          </form>
-        )}
-      </DialogContent>
-    </Dialog>
   )
 }

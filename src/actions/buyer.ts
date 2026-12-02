@@ -2,6 +2,7 @@
 
 import { latestReplayUrl } from '@/lib/stream/replays'
 import { headers } from 'next/headers'
+import { after } from 'next/server'
 import { AttendedTypeEnum, OrderModeKind, type Attendee } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
 import { checkRateLimit, consumeDailyQuota, EMBED_DAILY_QUOTAS } from '@/lib/embed/rateLimit'
@@ -12,6 +13,8 @@ import { normalizeEmail, normalizeName, normalizePhone, normalizeSource } from '
 import { startOfferCheckout } from '@/lib/offers/offerOrders'
 import { createOfferVoiceSession, loadOfferChatHistory, replyToOfferChat } from '@/lib/offers/offerAi'
 import { registerContactOnOffer } from '@/lib/offers/offerAttendance'
+import { upsertProjectLead } from '@/lib/leads/projectLeads'
+import { greetNewAttendee } from '@/lib/offers/attendeeGreeting'
 import type { ConnectionDetails } from '@/lib/livekit/livekitVoiceAgent'
 import { checkVoiceKeysForRoom, voiceKeyErrorMessage } from '@/lib/credentials/voiceKeyCheck'
 import type { BuyerContactView, OfferChatMessage } from '@/lib/offers/publicOfferTypes'
@@ -62,6 +65,10 @@ export async function captureLead(input: {
   await setBuyerContact(offer.creatorUserId, contact.id)
   // Shows up as "Registered" in the creator's pipeline for this offer.
   await registerContactOnOffer(offer.id, contact)
+  // And in Lead → List (type Project). A failure here must not stop the buyer.
+  await upsertProjectLead(offer.creatorUserId, contact).catch((error) => console.warn('[buyer] project lead not saved', error))
+  // A welcome by email or WhatsApp from the project's AI, after the page has its answer.
+  after(() => greetNewAttendee(offer, contact, input.method))
   return { ok: true, contact: { name: contact.name, email: contact.email, phone: contact.phone } }
 }
 

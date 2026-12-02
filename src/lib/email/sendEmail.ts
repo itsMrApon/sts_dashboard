@@ -164,7 +164,10 @@ export async function sendPlainEmail(input: {
   replyTo?: string | null
   /** Shown as the sender's name when the creator's account has none (e.g. the business name). */
   fromName?: string | null
+  /** The Message-ID this email answers, so mail apps thread it under the person's email. */
+  inReplyTo?: string | null
 }): Promise<boolean> {
+  const inReplyTo = input.inReplyTo && /^<[^<>\s]{3,300}>$/.test(input.inReplyTo.trim()) ? input.inReplyTo.trim() : null
   if (!isDeliverableEmail(input.to)) return false
   const resolved = await resolveSmtp(input.userId)
   if (!resolved) return false
@@ -177,6 +180,7 @@ export async function sendPlainEmail(input: {
         subject: input.subject,
         text: input.text,
         ...(input.replyTo ? { reply_to: input.replyTo } : {}),
+        ...(inReplyTo ? { headers: { 'In-Reply-To': inReplyTo, References: inReplyTo } } : {}),
       })
       return true
     } catch (error) {
@@ -193,6 +197,7 @@ export async function sendPlainEmail(input: {
       subject: input.subject,
       text: input.text,
       replyTo: input.replyTo || undefined,
+      ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
     })
     return true
   } catch (error) {

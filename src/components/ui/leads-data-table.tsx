@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion, type Variants } from "motion/react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, MessageCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -31,6 +31,8 @@ export interface LeadsTableRow {
   score: number | null;
   /** "Added Nov 21", "Follow up Dec 2". */
   lastAction: string;
+  /** They can be reached (a real email address): the row gets a chat button. */
+  canChat?: boolean;
 }
 
 interface LeadsTableProps {
@@ -43,6 +45,8 @@ interface LeadsTableProps {
   empty?: ReactNode;
   /** A click on a status pill (cycle it, say). */
   onStatusClick?: (id: string) => void;
+  /** The chat button on a row that can be reached: open the conversation with them. */
+  onChat?: (id: string) => void;
   /** Buttons in the selection bar. `clear` empties the selection. */
   selectionActions?: (ids: string[], clear: () => void) => ReactNode;
   className?: string;
@@ -111,7 +115,7 @@ function FitPill({ score }: { score: number | null }) {
 const checkboxClass =
   "size-4 shrink-0 rounded border-muted-foreground/40 accent-muted-foreground bg-background focus:ring-2 focus:ring-muted-foreground/20";
 
-export function LeadsTable({ rows, toolbar, footer, empty, onStatusClick, selectionActions, className }: LeadsTableProps) {
+export function LeadsTable({ rows, toolbar, footer, empty, onStatusClick, onChat, selectionActions, className }: LeadsTableProps) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [hovered, setHovered] = useState<string | null>(null);
   const reduce = useReducedMotion();
@@ -217,8 +221,19 @@ export function LeadsTable({ rows, toolbar, footer, empty, onStatusClick, select
                       <SourcePill source={lead.source} />
                     </div>
 
-                    {/* Status */}
-                    <div className="flex items-center justify-self-end md:justify-self-start">
+                    {/* Status, with the chat button before it for a lead you can reach */}
+                    <div className="flex items-center gap-1.5 justify-self-end md:justify-self-start">
+                      {lead.canChat && onChat ? (
+                        <button
+                          type="button"
+                          onClick={() => onChat(lead.id)}
+                          aria-label={`Message ${lead.name}`}
+                          title="Message them"
+                          className="text-muted-foreground hover:text-foreground hover:bg-muted grid size-7 shrink-0 place-items-center rounded-lg transition-colors"
+                        >
+                          <MessageCircle className="size-4" />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         onClick={() => onStatusClick?.(lead.id)}

@@ -3,18 +3,20 @@
 import { onAuthenticateUser } from '@/actions/auth'
 import { getPartnerConnectorsForWorkspace } from '@/actions/inboundConnectors'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
-import { COMPOSE_KINDS, composeLeadEmail, composeThreadDraft, type ComposeKind } from '@/lib/messages/compose'
+import { COMPOSE_KINDS, composeThreadDraft, type ComposeKind } from '@/lib/messages/compose'
 import { deleteDraft } from '@/lib/messages/drafts'
 import { emailSourceFor } from '@/lib/email/sendEmail'
+import { whatsAppTemplatesFor } from '@/lib/whatsapp/templates'
+import type { WhatsAppTemplate } from '@/lib/whatsapp/kapso'
 import {
   createAssistantChat,
   deleteThread,
-  emailableLeads,
   saveAssistantTurn,
   listInbox,
   loadThread,
   sendInboxReply,
-  sendNewEmail,
+  leadThreadId,
+  sendLeadWhatsAppTemplate,
   setThreadAiPaused,
   setThreadState,
   type InboxThread,
@@ -33,15 +35,22 @@ const message = (error: unknown) => (error instanceof Error ? error.message : 'S
 export async function loadThreadAction(input: { id: string }): Promise<Result<ThreadDetail>> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
+  if (typeof input?.id !== 'string' || !input.id || input.id.length > 160) return { ok: false, error: 'That conversation is gone.' }
   const thread = await loadThread(userId, input.id)
-  return thread ? { ok: true, data: thread } : { ok: false, error: 'That conversation is gone.' }
+  if (!thread) return { ok: false, error: 'That conversation is gone.' }
+  // A link to one of a lead's conversations opens the lead's whole thread, as the list shows it.
+  if (thread.lead && thread.source !== 'assistant' && !thread.replyChannels) {
+    const person = await loadThread(userId, leadThreadId(thread.lead.id))
+    if (person) return { ok: true, data: person }
+  }
+  return { ok: true, data: thread }
 }
 
-export async function sendReplyAction(input: { id: string; text: string; subject?: string }): Promise<Result<ThreadDetail>> {
+export async function sendReplyAction(input: { id: string; text: string; subject?: string; via?: string }): Promise<Result<ThreadDetail>> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
   try {
-    await sendInboxReply(userId, input.id, { text: input.text, subject: input.subject })
+    await sendInboxReply(userId, input.id, { text: input.text, subject: input.subject, via: typeof input.via === 'string' ? input.via : undefined })
   } catch (error) {
     return { ok: false, error: message(error) }
   }
@@ -60,49 +69,57 @@ export async function setAiPausedAction(input: { id: string; paused: boolean }):
   return { ok: true, data: null }
 }
 
-export async function searchEmailLeadsAction(input: { search: string }) {
-  const userId = await currentUserId()
-  if (!userId) return { ok: false as const, error: 'Sign in again.' }
-  return { ok: true as const, data: await emailableLeads(userId, input.search.trim().slice(0, 100)) }
-}
-
-/** "New email" in Messages: to any address (a lead's, or one typed in). */
-export async function sendNewEmailAction(input: { to: string; subject: string; text: string }): Promise<Result<{ threadId: string }>> {
+/** The approved WhatsApp templates the creator can start a chat with. */
+export async function listWhatsAppTemplatesAction(): Promise<Result<WhatsAppTemplate[]>> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
-  if (typeof input?.to !== 'string' || typeof input.subject !== 'string' || typeof input.text !== 'string') {
-    return { ok: false, error: 'Write an address, a subject and a message.' }
-  }
   try {
-    const sent = await sendNewEmail(userId, { to: input.to, subject: input.subject, text: input.text, from: 'creator' })
-    return { ok: true, data: { threadId: sent.threadId } }
+    return { ok: true, data: await whatsAppTemplatesFor(userId) }
   } catch (error) {
     return { ok: false, error: message(error) }
   }
+}
+
+/** Starts a lead's WhatsApp chat with an approved template, then returns their thread. */
+export async function sendWhatsAppTemplateAction(input: {
+  id: string
+  name: string
+  language: string
+  values: Record<string, string>
+}): Promise<Result<ThreadDetail>> {
+  const userId = await currentUserId()
+  if (!userId) return { ok: false, error: 'Sign in again.' }
+  if (typeof input?.id !== 'string' || typeof input.name !== 'string' || typeof input.language !== 'string') {
+    return { ok: false, error: 'Pick a template.' }
+  }
+  const values: Record<string, string> = {}
+  for (const [key, value] of Object.entries(input.values ?? {})) {
+    if (typeof value === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(key)) values[key] = value
+  }
+  try {
+    await sendLeadWhatsAppTemplate(userId, input.id, { name: input.name, language: input.language, values })
+  } catch (error) {
+    return { ok: false, error: message(error) }
+  }
+  const thread = await loadThread(userId, input.id)
+  return thread ? { ok: true, data: thread } : { ok: false, error: 'Sent, but the conversation could not be reloaded.' }
 }
 
 /** "Write with AI" in a conversation: the draft is saved there; nothing is sent. */
-export async function composeDraftAction(input: { id: string; kind: string; note?: string }): Promise<Result<ThreadDetail>> {
+export async function composeDraftAction(input: { id: string; kind: string; note?: string; via?: string }): Promise<Result<ThreadDetail>> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
   if (!(COMPOSE_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: 'Pick what to write.' }
   try {
-    const thread = await composeThreadDraft(userId, input.id, input.kind as ComposeKind, input.note?.trim().slice(0, 500))
+    const thread = await composeThreadDraft(
+      userId,
+      input.id,
+      input.kind as ComposeKind,
+      input.note?.trim().slice(0, 500),
+      typeof input.via === 'string' ? input.via : undefined,
+    )
     if (!thread) return { ok: false, error: 'That conversation is gone.' }
     return { ok: true, data: thread }
-  } catch (error) {
-    return { ok: false, error: message(error) }
-  }
-}
-
-/** "Write with AI" for a new email to a lead: opens their thread with the draft. */
-export async function composeLeadEmailAction(input: { leadId: string; kind: string; note?: string }): Promise<Result<{ threadId: string }>> {
-  const userId = await currentUserId()
-  if (!userId) return { ok: false, error: 'Sign in again.' }
-  if (!(COMPOSE_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: 'Pick what to write.' }
-  try {
-    const draft = await composeLeadEmail(userId, input.leadId, input.kind as ComposeKind, input.note?.trim().slice(0, 500))
-    return { ok: true, data: { threadId: draft.threadId } }
   } catch (error) {
     return { ok: false, error: message(error) }
   }

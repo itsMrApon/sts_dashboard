@@ -18,6 +18,7 @@ import {
 } from '@/lib/fathom/client'
 import { ingestFathomMeetingForUser, purgeOwnerSelfLeads } from '@/lib/leads/ingestFathomMeeting'
 import { isSyntheticImportEmail } from '@/lib/leads/import/importLeadRows'
+import { isSyntheticProjectEmail, PROJECT_LEAD_SOURCE, syncProjectLeads } from '@/lib/leads/projectLeads'
 import {
   scoreMeetingAndSave,
   scoreScrapeVsAgent,
@@ -1621,6 +1622,8 @@ async function buildLeadListRows(
   userId: string,
   defaultAgentId: string | null,
 ) {
+  // Project and product buyers who are not leads yet join the list (type Project).
+  await syncProjectLeads(userId).catch((error) => console.warn('[leads] project buyers not synced', error))
   const [leads, agents] = await Promise.all([
     prismaClient.callIntelLead.findMany({
       where: { userId },
@@ -1678,11 +1681,14 @@ async function buildLeadListRows(
     const score = meeting?.scores[0]
     const isBusiness = lead.source === 'BUSINESS'
     const isImported = lead.source === 'IMPORT'
+    const isProject = lead.source === PROJECT_LEAD_SOURCE
     const emailIsSynthetic =
-      isBusiness || isSyntheticFathomEmail(lead.email) || isSyntheticImportEmail(lead.email)
+      isBusiness || isSyntheticFathomEmail(lead.email) || isSyntheticImportEmail(lead.email) || isSyntheticProjectEmail(lead.email)
     const kind = isBusiness
       ? ('Business' as const)
-      : isImported
+      : isProject
+        ? ('Project' as const)
+        : isImported
         ? ('Imported' as const)
         : emailIsSynthetic && isSyntheticFathomEmail(lead.email)
           ? ('Instant' as const)

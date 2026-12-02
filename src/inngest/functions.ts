@@ -9,6 +9,7 @@ import {
 } from '@/lib/leads/leadIntelJobs'
 import { listQuestionCreators, runQuestionsForCreator } from '@/lib/questions/collectQuestions'
 import { cleanupOldRows, expirePaymentRequests, sendMorningSummaries, sendWebinarReminders } from '@/lib/jobs/maintenance'
+import { sendDueEmailReplies } from '@/lib/email/inboundEmail'
 import { runReviewRequests } from '@/lib/reviews/reviewRequests'
 import { processInstagramQueue } from '@/lib/instagram/campaigns'
 import { refreshExpiringInstagramTokens } from '@/lib/instagram/tokenRefresh'
@@ -111,7 +112,7 @@ const questionsWeekly = inngest.createFunction(
 
 const webinarReminders = inngest.createFunction(
   { id: 'webinar-reminders', retries: 1, triggers: [{ cron: '*/15 * * * *' }] },
-  async () => (await skippedUnlessInngest()) ?? sendWebinarReminders(jobsAppUrl()),
+  async () => (await skippedUnlessInngest()) ?? { ...(await sendWebinarReminders(jobsAppUrl())), ...(await sendDueEmailReplies()) },
 )
 
 const morningSummary = inngest.createFunction(

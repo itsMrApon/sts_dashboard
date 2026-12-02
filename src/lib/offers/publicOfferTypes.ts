@@ -37,6 +37,8 @@ export type OfferChatMessage = {
   content: string
   /** Set when the creator typed it from the pipeline (not the AI). */
   from?: 'creator'
+  /** Sent or received by email or WhatsApp instead of on this page. */
+  via?: 'email' | 'whatsapp'
 }
 
 export type BuyerContactView = { name: string | null; email: string | null; phone: string | null }

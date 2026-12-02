@@ -1,14 +1,15 @@
 import { logger, schedules } from '@trigger.dev/sdk'
 import { cleanupOldRows, expirePaymentRequests, sendMorningSummaries, sendWebinarReminders } from '@/lib/jobs/maintenance'
+import { sendDueEmailReplies } from '@/lib/email/inboundEmail'
 import { runReviewRequests } from '@/lib/reviews/reviewRequests'
 import { jobsAppUrl as appUrl } from '@/lib/jobs/jobProvider'
 import { skippedUnlessTrigger } from './activeProvider'
 
-/** Every 15 minutes: webinar reminders a day and an hour before. */
+/** Every 15 minutes: project reminders a day and an hour before, and any email answer still waiting. */
 export const webinarReminders = schedules.task({
   id: 'webinar-reminders',
   cron: '*/15 * * * *',
-  run: async () => (await skippedUnlessTrigger()) ?? sendWebinarReminders(appUrl()),
+  run: async () => (await skippedUnlessTrigger()) ?? { ...(await sendWebinarReminders(appUrl())), ...(await sendDueEmailReplies()) },
 })
 
 /** Daily 01:30 UTC (07:30 in Dhaka), after the lead jobs: each creator's morning summary on Telegram. */

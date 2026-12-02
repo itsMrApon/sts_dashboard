@@ -5,6 +5,7 @@ import { onAuthenticateUser } from '@/actions/auth'
 import { prismaClient } from '@/lib/prismaClient'
 import { decryptedApiKey, saveWhatsAppConnection } from '@/lib/whatsapp/connection'
 import { getPhoneNumber, KapsoError } from '@/lib/whatsapp/kapso'
+import { whatsAppTemplatesFor } from '@/lib/whatsapp/templates'
 
 type Result = { ok: true; message?: string } | { ok: false; error: string }
 
@@ -80,4 +81,32 @@ export async function disconnectWhatsApp(): Promise<Result> {
   revalidatePath('/integrations/whatsapp')
   revalidatePath('/integrations')
   return { ok: true, message: 'WhatsApp disconnected' }
+}
+
+/**
+ * The approved templates sent to project sign-ups: the greeting right after they sign up with
+ * WhatsApp, and the reminder a day and an hour before. Each is "name|language", or empty for none.
+ */
+export async function saveWhatsAppProjectTemplates(input: { greeting: string; reminder: string }): Promise<Result> {
+  const userId = await currentUserId()
+  if (!userId) return { ok: false, error: 'Sign in again.' }
+  const picked = [input.greeting, input.reminder].map((value) => (typeof value === 'string' ? value.trim() : ''))
+  if (picked.some(Boolean)) {
+    let approved: string[]
+    try {
+      approved = (await whatsAppTemplatesFor(userId)).map((t) => `${t.name}|${t.language}`)
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : 'Kapso did not answer. Try again.' }
+    }
+    if (picked.some((value) => value && !approved.includes(value))) {
+      return { ok: false, error: 'That template is not approved (any more). Pick another.' }
+    }
+  }
+  const updated = await prismaClient.whatsAppConnection.updateMany({
+    where: { userId },
+    data: { greetingTemplate: picked[0] || null, reminderTemplate: picked[1] || null },
+  })
+  if (!updated.count) return { ok: false, error: 'Connect WhatsApp first.' }
+  revalidatePath('/integrations/whatsapp')
+  return { ok: true, message: 'Project messages saved' }
 }

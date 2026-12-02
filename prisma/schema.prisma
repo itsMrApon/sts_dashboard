@@ -495,6 +495,8 @@ model MessageConversation {
   pinnedAt     DateTime?
   /// Messages panel: hidden from the list until a newer message arrives.
   archivedAt   DateTime?
+  /// An email from this person waits for the AI's answer (sent about 2 minutes after it arrived).
+  replyDueAt   DateTime?
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
   channel      MessageChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
@@ -502,6 +504,7 @@ model MessageConversation {
 
   @@unique([channelId, externalId])
   @@index([channelId])
+  @@index([replyDueAt])
 }
 
 enum AttendedTypeEnum {
@@ -1367,6 +1370,10 @@ model WhatsAppConnection {
   /// Reply to customers with the Chat AI assistant.
   aiReplies        Boolean   @default(true)
   lastInboundAt    DateTime?
+  /// Approved template sent when someone signs up for a project with WhatsApp ("name|language").
+  greetingTemplate String?   @db.VarChar(200)
+  /// Approved template for project reminders a day and an hour before ("name|language").
+  reminderTemplate String?   @db.VarChar(200)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
@@ -1513,6 +1520,13 @@ model EmailConnection {
   fromName    String?   @db.VarChar(120)
   verifiedAt  DateTime?
   lastError   String?   @db.VarChar(500)
+  /// Receiving (Resend inbound on the creator's domain): the webhook URL token and signing secret.
+  inboundTokenEnc  String?
+  inboundTokenHash String?   @unique @db.VarChar(64)
+  inboundSecretEnc String?
+  /// Where replies go (an address on the receiving domain); the From address when empty.
+  replyAddress     String?   @db.VarChar(255)
+  lastInboundAt    DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 

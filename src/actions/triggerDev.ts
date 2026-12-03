@@ -56,7 +56,7 @@ export async function saveTriggerDevSettings(input: { secretKey: string; project
     return { ok: false, error: 'The settings table is not in the database yet. Run the latest Prisma migration first.' }
   }
   await saveTriggerSettings({ secretKey: secretKey || undefined, projectRef: projectRef || undefined, userId: owner.userId })
-  revalidatePath('/integrations/trigger')
+  revalidatePath('/integrations/cron-jobs')
   return { ok: true }
 }
 
@@ -64,7 +64,7 @@ export async function clearTriggerDevSettings(): Promise<Result> {
   const owner = await requireOwner()
   if (!owner) return { ok: false, error: 'Only platform owners can change trigger.dev.' }
   await clearSavedTriggerSettings()
-  revalidatePath('/integrations/trigger')
+  revalidatePath('/integrations/cron-jobs')
   return { ok: true }
 }
 

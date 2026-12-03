@@ -92,7 +92,7 @@ const leadIntelDaily = inngest.createFunction(
   },
 )
 
-/** "Run now" in Integrations → trigger.dev, when Inngest is the active runner. */
+/** "Run now" in Integrations → Cron jobs, when Inngest is the active runner. */
 const leadIntelRunAll = inngest.createFunction(
   { id: 'lead-intel-run-all', triggers: [{ event: JOB_EVENTS.leadIntelRunAll }] },
   async ({ step }) => startDailyLeadJobs(step as unknown as StepTools),

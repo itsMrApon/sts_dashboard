@@ -25,8 +25,8 @@ type Props = {
   leadSources?: { fathomOk: boolean; googleOk: boolean; gcalLinked: boolean; serperOk: boolean }
   /** The creator's own Twenty, listmonk and Mautic, by address when connected. */
   leadApps?: Record<LeadAppKind, string | null>
-  /** Platform owners only: the trigger.dev project that runs everyone's background jobs. */
-  triggerDev?: { connected: boolean } | null
+  /** Platform owners only: Inngest and trigger.dev, which run everyone's cron jobs. `status` names the active one when it is set up. */
+  cronJobs?: { status: string | null } | null
   /** The creator's WhatsApp number when connected ("Connected" when Kapso gave no number). */
   whatsApp?: string | null
   instagram?: string | null
@@ -46,7 +46,7 @@ function introKind(kind: string): string {
 
 /**
  * /integrations: the same folder tray as /lead, /social and /services. One folder per group
- * (Channels, Lead sources, Partner apps, and Platform for owners); a folder opens its
+ * (Channels, Connectors, Partner apps); a folder opens its
  * list, each row going to that integration's page. The partner assistant lives in Messages.
  */
 export function IntegrationsFolders({
@@ -56,7 +56,7 @@ export function IntegrationsFolders({
   phoneNumber = null,
   leadSources,
   leadApps,
-  triggerDev = null,
+  cronJobs = null,
   whatsApp = null,
   instagram = null,
   email = null,
@@ -85,19 +85,16 @@ export function IntegrationsFolders({
     },
     {
       key: 'leads',
-      label: 'Lead sources',
-      hint: 'your accounts that bring in calls and businesses',
+      label: 'Connectors',
+      hint: 'your accounts sts-ai connects to: calls, calendar, maps',
       items: [
         { title: 'Fathom', description: 'Recorded calls and their summaries come in as leads', href: '/integrations/fathom', status: leadSources?.fathomOk ? 'Connected' : null, logo: <PartnerLogo kind="fathom" /> },
         { title: 'Google OAuth', description: 'Link Google Calendar and schedule Meet calls with leads', href: '/integrations/google', status: leadSources?.gcalLinked ? 'Calendar linked' : leadSources?.googleOk ? 'Saved' : null, logo: <PartnerLogo kind="google" /> },
         { title: 'Serper', description: 'Find businesses on Google Maps for your outreach', href: '/integrations/serper', status: leadSources?.serperOk ? 'Connected' : null, logo: <PartnerLogo kind="serper" /> },
-        ...LEAD_APP_KINDS.map((kind) => ({
-          title: LEAD_APP_INFO[kind].label,
-          description: LEAD_APP_INFO[kind].description,
-          href: `/integrations/${kind}`,
-          status: leadApps?.[kind] ? 'Connected' : null,
-          logo: <PartnerLogo kind={kind} />,
-        })),
+        // Platform owners only: Inngest (primary) and trigger.dev (backup) run every creator's jobs.
+        ...(cronJobs
+          ? [{ title: 'Cron jobs', description: "Inngest runs every creator's scheduled jobs; trigger.dev is the backup", href: '/integrations/cron-jobs', status: cronJobs.status, logo: <PartnerLogo kind="trigger" /> }]
+          : []),
       ],
     },
     {
@@ -115,26 +112,24 @@ export function IntegrationsFolders({
           first, then come back to connect.
         </>
       ),
-      items: PARTNER_PRESETS.map((preset) => ({
-        title: preset.label,
-        description: preset.description,
-        href: partnersHref(preset.kind),
-        status: connectedKinds.has(preset.kind) ? 'Connected' : null,
-        logo: <PartnerLogo kind={preset.kind} />,
-      })),
+      items: [
+        ...PARTNER_PRESETS.map((preset) => ({
+          title: preset.label,
+          description: preset.description,
+          href: partnersHref(preset.kind),
+          status: connectedKinds.has(preset.kind) ? 'Connected' : null,
+          logo: <PartnerLogo kind={preset.kind} />,
+        })),
+        // The creator's own CRM and mailing apps: leads go in and out of them.
+        ...LEAD_APP_KINDS.map((kind) => ({
+          title: LEAD_APP_INFO[kind].label,
+          description: LEAD_APP_INFO[kind].description,
+          href: `/integrations/${kind}`,
+          status: leadApps?.[kind] ? 'Connected' : null,
+          logo: <PartnerLogo kind={kind} />,
+        })),
+      ],
     },
-    ...(triggerDev
-      ? [
-          {
-            key: 'platform',
-            label: 'Platform',
-            hint: 'settings for all of sts-ai (owners only)',
-            items: [
-              { title: 'Background jobs', description: "trigger.dev or Inngest runs every creator's scheduled jobs", href: '/integrations/trigger', status: triggerDev.connected ? 'Connected' : null, logo: <PartnerLogo kind="trigger" /> },
-            ],
-          },
-        ]
-      : []),
   ]
 
   const connectedCount = (folder: Folder) => folder.items.filter((item) => item.status).length

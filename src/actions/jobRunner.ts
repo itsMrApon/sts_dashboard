@@ -23,7 +23,7 @@ export async function setJobRunner(provider: JobProvider): Promise<Result> {
   if (!owner) return { ok: false, error: 'Only platform owners can change the job runner.' }
   if (provider !== 'trigger' && provider !== 'inngest') return { ok: false, error: 'Unknown job runner.' }
   await setActiveJobProvider(provider, owner.userId)
-  revalidatePath('/integrations/trigger')
+  revalidatePath('/integrations/cron-jobs')
   revalidatePath('/integrations')
   return { ok: true, message: `${provider === 'inngest' ? 'Inngest' : 'trigger.dev'} now runs the jobs, from the next scheduled run.` }
 }
@@ -43,7 +43,7 @@ export async function testInngestWorker(): Promise<Result> {
     await new Promise((resolve) => setTimeout(resolve, 1_000))
     const now = (await loadInngestStatus()).lastPingAt
     if (now && now !== before) {
-      revalidatePath('/integrations/trigger')
+      revalidatePath('/integrations/cron-jobs')
       return { ok: true, message: 'The worker answered. Inngest is ready.' }
     }
   }

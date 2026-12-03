@@ -7,8 +7,16 @@ import { startPerf, timeAsync } from '@/lib/dev/perf'
 import { loadLeadAppUrls } from '@/lib/leads/import/leadAppClients'
 import { loadLeadConnectionSettings } from '@/lib/leads/leadConnectionSettings'
 import { loadTriggerSettings } from '@/lib/jobs/triggerSettings'
+import { activeJobProvider, loadInngestStatus } from '@/lib/jobs/jobProvider'
 import { isPlatformOwner } from '@/lib/platform/platformOwner'
 import { IntegrationsFolders } from './_components/IntegrationsFolders'
+
+/** "Inngest active" when the active runner is set up; nothing when no jobs can run. */
+async function loadCronJobsStatus(): Promise<{ status: string | null }> {
+  const [active, inngest, trigger] = await Promise.all([activeJobProvider(), loadInngestStatus(), loadTriggerSettings()])
+  const ready = active === 'inngest' ? inngest.canSend && inngest.workerKeySet : trigger.source !== 'none'
+  return { status: ready ? `${active === 'inngest' ? 'Inngest' : 'trigger.dev'} active` : null }
+}
 
 const page = async () => {
   const timer = startPerf('route.integrations')
@@ -38,9 +46,7 @@ const page = async () => {
     prismaClient.instagramConnection.findUnique({ where: { userId: auth.user.id }, select: { username: true } }),
     prismaClient.emailConnection.findUnique({ where: { userId: auth.user.id }, select: { fromEmail: true } }),
   ])
-  const triggerDev = isPlatformOwner(auth.user.email)
-    ? { connected: (await loadTriggerSettings()).source !== 'none' }
-    : null
+  const cronJobs = isPlatformOwner(auth.user.email) ? await loadCronJobsStatus() : null
   const connectedPartners = connectors
     .filter((connector) => connector.enabled)
     .map((connector) => ({ id: connector.id, kind: connector.kind, label: connector.label }))
@@ -59,7 +65,7 @@ const page = async () => {
         serperOk: leadSettings.serperConfigured,
       }}
       leadApps={leadApps}
-      triggerDev={triggerDev}
+      cronJobs={cronJobs}
       whatsApp={whatsAppRow ? whatsAppRow.displayPhone || 'Connected' : null}
       instagram={instagramRow ? instagramRow.username || 'your account' : null}
       email={emailRow?.fromEmail ?? null}

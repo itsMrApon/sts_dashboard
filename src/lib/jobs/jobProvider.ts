@@ -4,7 +4,7 @@ import { decryptToken, encryptToken } from '@/lib/messages/encrypt'
 /**
  * Which system runs sts-ai's background jobs: trigger.dev or Inngest. Both can be live at the
  * same time; every scheduled job asks this first and skips when the other one is active, so
- * switching (Integrations → trigger.dev, platform owners) never runs a job twice.
+ * switching (Integrations → Connectors → Cron jobs, platform owners) never runs a job twice.
  * Read by the web app, the trigger.dev tasks and the Inngest worker.
  */
 
@@ -12,7 +12,8 @@ export type JobProvider = 'trigger' | 'inngest'
 
 const PROVIDER_KEY = 'jobs.provider'
 const INNGEST_PING_KEY = 'jobs.inngest.lastPing'
-const DEFAULT_PROVIDER: JobProvider = 'trigger'
+/** Inngest is the primary runner; trigger.dev is the backup. */
+const DEFAULT_PROVIDER: JobProvider = 'inngest'
 
 async function readSetting(key: string): Promise<string | null> {
   const row = await prismaClient.platformSetting.findUnique({ where: { key } })
@@ -30,7 +31,7 @@ async function writeSetting(key: string, value: string, userId: string | null) {
 
 export async function activeJobProvider(): Promise<JobProvider> {
   try {
-    return (await readSetting(PROVIDER_KEY)) === 'inngest' ? 'inngest' : DEFAULT_PROVIDER
+    return (await readSetting(PROVIDER_KEY)) === 'trigger' ? 'trigger' : DEFAULT_PROVIDER
   } catch (error) {
     // A database hiccup must not let both systems run the same job: only the default runs.
     console.warn('[jobs] could not read the active job provider; assuming', DEFAULT_PROVIDER, error)

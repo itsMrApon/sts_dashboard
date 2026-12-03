@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { formatDistanceToNowStrict } from 'date-fns'
-import { Archive, ArchiveRestore, Bot, BotOff, BrainCircuit, ChevronDown, CornerDownLeft, Loader2, SquarePen } from 'lucide-react'
+import { Archive, ArchiveRestore, Bot, BotOff, BrainCircuit, ChevronDown, CornerDownLeft, Loader2 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
@@ -52,7 +52,6 @@ import type { InboxSource, InboxThread, ThreadDetail } from '@/lib/messages/inbo
 import type { PartnerAssistantInfo } from '@/actions/messages'
 import { extractPartnerPrefixes, PARTNER_SLASH_COMMANDS, resolvePartnerServices } from '@/lib/partners/slashCommands'
 import { AI_COMMAND, AI_SUGGESTIONS, isAiAsk } from '@/lib/operator/aiCommand'
-import { ScheduleStrip } from './ScheduleStrip'
 import { normalizePartnerKind } from '@/lib/tenants/tenantServices'
 
 const SOURCE_LABEL: Record<InboxSource, string> = {
@@ -380,7 +379,6 @@ export function MessageInbox({
               setOpenId(null)
               setMobileList(true)
             }}
-            onNewChat={openNewChat}
             pinned={byId.get(thread.id)?.pinned ?? thread.pinned}
             archived={byId.get(thread.id)?.archived ?? thread.archived}
             onPin={(pinned) => saveState(thread.id, { pinned }, pinned ? 'Pinned' : 'Unpinned')}
@@ -651,7 +649,6 @@ function ThreadView({
   firstAsk,
   onFirstAskSent,
   onBack,
-  onNewChat,
   pinned,
   archived,
   onPin,
@@ -665,7 +662,6 @@ function ThreadView({
   firstAsk?: string
   onFirstAskSent?: () => void
   onBack: () => void
-  onNewChat: () => void
   pinned: boolean
   archived: boolean
   onPin: (pinned: boolean) => void
@@ -965,18 +961,6 @@ function ThreadView({
             </MenuContent>
           </Menu>
         </div>
-        {/* A new chat only makes sense from an AI chat; customer threads are answered, not restarted. */}
-        {isPartner ? (
-          <button
-            type="button"
-            onClick={onNewChat}
-            aria-label="New chat"
-            title="New chat"
-            className="text-muted-foreground hover:text-foreground hover:bg-muted grid size-9 place-items-center rounded-md"
-          >
-            <SquarePen className="size-4" />
-          </button>
-        ) : null}
         {aiChannel ? (
           // The icon shows who answers now: the robot while Chat AI does, crossed out while you do.
           <button
@@ -998,7 +982,6 @@ function ThreadView({
         ) : null}
       </header>
       {/* A scheduled /ai job's chat: when it runs, Run now, Pause, Stop. */}
-      {isPartner ? <ScheduleStrip key={thread.id} threadId={thread.id} onChange={onChange} /> : null}
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>

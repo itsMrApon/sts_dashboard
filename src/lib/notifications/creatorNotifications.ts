@@ -3,6 +3,7 @@ import { AGENT_ACTION_LABEL, EDITABLE_EMAIL_TOOLS } from '@/lib/agentBridge/acti
 import { loadPendingRequests, loadToolGrants } from '@/lib/agentBridge/bridge'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { getWebsiteConnection } from '@/lib/embed/websiteConnection'
+import { listSchedules, type ScheduleView } from '@/lib/operator/schedules'
 import { prismaClient } from '@/lib/prismaClient'
 
 /**
@@ -54,6 +55,8 @@ export type CreatorNotifications = {
   changeApprovals: ChangeApproval[]
   /** Not counted as needing them: listed at the bottom so one can be taken back. */
   alwaysAllowed: AlwaysAllowed[]
+  /** Jobs set with /ai ("every weekday at 8…"), with Run now / Pause / Stop in the panel. */
+  schedules: ScheduleView[]
   /** Items in "Needs you", approvals included: they stay until handled. */
   needsCount: number
   subscribed: boolean
@@ -87,7 +90,7 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
   const now = Date.now()
   const since = new Date(now - RECENT_DAYS * 24 * 60 * 60 * 1000)
 
-  const [user, pending, grants, draftCount, reviewsWaiting, openQuestions, soon, orders, forms, connection, memoriesWaiting, scheduleRuns] = await Promise.all([
+  const [user, pending, grants, draftCount, reviewsWaiting, openQuestions, soon, orders, forms, connection, memoriesWaiting, schedules] = await Promise.all([
     prismaClient.user.findUnique({ where: { id: userId }, select: { subscription: true } }),
     loadPendingRequests(userId),
     loadToolGrants(userId),
@@ -147,14 +150,10 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
       select: { id: true, title: true, createdAt: true },
       take: 50,
     }),
-    // Scheduled /ai jobs that ran in the last day (their answer is in their chat), or failed.
-    prismaClient.aiSchedule.findMany({
-      where: { userId, lastRunAt: { gte: new Date(now - 24 * 60 * 60 * 1000) } },
-      orderBy: { lastRunAt: 'desc' },
-      select: { id: true, title: true, threadId: true, lastRunAt: true, lastError: true },
-      take: 10,
-    }),
+    // Scheduled /ai jobs: listed with their controls, and their runs of the last day below.
+    listSchedules(userId),
   ])
+  const scheduleRuns = schedules.filter((row) => row.lastRunAt && new Date(row.lastRunAt).getTime() >= now - 24 * 60 * 60 * 1000)
 
   const items: CreatorNotification[] = []
 
@@ -209,12 +208,12 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
   }
   for (const run of scheduleRuns.filter((row) => row.lastError)) {
     items.push({
-      id: `schedule-failed:${run.id}:${run.lastRunAt?.getTime()}`,
+      id: `schedule-failed:${run.id}:${run.lastRunAt}`,
       section: 'needs',
       icon: 'schedule',
       title: `“${run.title}” couldn’t run`,
       detail: run.lastError ?? undefined,
-      at: (run.lastRunAt ?? new Date(now)).toISOString(),
+      at: run.lastRunAt ?? new Date(now).toISOString(),
       opensMessages: true,
       threadId: run.threadId ?? undefined,
     })
@@ -274,12 +273,12 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
   }
   for (const run of scheduleRuns.filter((row) => !row.lastError)) {
     items.push({
-      id: `schedule:${run.id}:${run.lastRunAt?.getTime()}`,
+      id: `schedule:${run.id}:${run.lastRunAt}`,
       section: 'new',
       icon: 'schedule',
       title: run.title,
       detail: 'Your scheduled job ran. Its answer is in Messages.',
-      at: (run.lastRunAt ?? new Date(now)).toISOString(),
+      at: run.lastRunAt ?? new Date(now).toISOString(),
       opensMessages: true,
       threadId: run.threadId ?? undefined,
     })
@@ -337,6 +336,7 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
     changeApprovals,
     alwaysAllowed: grants.map((grant) => ({ id: grant.id, label: AGENT_ACTION_LABEL[grant.tool] ?? grant.tool })),
     needsCount: needsItems + emailApprovals.length + changeApprovals.length,
+    schedules,
     subscribed: Boolean(user?.subscription),
   }
 }

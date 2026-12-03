@@ -58,7 +58,7 @@ export const leadIntelDaily = schedules.task({
   run: async () => (await skippedUnlessTrigger()) ?? startDailyLeadJobs(),
 })
 
-/** The same jobs on demand: "Run now" in /integrations/trigger (sent only when trigger.dev is active). */
+/** The same jobs on demand: "Run lead jobs now" in /integrations/cron-jobs (sent only when trigger.dev is active). */
 export const leadIntelRunAll = task({
   id: 'lead-intel-run-all',
   run: startDailyLeadJobs,

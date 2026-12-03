@@ -22,6 +22,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { approveAgentRequests, denyAgentRequests, revokeAgentToolGrant } from '@/actions/agentRequests'
+import { deleteScheduleAction, runScheduleNowAction, setScheduleEnabledAction } from '@/actions/aiSchedules'
 import { getCreatorNotifications } from '@/actions/notifications'
 import { openMessages } from '@/components/messages/openMessages'
 import PackagesDialog from '@/components/ReusableComponent/PlatformPackages/PackagesDialog'
@@ -31,6 +32,7 @@ import { EmailDraft, type DraftContact } from '@/components/ui/email-draft'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { guardAction } from '@/lib/clientActionErrors'
 import type { AlwaysAllowed, ChangeApproval, CreatorNotification, CreatorNotifications, EmailApproval, NotificationIcon } from '@/lib/notifications/creatorNotifications'
+import type { ScheduleView } from '@/lib/operator/schedules'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
@@ -188,7 +190,7 @@ export function NotificationCenter({ logo, subscribed }: { logo: ReactNode; subs
   const soon = (data?.items ?? []).filter((item) => item.section === 'soon')
   const recent = (data?.items ?? []).filter((item) => item.section === 'new').sort((a, b) => b.at.localeCompare(a.at))
   const approvals = (data?.emailApprovals.length ?? 0) + (data?.changeApprovals.length ?? 0)
-  const nothing = data && !approvals && !needs.length && !soon.length && !recent.length
+  const nothing = data && !approvals && !needs.length && !soon.length && !recent.length && !data.schedules.length
 
   return (
     <>
@@ -276,6 +278,29 @@ export function NotificationCenter({ logo, subscribed }: { logo: ReactNode; subs
                 </div>
               )}
 
+              {data && data.schedules.length > 0 ? (
+                <ScheduledJobs
+                  schedules={data.schedules}
+                  onOpenChat={(threadId) => {
+                    setOpen(false)
+                    openMessages(threadId)
+                  }}
+                  onChanged={(next, removedId) =>
+                    setData((current) =>
+                      current
+                        ? {
+                            ...current,
+                            schedules: removedId
+                              ? current.schedules.filter((row) => row.id !== removedId)
+                              : current.schedules.map((row) => (next && row.id === next.id ? next : row)),
+                          }
+                        : current,
+                    )
+                  }
+                  onRan={load}
+                />
+              ) : null}
+
               {data && data.alwaysAllowed.length > 0 ? (
                 <AlwaysAllowedList
                   grants={data.alwaysAllowed}
@@ -349,6 +374,156 @@ function ItemRow({ item, meta, unread, onOpen }: { item: CreatorNotification; me
       </span>
       <ChevronRight className="text-muted-foreground mt-2 h-4 w-4 shrink-0" aria-hidden />
     </button>
+  )
+}
+
+/** "Fri 4 Dec, 08:00" in the job's own time zone. */
+function nextRunLabel(schedule: ScheduleView): string {
+  return new Intl.DateTimeFormat('en-GB', { timeZone: schedule.timezone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(
+    new Date(schedule.nextRunAt),
+  )
+}
+
+/**
+ * Jobs the creator set with /ai ("every weekday at 8, tell me who is waiting"). Each run posts its
+ * answer in the job's chat in Messages and shows under New; here they run one now, pause or stop it.
+ */
+function ScheduledJobs({
+  schedules,
+  onOpenChat,
+  onChanged,
+  onRan,
+}: {
+  schedules: ScheduleView[]
+  onOpenChat: (threadId: string) => void
+  onChanged: (next: ScheduleView | null, removedId?: string) => void
+  onRan: () => void
+}) {
+  return (
+    <section className="mt-5 space-y-2">
+      <div className="px-1">
+        <h3 className="text-muted-foreground font-mono text-[11px] tracking-[0.14em] uppercase">Scheduled jobs</h3>
+        <p className="text-muted-foreground mt-1 text-xs">Things you asked /ai to do on a schedule. Each answer goes to the job’s chat in Messages.</p>
+      </div>
+      <div className="space-y-1.5">
+        {schedules.map((schedule) => (
+          <ScheduledJobRow key={schedule.id} schedule={schedule} onOpenChat={onOpenChat} onChanged={onChanged} onRan={onRan} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function ScheduledJobRow({
+  schedule,
+  onOpenChat,
+  onChanged,
+  onRan,
+}: {
+  schedule: ScheduleView
+  onOpenChat: (threadId: string) => void
+  onChanged: (next: ScheduleView | null, removedId?: string) => void
+  onRan: () => void
+}) {
+  const [busy, startTransition] = useTransition()
+  const [running, setRunning] = useState(false)
+  const [confirmStop, setConfirmStop] = useState(false)
+
+  const runNow = () => {
+    setRunning(true)
+    startTransition(
+      guardAction(async () => {
+        try {
+          const res = await runScheduleNowAction({ id: schedule.id })
+          if (!res.ok) {
+            toast.error(res.error)
+            return
+          }
+          if (res.data.schedule) onChanged(res.data.schedule)
+          onRan()
+          toast.success(`“${schedule.title}” ran`, {
+            description: 'Its answer is in Messages.',
+            action: { label: 'Open', onClick: () => onOpenChat(res.data.threadId) },
+          })
+        } finally {
+          setRunning(false)
+        }
+      }),
+    )
+  }
+
+  const toggle = () =>
+    startTransition(
+      guardAction(async () => {
+        const res = await setScheduleEnabledAction({ id: schedule.id, enabled: !schedule.enabled })
+        if (!res.ok) toast.error(res.error)
+        else onChanged(res.data)
+      }),
+    )
+
+  const stop = () =>
+    startTransition(
+      guardAction(async () => {
+        const res = await deleteScheduleAction({ id: schedule.id })
+        if (!res.ok) {
+          toast.error(res.error)
+          return
+        }
+        onChanged(null, schedule.id)
+        toast.success('Job stopped', { description: 'Its chat and past answers stay in Messages.' })
+      }),
+    )
+
+  const status = !schedule.enabled ? 'Paused' : `Next: ${nextRunLabel(schedule)}`
+
+  return (
+    <div className="border-border bg-muted/30 rounded-xl border p-3">
+      <div className="flex items-start gap-3">
+        <span className={cn('mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg', schedule.enabled ? ICON_TONE.schedule : 'bg-muted text-muted-foreground')}>
+          <AlarmClock className="h-4 w-4" aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          {schedule.threadId ? (
+            <button type="button" onClick={() => onOpenChat(schedule.threadId!)} className="max-w-full truncate text-left text-sm font-medium hover:underline" dir="auto">
+              {schedule.title}
+            </button>
+          ) : (
+            <p className="truncate text-sm font-medium" dir="auto">
+              {schedule.title}
+            </p>
+          )}
+          <p className="text-muted-foreground text-xs">
+            {schedule.when} ({schedule.timezone}) · {status}
+          </p>
+          {schedule.lastError ? <p className="mt-0.5 text-xs text-rose-400">Last run failed: {schedule.lastError}</p> : null}
+        </div>
+      </div>
+      <div className="mt-2 flex justify-end gap-1.5">
+        {confirmStop ? (
+          <>
+            <span className="text-muted-foreground mr-auto self-center pl-11 text-xs">Stop this job for good?</span>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmStop(false)}>
+              Keep
+            </Button>
+            <Button size="sm" variant="destructive" disabled={busy} onClick={stop}>
+              Stop job
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmStop(true)} title="Delete this job. Its chat stays in Messages.">
+              Stop
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={toggle} title={schedule.enabled ? 'Skip runs until you resume it' : 'Run on schedule again'}>
+              {schedule.enabled ? 'Pause' : 'Resume'}
+            </Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={runNow} title="Do the job once now, without waiting for its time">
+              {running ? 'Running…' : 'Run now'}
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
   )
 }
 

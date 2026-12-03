@@ -200,7 +200,7 @@ export function LeadAppSettings({
   return (
     <IntegrationLanding
       label={info.label}
-      backLabel="All lead sources"
+      backLabel="All partners"
       headerAction={
         <Link href="/lead/apps" className={landingHeaderAction}>
           Lead → Apps

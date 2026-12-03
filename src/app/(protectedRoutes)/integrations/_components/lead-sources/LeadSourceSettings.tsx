@@ -73,7 +73,7 @@ function LeadSourceLanding({
   return (
     <IntegrationLanding
       label={guide.label}
-      backLabel="All lead sources"
+      backLabel="All connectors"
       headerAction={
         <Link href="/lead/apps" className={landingHeaderAction}>
           Lead → Apps

@@ -5,7 +5,7 @@ import { decryptToken, encryptToken } from '@/lib/messages/encrypt'
 
 /**
  * The trigger.dev project that runs sts-ai's background jobs. The secret key is saved by a
- * platform owner in /integrations/trigger and falls back to TRIGGER_SECRET_KEY. The app uses it
+ * platform owner in /integrations/cron-jobs and falls back to TRIGGER_SECRET_KEY. The app uses it
  * to start jobs; the jobs themselves run on trigger.dev with the env vars set in its dashboard.
  */
 

@@ -59,6 +59,7 @@ model User {
   messageDrafts              MessageDraft[]
   brainMemories              BrainMemory[]
   aiSchedules                AiSchedule[]
+  dailyFiles                 DailyFile[]
   brainMemoryCursors         BrainMemoryCursor[]
   /// Platform packages: "Setup & Integrate" ($49 one-time) and "Run My Business" ($499/month).
   /// `subscription` stays the single access flag and is derived from these.
@@ -1509,20 +1510,20 @@ model InstagramDmJob {
 /// The creator's own outgoing email (SMTP). Form answers, callback requests, review requests and
 /// webinar reminders send from it; without one the platform's SMTP_* account is used.
 model EmailConnection {
-  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId      String    @unique @db.Uuid
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String    @unique @db.Uuid
   /// gmail, outlook, zoho, brevo, resend or custom: only picks the hints shown.
-  provider    String    @default("custom") @db.VarChar(16)
-  host        String    @db.VarChar(255)
-  port        Int       @default(587)
+  provider         String    @default("custom") @db.VarChar(16)
+  host             String    @db.VarChar(255)
+  port             Int       @default(587)
   /// true for port 465 (SSL from the start); false uses STARTTLS on 587.
-  secure      Boolean   @default(false)
-  username    String    @db.VarChar(255)
-  passwordEnc String
-  fromEmail   String    @db.VarChar(255)
-  fromName    String?   @db.VarChar(120)
-  verifiedAt  DateTime?
-  lastError   String?   @db.VarChar(500)
+  secure           Boolean   @default(false)
+  username         String    @db.VarChar(255)
+  passwordEnc      String
+  fromEmail        String    @db.VarChar(255)
+  fromName         String?   @db.VarChar(120)
+  verifiedAt       DateTime?
+  lastError        String?   @db.VarChar(500)
   /// Receiving (Resend inbound on the creator's domain): the webhook URL token and signing secret.
   inboundTokenEnc  String?
   inboundTokenHash String?   @unique @db.VarChar(64)
@@ -1530,8 +1531,8 @@ model EmailConnection {
   /// Where replies go (an address on the receiving domain); the From address when empty.
   replyAddress     String?   @db.VarChar(255)
   lastInboundAt    DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
@@ -1739,4 +1740,22 @@ model AiSchedule {
   @@index([enabled, nextRunAt])
   @@index([userId])
   @@index([threadId])
+}
+
+/// Today's File on /home: the four moves the AI picked for one creator for one day, and which are done.
+model DailyFile {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @db.Uuid
+  /// The creator's local day, YYYY-MM-DD.
+  day       String   @db.VarChar(10)
+  /// Running file number for the cover ("File 12").
+  number    Int
+  /// TodaysMove[] (src/lib/home/todaysFile.ts): what to do, where, and whether it is done.
+  moves     Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, day])
 }

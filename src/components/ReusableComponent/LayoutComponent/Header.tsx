@@ -15,14 +15,15 @@ type Props = {
 const Header = ({ user }: Props) => {
   const pathname = usePathname()
   // /home (cubes), /projects (the full-bleed carousel) and the questions pages (the project's graded
-  // cover) draw their background behind the header, so the header is see-through there and scrolls
-  // away with the page (a clear sticky bar would sit on top of the hero text).
+  // cover) draw their background behind the header, so the bar is see-through there. It still stays
+  // pinned like everywhere else: only the three buttons show over the page as it scrolls, and the
+  // clear bar between them lets taps through to the page underneath.
   const overHero = pathname === '/home' || /^\/projects(\/questions|\/[^/]+\/questions)?$/.test(pathname)
   return (
     <div
       className={cn(
-        'w-full px-0 md:px-4 pt-4 md:pt-10 pb-3 md:pb-4 flex justify-between items-center gap-3 md:gap-4',
-        overHero ? 'relative z-30 bg-transparent' : 'sticky top-0 z-30 bg-background',
+        'sticky top-0 z-30 w-full px-0 md:px-4 pt-4 md:pt-10 pb-3 md:pb-4 flex justify-between items-center gap-3 md:gap-4',
+        overHero ? 'pointer-events-none bg-transparent [&>*]:pointer-events-auto' : 'bg-background',
       )}
     >
         <div className="px-4 py-2 flex justify-center text-bold items-center rounded-xl bg-background border border-border text-primary capitalize">

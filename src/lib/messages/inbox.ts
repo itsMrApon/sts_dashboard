@@ -1078,6 +1078,8 @@ export async function deleteThread(userId: string, threadId: string) {
   const conversation = await conversationForState(userId, threadId)
   if (!conversation) return
   if (conversation.externalId.startsWith('instagram:')) throw new Error('Instagram threads come from your campaigns. Archive it instead.')
+  // Deleting a scheduled /ai job's chat stops the job too.
+  await prismaClient.aiSchedule.deleteMany({ where: { userId, threadId: conversation.id } })
   await prismaClient.messageConversation.delete({ where: { id: conversation.id } })
 }
 

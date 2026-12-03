@@ -11,7 +11,7 @@ import { prismaClient } from '@/lib/prismaClient'
  * Read-only: every action goes through the existing server actions.
  */
 
-export type NotificationIcon = 'draft' | 'review' | 'question' | 'website' | 'live' | 'calendar' | 'sale' | 'lead' | 'form'
+export type NotificationIcon = 'draft' | 'review' | 'question' | 'memory' | 'website' | 'live' | 'calendar' | 'sale' | 'lead' | 'form' | 'schedule'
 export type NotificationSection = 'needs' | 'soon' | 'new'
 
 export type CreatorNotification = {
@@ -26,6 +26,8 @@ export type CreatorNotification = {
   href?: string
   /** Opens the Messages panel instead of a page. */
   opensMessages?: boolean
+  /** With opensMessages: the conversation to open. */
+  threadId?: string
 }
 
 /** A lead match: the email the AI drafted, editable before the creator approves it. */
@@ -85,7 +87,7 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
   const now = Date.now()
   const since = new Date(now - RECENT_DAYS * 24 * 60 * 60 * 1000)
 
-  const [user, pending, grants, draftCount, reviewsWaiting, openQuestions, soon, orders, forms, connection] = await Promise.all([
+  const [user, pending, grants, draftCount, reviewsWaiting, openQuestions, soon, orders, forms, connection, memoriesWaiting, scheduleRuns] = await Promise.all([
     prismaClient.user.findUnique({ where: { id: userId }, select: { subscription: true } }),
     loadPendingRequests(userId),
     loadToolGrants(userId),
@@ -139,6 +141,19 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
         })
       : [],
     business ? getWebsiteConnection(business.roomName) : null,
+    prismaClient.brainMemory.findMany({
+      where: { userId, status: 'SUGGESTED' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, title: true, createdAt: true },
+      take: 50,
+    }),
+    // Scheduled /ai jobs that ran in the last day (their answer is in their chat), or failed.
+    prismaClient.aiSchedule.findMany({
+      where: { userId, lastRunAt: { gte: new Date(now - 24 * 60 * 60 * 1000) } },
+      orderBy: { lastRunAt: 'desc' },
+      select: { id: true, title: true, threadId: true, lastRunAt: true, lastError: true },
+      take: 10,
+    }),
   ])
 
   const items: CreatorNotification[] = []
@@ -164,7 +179,7 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
       title: `${plural(reviewsWaiting.length, 'new review')} to approve`,
       detail: `${latest.customerName ?? 'A customer'}${latest.rating ? ` gave ${'★'.repeat(latest.rating)}` : ' wrote one'}. Approve it to show it on your website.`,
       at: (latest.submittedAt ?? new Date(now)).toISOString(),
-      href: '/ai-agents/brain/reviews',
+      href: '/ai-agents/brain?open=marketing&part=reviews',
     })
   }
   if (openQuestions.length > 0) {
@@ -178,6 +193,30 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
       detail: `Most asked: “${top.label}”. Answer once and every assistant uses it.`,
       at: top.updatedAt.toISOString(),
       href: top.webinarId ? `/projects/${top.webinarId}/questions` : '/projects/questions',
+    })
+  }
+  if (memoriesWaiting.length > 0) {
+    const latest = memoriesWaiting[0]!
+    items.push({
+      id: `memory:${latest.id}`,
+      section: 'needs',
+      icon: 'memory',
+      title: `${plural(memoriesWaiting.length, 'thing')} your AI learned`,
+      detail: `Latest: “${latest.title}”. Keep what is right and every assistant knows it.`,
+      at: latest.createdAt.toISOString(),
+      href: '/ai-agents/brain?open=memory',
+    })
+  }
+  for (const run of scheduleRuns.filter((row) => row.lastError)) {
+    items.push({
+      id: `schedule-failed:${run.id}:${run.lastRunAt?.getTime()}`,
+      section: 'needs',
+      icon: 'schedule',
+      title: `“${run.title}” couldn’t run`,
+      detail: run.lastError ?? undefined,
+      at: (run.lastRunAt ?? new Date(now)).toISOString(),
+      opensMessages: true,
+      threadId: run.threadId ?? undefined,
     })
   }
   if (connection && !connection.connected) {
@@ -231,6 +270,18 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
       detail: paid ? `${who} paid.` : `${who} started an order. Follow up while they’re interested.`,
       at: (order.paidAt ?? order.createdAt).toISOString(),
       href: order.webinar ? `/projects?edit=${order.webinar.id}` : '/projects',
+    })
+  }
+  for (const run of scheduleRuns.filter((row) => !row.lastError)) {
+    items.push({
+      id: `schedule:${run.id}:${run.lastRunAt?.getTime()}`,
+      section: 'new',
+      icon: 'schedule',
+      title: run.title,
+      detail: 'Your scheduled job ran. Its answer is in Messages.',
+      at: (run.lastRunAt ?? new Date(now)).toISOString(),
+      opensMessages: true,
+      threadId: run.threadId ?? undefined,
     })
   }
   for (const form of forms) {

@@ -51,6 +51,8 @@ import type { WhatsAppTemplate } from '@/lib/whatsapp/kapso'
 import type { InboxSource, InboxThread, ThreadDetail } from '@/lib/messages/inbox'
 import type { PartnerAssistantInfo } from '@/actions/messages'
 import { extractPartnerPrefixes, PARTNER_SLASH_COMMANDS, resolvePartnerServices } from '@/lib/partners/slashCommands'
+import { AI_COMMAND, AI_SUGGESTIONS, isAiAsk } from '@/lib/operator/aiCommand'
+import { ScheduleStrip } from './ScheduleStrip'
 import { normalizePartnerKind } from '@/lib/tenants/tenantServices'
 
 const SOURCE_LABEL: Record<InboxSource, string> = {
@@ -454,13 +456,18 @@ function AppMenu({
   )
 }
 
+/** /ai (your business) first, then the partner apps. */
+const APP_COMMANDS = [AI_COMMAND, ...PARTNER_SLASH_COMMANDS.filter((c) => c.showInBar)]
+
 function connectedKindsOf(partner: PartnerAssistantInfo | null) {
-  return new Set(
-    (partner?.connectedPartners ?? []).map((p) => {
+  return new Set([
+    // /ai needs no connection: it works on the business itself.
+    ...(partner ? ['ai'] : []),
+    ...(partner?.connectedPartners ?? []).map((p) => {
       const kind = normalizePartnerKind(p.kind)
       return kind.startsWith('custom') ? 'custom' : kind
     }),
-  )
+  ])
 }
 
 /**
@@ -483,11 +490,11 @@ function NewChatView({
   const [text, setText] = useState('')
   const [pickerOpen, setPickerOpen] = useState(false)
   const connectedKinds = connectedKindsOf(partner)
-  const appCommands = PARTNER_SLASH_COMMANDS.filter((c) => c.showInBar)
+  const appCommands = APP_COMMANDS
   const slashOnly = /^\/\S*$/.test(text)
   const slashMatches = slashOnly ? appCommands.filter((c) => c.prefix.startsWith(text.toLowerCase())) : []
   const appMenu = pickerOpen || slashOnly
-  const connected = appCommands.filter((c) => connectedKinds.has(c.serviceKind))
+  const connected = appCommands.filter((c) => c.serviceKind !== 'ai' && connectedKinds.has(c.serviceKind))
   // One suggestion per connected app (its first command), then the apps to connect.
   const suggestions = [...new Map(connected.map((c) => [c.serviceKind, c])).values()].slice(0, 3)
 
@@ -550,7 +557,7 @@ function NewChatView({
                     send()
                   }
                 }}
-                placeholder={partner ? 'Ask your apps, or type / to pick one' : 'Set up your business first to start a chat'}
+                placeholder={partner ? 'Give your business a job with /ai, or type / for your apps' : 'Set up your business first to start a chat'}
                 disabled={!partner}
                 aria-label="New chat"
                 rows={2}
@@ -594,6 +601,18 @@ function NewChatView({
           </form>
 
           <div className="flex flex-wrap justify-center gap-2">
+            {partner
+              ? AI_SUGGESTIONS.map((idea) => (
+                  <button
+                    key={idea}
+                    type="button"
+                    onClick={() => setText(idea)}
+                    className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors"
+                  >
+                    {idea}
+                  </button>
+                ))
+              : null}
             {suggestions.map((c) => (
               <button
                 key={c.id}
@@ -676,7 +695,7 @@ function ThreadView({
   const partnerKinds = connectedKindsOf(partner)
   // The app list: opened from the AI button, or by typing / at the start (like Claude Code's / menu).
   const [pickerOpen, setPickerOpen] = useState(false)
-  const appCommands = PARTNER_SLASH_COMMANDS.filter((c) => c.showInBar)
+  const appCommands = APP_COMMANDS
   const slashOnly = isPartner && /^\/\S*$/.test(text)
   const slashMatches = slashOnly ? appCommands.filter((c) => c.prefix.startsWith(text.toLowerCase())) : []
   const appMenu = isPartner && (pickerOpen || slashOnly)
@@ -749,6 +768,33 @@ function ThreadView({
     const services = (ask ? fromText(ask) : []).length ? fromText(ask!) : (earlier ?? [])
     let reply = ''
     let next: PartnerProposal | null = null
+    // /ai: a job for the business itself. A follow-up with no command stays with /ai when the last
+    // command in this chat was /ai.
+    const lastCommand = [...thread.messages].reverse().find((m) => m.who === 'you' && (isAiAsk(m.text) || fromText(m.text).length > 0))
+    const operator = Boolean(ask) && (isAiAsk(ask!) || (fromText(ask!).length === 0 && Boolean(lastCommand && isAiAsk(lastCommand.text))))
+    if (operator) {
+      try {
+        const res = await fetch('/api/ai/operator', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: ask!.replace(/^\s*\/ai\b\s*/i, '') || ask,
+            history,
+            // "Every day at 8" means 8 where the creator is.
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          }),
+        })
+        const data = (await res.json().catch(() => ({}))) as { reply?: string; error?: string }
+        reply = res.ok ? data.reply || 'Done.' : data.error || 'Your AI could not do that. Try again.'
+      } catch {
+        reply = 'Could not reach your AI. Check your connection and try again.'
+      }
+      const saved = await saveAssistantTurnAction({ id: thread.id, ask, reply })
+      if (!saved.ok) toast.error(saved.error)
+      else onChange(saved.data)
+      setProposal(null)
+      return
+    }
     try {
       const res = await fetch('/api/tenants/assistant', {
         method: 'POST',
@@ -951,6 +997,8 @@ function ThreadView({
           </button>
         ) : null}
       </header>
+      {/* A scheduled /ai job's chat: when it runs, Run now, Pause, Stop. */}
+      {isPartner ? <ScheduleStrip key={thread.id} threadId={thread.id} onChange={onChange} /> : null}
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
@@ -958,7 +1006,7 @@ function ThreadView({
             <AlertDialogTitle>Delete this conversation?</AlertDialogTitle>
             <AlertDialogDescription>
               {isPartner
-                ? 'The chat and its answers are removed for good.'
+                ? 'The chat and its answers are removed for good. If it is a scheduled job, the job stops too.'
                 : isPerson
                   ? `Every conversation with ${thread.title} is removed from STS for good (Instagram ones are archived). Nothing is unsent, and the lead stays in Lead → List.`
                   : `Its history is removed from STS for good. Nothing is unsent, and if ${thread.title} writes again, a new conversation starts.`}
@@ -975,7 +1023,7 @@ function ThreadView({
         {thread.messages.length === 0 && !asking ? (
           <p className="text-muted-foreground py-8 text-center text-sm">
             {isPartner
-              ? 'Ask the apps you connected in Integrations. Start with /n8n, /medusa, /erpnext…'
+              ? 'Give your business a job with /ai, or ask the apps you connected: /n8n, /medusa, /erpnext…'
               : firstDraft.writing
                 ? `Nothing said yet. The AI is writing a first ${isEmail ? 'email' : 'message'} for you to check.`
                 : thread.draft

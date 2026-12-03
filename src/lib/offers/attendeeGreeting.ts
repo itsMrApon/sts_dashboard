@@ -51,7 +51,7 @@ const GREETING_REQUEST = (name: string, project: string) =>
 async function greetByEmail(chat: ProjectChat, name: string | null, email: string) {
   const { offer } = chat
   if (!isDeliverableEmail(email) || !(await canSendEmail(offer.creatorUserId))) return
-  const setup = await projectChatSetup(offer, chat.roomName)
+  const setup = await projectChatSetup(offer, chat.roomName, chat.contactId)
   const result = await generateRoomChatReply({
     roomName: chat.roomName,
     message: GREETING_REQUEST(firstName(name), offer.title),

@@ -55,8 +55,7 @@ export async function connectOutreachChannel(
       },
     })
 
-    revalidatePath('/services/publish')
-    revalidatePath('/services/publish')
+    revalidatePath('/ai-agents/brain')
     return { ok: true }
   } catch (error) {
     console.error(`connectOutreach[${platform}] error`, error)
@@ -81,8 +80,7 @@ export async function disconnectOutreachChannel(
       where: { id: channelId, userId: user.id },
     })
 
-    revalidatePath('/services/publish')
-    revalidatePath('/services/publish')
+    revalidatePath('/ai-agents/brain')
     return { ok: true }
   } catch (error) {
     console.error(`disconnectOutreach error`, error)

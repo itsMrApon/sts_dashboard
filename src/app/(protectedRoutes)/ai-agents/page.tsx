@@ -25,13 +25,14 @@ export default async function AiAgentsPage({ searchParams }: Props) {
   const [engineView, brain] = await Promise.all([getEngineForUser(user.id), loadBrainSummary()])
   const engine = describeEngine(engineView.engine, engineView.voiceLabel)
 
+  // A department counts once it knows something: its website content or a kept note.
+  const notes = brain.memory.byArea
   const filledParts = [
-    brain.menu.items > 0,
-    brain.docs.count > 0,
-    brain.links.platforms.length > 0,
-    brain.live.shown > 0,
-    brain.contact.ready,
-    brain.reviews.approved > 0,
+    brain.menu.items > 0 || brain.live.shown > 0 || notes.sales.kept > 0,
+    brain.docs.count > 0 || brain.contact.ready || notes.support.kept > 0,
+    brain.links.platforms.length > 0 || brain.reviews.approved > 0 || notes.marketing.kept > 0,
+    brain.finance.keyDates > 0 || notes.finance.kept > 0,
+    Boolean(brain.ops.hours) || notes.ops.kept > 0,
   ].filter(Boolean).length
   const assistantCount = brain.assistants.length
 
@@ -46,7 +47,7 @@ export default async function AiAgentsPage({ searchParams }: Props) {
           on: assistantCount > 0,
           label: assistantCount > 0 ? `${assistantCount} assistant${assistantCount === 1 ? '' : 's'}` : 'None yet',
         },
-        brain: { on: filledParts > 0, label: `${filledParts} of 6 parts filled` },
+        brain: { on: filledParts > 0, label: `${filledParts} of 5 departments filled` },
       }}
     />
   )

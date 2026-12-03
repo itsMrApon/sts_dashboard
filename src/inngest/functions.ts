@@ -8,10 +8,13 @@ import {
   type MapsBatchCreator,
 } from '@/lib/leads/leadIntelJobs'
 import { listQuestionCreators, runQuestionsForCreator } from '@/lib/questions/collectQuestions'
+import { listMemoryCreators, runMemoryForCreator } from '@/lib/brain/memory/learnMemories'
 import { cleanupOldRows, expirePaymentRequests, sendMorningSummaries, sendWebinarReminders } from '@/lib/jobs/maintenance'
 import { sendDueEmailReplies } from '@/lib/email/inboundEmail'
 import { runReviewRequests } from '@/lib/reviews/reviewRequests'
 import { processInstagramQueue } from '@/lib/instagram/campaigns'
+import { claimDueSchedules } from '@/lib/operator/schedules'
+import { runSchedule } from '@/lib/operator/scheduleRunner'
 import { refreshExpiringInstagramTokens } from '@/lib/instagram/tokenRefresh'
 
 /**
@@ -108,6 +111,44 @@ const questionsWeekly = inngest.createFunction(
   },
 )
 
+const memoryForCreator = inngest.createFunction(
+  { id: 'memory-creator', concurrency: 2, retries: 1, triggers: [{ event: JOB_EVENTS.memoryCreator }] },
+  async ({ event }) => runMemoryForCreator((event.data as { userId: string }).userId, { website: true }),
+)
+
+const memoryDaily = inngest.createFunction(
+  { id: 'memory-daily', triggers: [{ cron: '30 2 * * *' }] },
+  async ({ step }) => {
+    const active = await step.run('check-runner', () => isActiveJobProvider('inngest'))
+    if (!active) return SKIPPED
+    const creators = await step.run('list-creators', () => listMemoryCreators())
+    if (creators.length > 0) {
+      await step.sendEvent('start-memory', creators.map((userId) => ({ name: JOB_EVENTS.memoryCreator, data: { userId } })))
+    }
+    return { creators: creators.length }
+  },
+)
+
+/** One scheduled /ai job: the creator's own Gemini key, so a slow one never holds up the rest. */
+const aiScheduleRun = inngest.createFunction(
+  { id: 'ai-schedule-run', concurrency: 3, retries: 0, triggers: [{ event: JOB_EVENTS.aiScheduleRun }] },
+  async ({ event }) => runSchedule((event.data as { scheduleId: string }).scheduleId),
+)
+
+/** Every 15 minutes: start the /ai jobs that are due (each is moved to its next time as it is claimed). */
+const aiSchedulesDue = inngest.createFunction(
+  { id: 'ai-schedules-due', triggers: [{ cron: '*/15 * * * *' }] },
+  async ({ step }) => {
+    const active = await step.run('check-runner', () => isActiveJobProvider('inngest'))
+    if (!active) return SKIPPED
+    const ids = await step.run('claim-due', () => claimDueSchedules())
+    if (ids.length > 0) {
+      await step.sendEvent('start-jobs', ids.map((scheduleId) => ({ name: JOB_EVENTS.aiScheduleRun, data: { scheduleId } })))
+    }
+    return { started: ids.length }
+  },
+)
+
 // Maintenance: no steps, one execution per run.
 
 const webinarReminders = inngest.createFunction(
@@ -159,6 +200,10 @@ export const jobFunctions = [
   leadIntelDaily,
   leadIntelRunAll,
   questionsWeekly,
+  memoryForCreator,
+  memoryDaily,
+  aiScheduleRun,
+  aiSchedulesDue,
   webinarReminders,
   morningSummary,
   reviewRequestsDaily,

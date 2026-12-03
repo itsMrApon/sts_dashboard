@@ -4,6 +4,7 @@ import { decryptToken } from '@/lib/messages/encrypt'
 import { generateReply } from '@/lib/messages/geminiText'
 import { getUserVoiceCredentialByUserId } from '@/lib/voiceCredentialsRepo'
 import { loadBusinessBrain } from '@/lib/mcp/businessBrain'
+import { leadBrief } from '@/lib/leads/personBrief'
 import { draftLeadEmail, ensureConversation, saveDraft, type DraftKind } from './drafts'
 import { loadThread, replyChannelOf } from './inbox'
 
@@ -48,25 +49,6 @@ function parseEmail(text: string): { subject: string; body: string } {
   const lines = cleaned.split('\n')
   const first = lines[0]?.replace(/^subject:\s*/i, '').trim() ?? ''
   return first.length <= 120 && lines.length > 2 ? { subject: first, body: lines.slice(1).join('\n').trim() } : { subject: '', body: cleaned }
-}
-
-async function leadBrief(userId: string, leadId: string) {
-  const lead = await prismaClient.callIntelLead.findFirst({
-    where: { id: leadId, userId },
-    select: { name: true, company: true, position: true, website: true, mapsCategory: true, notes: true, outboundStatus: true, webResearchJson: true },
-  })
-  if (!lead) return null
-  const research = lead.webResearchJson ? JSON.stringify(lead.webResearchJson).slice(0, 1500) : null
-  return [
-    `Lead: ${lead.name}${lead.company ? ` at ${lead.company}` : ''}${lead.position ? ` (${lead.position})` : ''}`,
-    lead.mapsCategory ? `Business type: ${lead.mapsCategory}` : null,
-    lead.website ? `Website: ${lead.website}` : null,
-    `Status: ${lead.outboundStatus}`,
-    lead.notes ? `Creator's notes: ${lead.notes.slice(0, 800)}` : null,
-    research ? `Research about them: ${research}` : null,
-  ]
-    .filter(Boolean)
-    .join('\n')
 }
 
 async function write(userId: string, input: { kind: ComposeKind; channel: string; asEmail: boolean; context: string; note?: string }) {

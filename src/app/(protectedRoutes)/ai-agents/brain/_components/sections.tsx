@@ -14,13 +14,19 @@ import {
   defaultCopyright,
   newId,
   socialUrl,
+  type BusinessSiteContent,
   type KeyDate,
   type SiteDoc,
   type SiteService,
 } from '@/lib/business/siteContent'
-import type { SectionProps } from './BusinessConfigurator'
 import type { LiveSession } from '@/lib/business/businessOffers'
 import { LiveSessionList } from './LiveSessionList'
+
+export type SectionProps = {
+  content: BusinessSiteContent
+  businessName: string
+  onChange: (next: BusinessSiteContent) => void
+}
 
 // Sits inside the editor's section card, so it's a lighter inner panel.
 const CARD = 'space-y-4 rounded-xl border border-border/70 bg-muted/20 p-4'

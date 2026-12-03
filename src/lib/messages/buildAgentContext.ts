@@ -2,6 +2,7 @@ import type { LiveKitAgent } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
 import { startPerf, timeAsync } from '@/lib/dev/perf'
 import { loadApprovedAnswers } from '@/lib/questions/questionGroups'
+import { loadApprovedMemories } from '@/lib/brain/memory/memoryStore'
 import { enabledModes, primaryOfferLink } from '@/lib/offers/offerLinks'
 import {
   WEBINAR_STATUS_LABEL,
@@ -429,6 +430,21 @@ export async function buildAgentContext(
           '## Answers from the business',
           'When a visitor asks one of these, answer with this content in your own words and in the visitor’s language. These come from the owner, so prefer them over your own guesses.',
           ...answers.map((item) => `Q: ${item.question}\nA: ${item.answer}`),
+        ].join('\n'),
+      )
+    }
+  }
+
+  // What the business learned and the creator kept (AI Agents → Brain → Memory). Person notes are
+  // left out here: they are added only in a chat with that person (personContext).
+  if (mode === 'full' && business?.user?.id) {
+    const memories = await loadApprovedMemories(business.user.id)
+    if (memories.length > 0) {
+      parts.push(
+        [
+          '## What the business remembers',
+          'Things the business learned from past conversations, calls and its website, kept by the owner. Treat them as true; if one conflicts with the product details above, the product details win.',
+          ...memories.map((memory) => `- ${memory.title}: ${memory.text}`),
         ].join('\n'),
       )
     }

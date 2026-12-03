@@ -138,7 +138,7 @@ async function answerProjectMessage(
     if (conversation?.aiPausedAt) await sendOfferChatAlert({ ...alert, reason: 'waiting' })
     return
   }
-  const setup = await projectChatSetup(chat.offer, chat.roomName)
+  const setup = await projectChatSetup(chat.offer, chat.roomName, chat.contactId)
   const result = await generateRoomChatReply({
     roomName: chat.roomName,
     message: incoming.text,

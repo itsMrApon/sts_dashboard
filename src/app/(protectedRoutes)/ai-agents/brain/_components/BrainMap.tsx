@@ -1,7 +1,8 @@
 'use client'
 
-import { useRouter } from 'next/navigation'
-import { ClipboardList, Compass, FileCheck2, Link2, MessageSquare, Mic, PhoneCall, Radio, ShoppingBag, Sparkles, Star, type LucideIcon } from 'lucide-react'
+import { usePathname, useRouter } from 'next/navigation'
+import { useState, useSyncExternalStore } from 'react'
+import { BrainCircuit, ClipboardList, Compass, MessageSquare, Mic, Sparkles, type LucideIcon } from 'lucide-react'
 import {
   ProjectWorkflowTree,
   WorkflowAvatar,
@@ -11,8 +12,12 @@ import {
   type WorkflowNode,
 } from '@/components/ui/project-workflow-tree'
 import { cn } from '@/lib/utils'
-import { BRAIN_PARTS, type BrainPartId } from '../_lib/brainParts'
+import { DEPARTMENTS, PART_SHORT, type BrainPopup, type DepartmentId, type DepartmentPart } from '../_lib/brainParts'
 import type { BrainFeeds, BrainSummary } from '../_lib/loadBrainSummary'
+import type { MemoryData } from '../_lib/loadMemoryData'
+import type { ReviewsData, SitePartsData } from '../_lib/loadPartsData'
+import { DEPARTMENT_ICON, DepartmentPanel } from './DepartmentPanel'
+import { MemoryPanel } from './MemoryPanel'
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
 
@@ -36,14 +41,6 @@ function Muted({ children, className }: { children: React.ReactNode; className?:
   return <span className={cn('text-muted-foreground text-[11.5px] font-medium tracking-[-0.01em]', className)}>{children}</span>
 }
 
-function IconTile({ icon: Icon, color }: { icon: LucideIcon; color: string }) {
-  return (
-    <span className="flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[7px] text-white shadow-sm" style={{ backgroundColor: color }} aria-hidden="true">
-      <Icon className="h-[13px] w-[13px]" strokeWidth={2.4} />
-    </span>
-  )
-}
-
 function Divider() {
   return <span className="bg-border h-4 w-px shrink-0" aria-hidden="true" />
 }
@@ -56,12 +53,92 @@ function SmallChip({ children }: { children: React.ReactNode }) {
   )
 }
 
-/** The brain as a workflow tree: the business, what it knows, and every assistant that reads it. */
-export function BrainMap({ summary }: { summary: BrainSummary }) {
-  const router = useRouter()
-  const open = (id: BrainPartId) => () => router.push(BRAIN_PARTS.find((part) => part.id === id)!.href)
+type Box = { x: number; y: number; w: number; h: number }
+type NodeId = 'business' | 'brain' | 'memory' | 'departments' | DepartmentId
+type Layout = { width: number; height: number; boxes: Record<NodeId, Box>; edges: WorkflowEdge[] }
 
-  const { menu, docs, links, live, contact, reviews, assistants, feeds } = summary
+const SHARED_EDGES: WorkflowEdge[] = [
+  { from: 'business', to: 'brain' },
+  // Memory is every department's inbox: what it learns flows into the brain.
+  { from: 'memory', fromSide: 'right', to: 'brain', toSide: 'left', flow: true },
+  { from: 'brain', to: 'departments' },
+]
+
+const toDepartments = (ids: DepartmentId[]): WorkflowEdge[] => ids.map((id) => ({ from: 'departments', to: id, kind: 'elbow', port: false }))
+
+/** Wide screens: the five departments side by side under the brain. */
+const WIDE: Layout = {
+  width: 1180,
+  height: 460,
+  boxes: {
+    business: { x: 442, y: 14, w: 296, h: 56 },
+    brain: { x: 463, y: 100, w: 254, h: 122 },
+    memory: { x: 170, y: 137, w: 222, h: 48 },
+    departments: { x: 528, y: 254, w: 124, h: 32 },
+    sales: { x: 14, y: 326, w: 216, h: 112 },
+    support: { x: 250, y: 326, w: 216, h: 112 },
+    finance: { x: 482, y: 326, w: 216, h: 112 },
+    marketing: { x: 714, y: 326, w: 216, h: 112 },
+    ops: { x: 950, y: 326, w: 216, h: 112 },
+  },
+  edges: [...SHARED_EDGES, ...toDepartments(['sales', 'support', 'finance', 'marketing', 'ops'])],
+}
+
+/** Laptops and tablets: three departments, then two, through the gaps between them. */
+const COMPACT: Layout = {
+  width: 830,
+  height: 570,
+  boxes: {
+    business: { x: 267, y: 14, w: 296, h: 56 },
+    brain: { x: 288, y: 100, w: 254, h: 122 },
+    memory: { x: 24, y: 137, w: 222, h: 48 },
+    // Wide label: its ends sit over the gaps between the top cards, so the lines to Finance and
+    // Operations drop straight through them.
+    departments: { x: 280, y: 254, w: 270, h: 32 },
+    sales: { x: 20, y: 318, w: 250, h: 108 },
+    support: { x: 290, y: 318, w: 250, h: 108 },
+    marketing: { x: 560, y: 318, w: 250, h: 108 },
+    finance: { x: 155, y: 448, w: 250, h: 108 },
+    ops: { x: 425, y: 448, w: 250, h: 108 },
+  },
+  edges: [
+    ...SHARED_EDGES,
+    ...toDepartments(['sales', 'support', 'marketing']),
+    { from: 'departments', fromSide: 'left', to: 'finance', kind: 'elbow', port: false },
+    { from: 'departments', fromSide: 'right', to: 'ops', kind: 'elbow', port: false },
+  ],
+}
+
+const WIDE_QUERY = '(min-width: 1280px)'
+const subscribeWide = (callback: () => void) => {
+  const query = window.matchMedia(WIDE_QUERY)
+  query.addEventListener('change', callback)
+  return () => query.removeEventListener('change', callback)
+}
+
+type Props = {
+  summary: BrainSummary
+  memory: MemoryData
+  site: SitePartsData
+  reviews: ReviewsData
+  initialOpen: BrainPopup | null
+  initialPart?: DepartmentPart
+}
+
+/** The brain as a workflow tree: the business, its departments, Memory feeding it, and who reads it. */
+export function BrainMap({ summary, memory: memoryData, site, reviews, initialOpen, initialPart }: Props) {
+  const router = useRouter()
+  const pathname = usePathname()
+  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE_QUERY).matches, () => false)
+  const layout = wide ? WIDE : COMPACT
+  const [openPopup, setOpenPopup] = useState<BrainPopup | null>(initialOpen)
+  // Popups open over the map; ?open= keeps one open on reload and from links elsewhere.
+  const show = (next: BrainPopup | null) => {
+    setOpenPopup(next)
+    router.replace(next ? `${pathname}?open=${next}` : pathname, { scroll: false })
+  }
+
+  const { menu, docs, links, live, contact, reviews: reviewCounts, memory, assistants, feeds, finance, ops } = summary
   const shownAssistants = assistants.slice(0, 4)
   const statusLabel =
     summary.status === 'PUBLISHED' && summary.publishedAt
@@ -69,16 +146,77 @@ export function BrainMap({ summary }: { summary: BrainSummary }) {
       : summary.status === 'STALE'
         ? 'Needs publish'
         : 'Draft'
-  const liveLabel = !live.enabled ? 'Off' : live.shown > 0 ? `${live.shown} upcoming` : live.upcoming > 0 ? 'None on website' : 'None scheduled'
-  const reviewsLabel = reviews.approved > 0 ? `${reviews.approved}${reviews.average ? ` · ${reviews.average}★` : ''}` : reviews.waiting > 0 ? `${reviews.waiting} waiting` : 'None yet'
+  const memoryLabel = memory.waiting > 0 ? `${memory.waiting} to review` : memory.kept > 0 ? `${memory.kept} kept` : 'Learning'
+
+  /** Each department card: its parts with a number, so the map shows what is filled at a glance. */
+  const partStat: Record<DepartmentPart, string> = {
+    menu: String(menu.items),
+    live: live.enabled ? String(live.shown) : 'off',
+    docs: String(docs.count),
+    contact: contact.ready ? '✓' : '–',
+    links: String(links.platforms.length),
+    reviews: reviewCounts.average ? `${reviewCounts.approved} · ${reviewCounts.average}★` : String(reviewCounts.approved),
+    keyDates: String(finance.keyDates),
+  }
+  const extraStat: Partial<Record<DepartmentId, string>> = {
+    finance: `Priced ${finance.priced}`,
+    ops: ops.hours ? 'Hours ✓' : 'Hours –',
+  }
+
+  const departmentNodes: WorkflowNode[] = DEPARTMENTS.map((department) => {
+    const Icon = DEPARTMENT_ICON[department.id]
+    const notes = memory.byArea[department.id]
+    const chips = [...department.parts.map((part) => `${PART_SHORT[part]} ${partStat[part]}`), ...(extraStat[department.id] ? [extraStat[department.id]!] : [])]
+    return {
+      id: department.id,
+      ...layout.boxes[department.id],
+      shape: 'card',
+      onOpen: () => show(department.id),
+      label: `${department.name}: ${department.hint}. ${plural(notes.kept, 'note')}${notes.waiting ? `, ${notes.waiting} to review` : ''}. Open ${department.name}`,
+      content: (
+        <>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[9px] text-white shadow-sm" style={{ backgroundColor: department.color }} aria-hidden="true">
+              <Icon className="h-[16px] w-[16px]" strokeWidth={2.3} />
+            </span>
+            <div className="min-w-0">
+              <Title>{department.name}</Title>
+              <Muted className="mt-0.5 block truncate text-[11px]">{department.short}</Muted>
+            </div>
+          </div>
+          <div className="flex min-w-0 items-center gap-1.5">
+            {chips.slice(0, 2).map((chip) => (
+              <SmallChip key={chip}>{chip}</SmallChip>
+            ))}
+            <span
+              className={cn(
+                'ml-auto inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-[10.5px] font-medium tabular-nums',
+                notes.waiting ? 'bg-amber-500/12 text-amber-600 dark:text-amber-300' : 'bg-muted text-muted-foreground',
+              )}
+              title={notes.waiting ? `${notes.waiting} notes to review` : `${notes.kept} notes kept`}
+            >
+              <BrainCircuit className="h-3 w-3" aria-hidden="true" />
+              {notes.waiting ? `${notes.waiting} new` : notes.kept}
+            </span>
+          </div>
+        </>
+      ),
+      popover: (
+        <>
+          <div className="text-foreground mb-1 flex items-center gap-1.5 text-[11px] font-semibold tracking-[-0.01em]">
+            <Sparkles className="h-3 w-3 text-sky-500" />
+            What your AI does with it
+          </div>
+          {department.uses}
+        </>
+      ),
+    }
+  })
 
   const nodes: WorkflowNode[] = [
     {
       id: 'business',
-      x: 252,
-      y: 18,
-      w: 296,
-      h: 56,
+      ...layout.boxes.business,
       shape: 'pill',
       className: 'justify-between px-4',
       label: `Business ${summary.businessName}, ${statusLabel}`,
@@ -100,10 +238,7 @@ export function BrainMap({ summary }: { summary: BrainSummary }) {
     },
     {
       id: 'brain',
-      x: 273,
-      y: 108,
-      w: 254,
-      h: 122,
+      ...layout.boxes.brain,
       shape: 'card',
       label: `Brain, read by ${plural(assistants.length, 'assistant')}`,
       content: (
@@ -134,221 +269,68 @@ export function BrainMap({ summary }: { summary: BrainSummary }) {
       ),
     },
     {
-      id: 'live',
-      x: 12,
-      y: 141,
-      w: 222,
-      h: 56,
+      id: 'memory',
+      ...layout.boxes.memory,
       shape: 'pill',
-      onOpen: open('live'),
-      label: `Live: ${liveLabel}. Open Live`,
+      onOpen: () => show('memory'),
+      label: `Memory: ${memoryLabel}. Open Memory`,
       content: (
         <>
-          <IconTile icon={Radio} color="#F43F5E" />
-          <span className="text-foreground text-[13.5px] font-semibold tracking-[-0.02em] whitespace-nowrap">Live</span>
-          <Divider />
-          <Muted className="truncate text-[11px]">{liveLabel}</Muted>
-        </>
-      ),
-      popover: (
-        <>
-          <div className="text-foreground mb-1 flex items-center gap-1.5 text-[11px] font-semibold tracking-[-0.01em]">
-            <Sparkles className="h-3 w-3 text-sky-500" />
-            Next session
-          </div>
-          {live.next ? (
-            <>
-              <span className="text-foreground">{live.next.title}</span> · {new Date(live.next.startsAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-            </>
-          ) : (
-            'No webinars scheduled in Projects. Your assistants tell visitors about upcoming sessions shown here.'
-          )}
-        </>
-      ),
-    },
-    {
-      id: 'reviews',
-      x: 558,
-      y: 141,
-      w: 258,
-      h: 56,
-      shape: 'pill',
-      onOpen: open('reviews'),
-      label: `Reviews: ${reviewsLabel}. Open Reviews`,
-      content: (
-        <>
-          <IconTile icon={Star} color="#F59E0B" />
-          <span className="text-foreground text-[13.5px] font-semibold tracking-[-0.02em] whitespace-nowrap">Reviews</span>
-          <Divider />
-          <Muted className="truncate text-[11px] tabular-nums">{reviewsLabel}</Muted>
-        </>
-      ),
-      popover: (
-        <>
-          <div className="text-foreground mb-1 flex items-center gap-1.5 text-[11px] font-semibold tracking-[-0.01em]">
-            <Sparkles className="h-3 w-3 text-sky-500" />
-            Latest review
-          </div>
-          {reviews.latest ? (
-            <>
-              <span className="text-foreground line-clamp-3">“{reviews.latest.text}”</span>
-              <span className="mt-1 block">
-                {reviews.latest.name ?? 'A customer'}
-                {reviews.latest.rating ? ` · ${'★'.repeat(reviews.latest.rating)}` : ''}
-              </span>
-            </>
-          ) : reviews.waiting > 0 ? (
-            `${plural(reviews.waiting, 'review')} waiting for you to approve.`
-          ) : (
-            'No reviews yet. Ask buyers for one from Reviews.'
-          )}
-        </>
-      ),
-    },
-    {
-      id: 'menu',
-      x: 72,
-      y: 306,
-      w: 256,
-      h: 86,
-      shape: 'card',
-      rotate: 5.2,
-      dragHint: true,
-      className: 'justify-center',
-      onOpen: open('menu'),
-      label: `Menu: ${plural(menu.items, 'item')}. Open Menu`,
-      content: (
-        <>
-          <span className="flex items-center gap-2">
-            <ShoppingBag className="text-muted-foreground h-3.5 w-3.5" aria-hidden="true" />
-            <Title>Menu: {plural(menu.items, 'item')}</Title>
+          <span className="flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[7px] bg-[#8B5CF6] text-white shadow-sm" aria-hidden="true">
+            <BrainCircuit className="h-[13px] w-[13px]" strokeWidth={2.4} />
           </span>
-          <Muted className="mt-1.5 block">
-            {menu.items ? `${plural(menu.offers, 'offer')} · ${plural(menu.services, 'service')}` : 'Add what you sell, with order links'}
-          </Muted>
+          <span className="text-foreground text-[13.5px] font-semibold tracking-[-0.02em] whitespace-nowrap">Memory</span>
+          <Divider />
+          <Muted className={cn('truncate text-[11px] tabular-nums', memory.waiting > 0 && 'text-amber-600 dark:text-amber-400')}>{memoryLabel}</Muted>
         </>
       ),
-    },
-    {
-      id: 'docs',
-      x: 86,
-      y: 374,
-      w: 250,
-      h: 114,
-      shape: 'card',
-      rotate: 6,
-      onOpen: open('docs'),
-      label: `Docs: ${plural(docs.count, 'document')}. Open Docs`,
-      content: (
+      popover: (
         <>
-          <div>
-            <span className="flex items-center gap-2">
-              <FileCheck2 className="text-muted-foreground h-3.5 w-3.5" aria-hidden="true" />
-              <Title className="text-[14px]">Docs: {plural(docs.count, 'document')}</Title>
-            </span>
-            <Muted className="mt-1.5 block text-[11px]">Forms and PDFs customers ask for</Muted>
+          <div className="text-foreground mb-1 flex items-center gap-1.5 text-[11px] font-semibold tracking-[-0.01em]">
+            <Sparkles className="h-3 w-3 text-sky-500" />
+            Every department&apos;s inbox
           </div>
-          <div className="flex items-center gap-1.5">
-            <WorkflowBadge>Shared</WorkflowBadge>
-            {docs.names.length ? docs.names.slice(0, 2).map((name) => <SmallChip key={name}>{name}</SmallChip>) : <Muted className="text-[11px]">none yet</Muted>}
-          </div>
+          {memory.waiting > 0
+            ? `${plural(memory.waiting, 'new memory')} from chats, calls and your website, waiting for you to keep or discard.`
+            : memory.latest
+              ? <>Latest kept: <span className="text-foreground">{memory.latest}</span></>
+              : 'Your AI learns from chats, emails, calls, meetings and your website every night, and files each note under a department.'}
         </>
       ),
     },
     {
-      id: 'reach',
-      x: 546,
-      y: 292,
-      w: 124,
-      h: 32,
+      id: 'departments',
+      ...layout.boxes.departments,
       shape: 'tag',
-      label: 'How customers reach you',
-      content: 'How to reach you',
+      label: 'Departments',
+      content: 'Departments',
     },
-    {
-      id: 'contact',
-      x: 482,
-      y: 344,
-      w: 252,
-      h: 112,
-      shape: 'card',
-      onOpen: open('contact'),
-      label: `Contact: ${contact.ready ? 'ready' : 'add a phone or email'}. Open Contact`,
-      content: (
-        <>
-          <div className="flex items-center gap-3">
-            <WorkflowAvatar name="Contact" tone="sky" size="lg">
-              <PhoneCall className="h-[18px] w-[18px]" aria-hidden="true" />
-            </WorkflowAvatar>
-            <div className="min-w-0">
-              <Title>Contact</Title>
-              <Muted className="mt-0.5 block truncate">{contact.phone || contact.email || 'Add a phone or email'}</Muted>
-            </div>
-          </div>
-          <div className="flex min-w-0 items-center gap-1.5">
-            <WorkflowBadge>Hours</WorkflowBadge>
-            <Muted className="truncate text-[11px]">{contact.hours || 'not set'}</Muted>
-          </div>
-        </>
-      ),
-    },
-    {
-      id: 'links',
-      x: 482,
-      y: 476,
-      w: 252,
-      h: 112,
-      shape: 'card',
-      onOpen: open('links'),
-      label: `Links: ${plural(links.platforms.length, 'social account')}. Open Links`,
-      content: (
-        <>
-          <div className="flex items-center gap-3">
-            <WorkflowAvatar name="Links" tone="emerald" size="lg">
-              <Link2 className="h-[18px] w-[18px]" aria-hidden="true" />
-            </WorkflowAvatar>
-            <div className="min-w-0">
-              <Title>Links</Title>
-              <Muted className="mt-0.5 block truncate">{plural(links.platforms.length, 'social account')}</Muted>
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <WorkflowBadge>Socials</WorkflowBadge>
-            <div className="flex items-center gap-1">
-              {links.platforms.length ? (
-                links.platforms.slice(0, 5).map((platform, index) => (
-                  <WorkflowChip key={`${platform}-${index}`} label={platform}>
-                    <span className="text-[10px] font-semibold uppercase">{Array.from(platform)[0] ?? '?'}</span>
-                  </WorkflowChip>
-                ))
-              ) : (
-                <Muted className="text-[11px]">none yet</Muted>
-              )}
-            </div>
-          </div>
-        </>
-      ),
-    },
-  ]
-
-  const edges: WorkflowEdge[] = [
-    { from: 'business', to: 'brain' },
-    { from: 'brain', fromSide: 'right', to: 'reviews', toSide: 'left' },
-    { from: 'brain', fromSide: 'left', to: 'live', toSide: 'right' },
-    { from: 'brain', to: 'menu', kind: 'dashed', toAt: 0.54 },
-    { from: 'menu', to: 'docs' },
-    { from: 'brain', to: 'reach', kind: 'elbow', flow: true },
-    { from: 'reach', to: 'contact', port: false },
-    { from: 'contact', to: 'links' },
+    ...departmentNodes,
   ]
 
   return (
-    <ProjectWorkflowTree
-      nodes={nodes}
-      edges={edges}
-      designWidth={830}
-      designHeight={600}
-      ariaLabel={`The business brain for ${summary.businessName}. Click a card to edit that part; drag cards or the canvas to rearrange.`}
-    />
+    <>
+      <ProjectWorkflowTree
+        key={wide ? 'wide' : 'compact'}
+        nodes={nodes}
+        edges={layout.edges}
+        designWidth={layout.width}
+        designHeight={layout.height}
+        ariaLabel={`The business brain for ${summary.businessName}. Click a department to see and edit what it knows; drag cards or the canvas to rearrange.`}
+      />
+      <MemoryPanel data={memoryData} open={openPopup === 'memory'} onOpenChange={(next) => show(next ? 'memory' : null)} />
+      {DEPARTMENTS.map((department) => (
+        <DepartmentPanel
+          key={department.id}
+          department={department}
+          open={openPopup === department.id}
+          onOpenChange={(next) => show(next ? department.id : null)}
+          initialPart={initialOpen === department.id ? initialPart : undefined}
+          site={site}
+          reviews={reviews}
+          notes={{ suggested: memoryData.suggested, approved: memoryData.approved }}
+        />
+      ))}
+    </>
   )
 }

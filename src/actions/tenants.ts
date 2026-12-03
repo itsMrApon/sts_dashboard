@@ -67,7 +67,7 @@ export async function createWorkspace(data: {
   })
 
   revalidatePath('/integrations')
-  revalidatePath('/services/publish')
+  revalidatePath('/ai-agents/brain')
   return { success: true, workspace, tenant: workspace }
 }
 
@@ -430,8 +430,7 @@ export async function saveTenantContextDraft(tenantId: string, draft: TenantCont
 
   revalidatePath('/integrations')
   revalidatePath(`/integrations`)
-  revalidatePath('/services/publish')
-  revalidatePath('/services/publish')
+  revalidatePath('/ai-agents/brain')
   revalidatePath('/services')
   return { success: true }
 }
@@ -479,8 +478,7 @@ export async function importServicesCatalogToTenant(
 
     revalidatePath('/integrations')
     revalidatePath(`/integrations`)
-    revalidatePath('/services/publish')
-    revalidatePath('/services/publish')
+    revalidatePath('/ai-agents/brain')
     revalidatePath('/services')
 
     return { success: true, typeSort, importedCount: typeSort.length, format }
@@ -546,8 +544,7 @@ export async function publishTenantContext(tenantId: string) {
 
   revalidatePath('/integrations')
   revalidatePath(`/integrations`)
-  revalidatePath('/services/publish')
-  revalidatePath('/services/publish')
+  revalidatePath('/ai-agents/brain')
   revalidatePath('/services')
   return { success: true, contextVersion: version, compactTokenEstimate }
 }
@@ -673,8 +670,7 @@ export async function updatePublishModules(
 
   revalidatePath('/integrations')
   revalidatePath(`/integrations`)
-  revalidatePath('/services/publish')
-  revalidatePath('/services/publish')
+  revalidatePath('/ai-agents/brain')
   revalidatePath('/services')
   return { success: true, modules: normalized }
 }

@@ -2,7 +2,6 @@
 
 import Link from 'next/link'
 import { useState, type ReactNode } from 'react'
-import { FileUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import Riffle from '@/components/ui/hairline-riffle'
 import { PageViewport } from '@/components/ReusableComponent/PageViewport'
@@ -38,8 +37,7 @@ type Props = {
 const MENU_ACCENT = '#a76ef6'
 
 type Item = { title: string; description: string; href: string; status: string | null; logo: ReactNode }
-/** `counted: false` for a folder with nothing to connect (Imports): no "0 of 1 connected". */
-type Folder = { key: string; label: string; hint: string; items: Item[]; note?: ReactNode; counted?: boolean }
+type Folder = { key: string; label: string; hint: string; items: Item[]; note?: ReactNode }
 
 function introKind(kind: string): string {
   const normalized = normalizePartnerKind(kind)
@@ -48,7 +46,7 @@ function introKind(kind: string): string {
 
 /**
  * /integrations: the same folder tray as /lead, /social and /services. One folder per group
- * (Channels, Lead sources, Imports, Partner apps, and Platform for owners); a folder opens its
+ * (Channels, Lead sources, Partner apps, and Platform for owners); a folder opens its
  * list, each row going to that integration's page. The partner assistant lives in Messages.
  */
 export function IntegrationsFolders({
@@ -100,15 +98,6 @@ export function IntegrationsFolders({
           status: leadApps?.[kind] ? 'Connected' : null,
           logo: <PartnerLogo kind={kind} />,
         })),
-      ],
-    },
-    {
-      key: 'imports',
-      label: 'Imports',
-      hint: 'leads in from a file or another app',
-      counted: false,
-      items: [
-        { title: 'Lead apps', description: 'Import from CSV, Sellbird, Drive, n8n, Twenty, listmonk and Mautic. Export is on the lead list', href: '/lead/apps', status: null, logo: <FileUp className="text-violet-500" aria-hidden /> },
       ],
     },
     {
@@ -178,10 +167,8 @@ export function IntegrationsFolders({
             <p className="text-muted-foreground -mt-2 min-h-5 text-center text-sm" aria-hidden="true">
               {pulledFolder ? (
                 <>
-                  <span className="text-foreground font-medium">{pulledFolder.label}</span> · {pulledFolder.hint}
-                  {pulledFolder.counted === false
-                    ? ''
-                    : ` · ${connectedCount(pulledFolder)} of ${pulledFolder.items.length} connected`}
+                  <span className="text-foreground font-medium">{pulledFolder.label}</span> · {pulledFolder.hint} ·{' '}
+                  {connectedCount(pulledFolder)} of {pulledFolder.items.length} connected
                 </>
               ) : (
                 'Pull a folder to see what it opens'
@@ -206,15 +193,13 @@ export function IntegrationsFolders({
                       aria-hidden="true"
                       className={cn(
                         'size-1.5 rounded-full',
-                        folder.counted === false || connectedCount(folder) > 0 ? 'bg-emerald-500' : 'bg-muted-foreground/40',
+                        connectedCount(folder) > 0 ? 'bg-emerald-500' : 'bg-muted-foreground/40',
                       )}
                     />
                     {folder.label}
-                    {folder.counted === false ? null : (
-                      <span className="text-muted-foreground text-xs tabular-nums">
-                        {connectedCount(folder)}/{folder.items.length}
-                      </span>
-                    )}
+                    <span className="text-muted-foreground text-xs tabular-nums">
+                      {connectedCount(folder)}/{folder.items.length}
+                    </span>
                   </button>
                 </li>
               ))}

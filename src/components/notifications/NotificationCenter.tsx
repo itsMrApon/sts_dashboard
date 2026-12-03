@@ -5,7 +5,9 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState, useTransition, type ReactNode } from 'react'
 import { formatDistanceToNow } from 'date-fns'
 import {
+  AlarmClock,
   BadgeDollarSign,
+  BrainCircuit,
   CalendarClock,
   ChevronRight,
   ClipboardList,
@@ -40,24 +42,28 @@ const ICONS: Record<NotificationIcon, LucideIcon> = {
   draft: PenLine,
   review: Star,
   question: MessageCircleQuestion,
+  memory: BrainCircuit,
   website: Globe2,
   live: Radio,
   calendar: CalendarClock,
   sale: BadgeDollarSign,
   lead: UserPlus,
   form: ClipboardList,
+  schedule: AlarmClock,
 }
 
 const ICON_TONE: Record<NotificationIcon, string> = {
   draft: 'bg-violet-500/15 text-violet-300',
   review: 'bg-amber-500/15 text-amber-300',
   question: 'bg-sky-500/15 text-sky-300',
+  memory: 'bg-violet-500/15 text-violet-300',
   website: 'bg-orange-500/15 text-orange-300',
   live: 'bg-red-500/20 text-red-300',
   calendar: 'bg-sky-500/15 text-sky-300',
   sale: 'bg-emerald-500/15 text-emerald-300',
   lead: 'bg-violet-500/15 text-violet-300',
   form: 'bg-teal-500/15 text-teal-300',
+  schedule: 'bg-violet-500/15 text-violet-300',
 }
 
 function readSeen(): number {
@@ -162,7 +168,7 @@ export function NotificationCenter({ logo, subscribed }: { logo: ReactNode; subs
 
   const go = (item: CreatorNotification) => {
     setOpen(false)
-    if (item.opensMessages) openMessages()
+    if (item.opensMessages) openMessages(item.threadId)
     else if (item.href) router.push(item.href)
   }
 

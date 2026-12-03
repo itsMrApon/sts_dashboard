@@ -68,8 +68,7 @@ export async function createPublishProfileQuick(data: {
 
     revalidatePath('/services')
     revalidatePath('/integrations')
-    revalidatePath('/services/publish')
-    revalidatePath('/services/publish')
+    revalidatePath('/ai-agents/brain')
     return { ok: true, data: { id: business.id } }
   } catch (error) {
     console.error('createPublishProfileQuick error', error)
@@ -590,8 +589,7 @@ export async function deletePublishProfile(publishProfileId: string): Promise<Ac
 
     revalidatePath('/services')
     revalidatePath('/integrations')
-    revalidatePath('/services/publish')
-    revalidatePath('/services/publish')
+    revalidatePath('/ai-agents/brain')
     return { ok: true }
   } catch (error) {
     console.error('deletePublishProfile error', error)

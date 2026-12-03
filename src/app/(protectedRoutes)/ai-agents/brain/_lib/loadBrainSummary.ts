@@ -2,6 +2,7 @@ import 'server-only'
 import { listAssistants } from '@/actions/assistants'
 import { liveSessionsForSite, loadBusinessOffers, loadUpcomingLiveSessions } from '@/lib/business/businessOffers'
 import { siteContentFromLegacy } from '@/lib/business/siteContent'
+import { MEMORY_AREAS, type MemoryArea } from '@/lib/brain/memory/memoryTypes'
 import { prismaClient } from '@/lib/prismaClient'
 import { getBusinessServices } from '@/lib/services/serviceConfig'
 import { loadServicesContext } from '../../../services/_lib/servicesContext'
@@ -19,23 +20,21 @@ export type BrainSummary = {
   publishedAt: string | null
   assistants: BrainAssistant[]
   feeds: BrainFeeds
-  menu: { items: number; offers: number; services: number }
-  docs: { count: number; names: string[] }
+  menu: { items: number }
+  docs: { count: number }
   links: { platforms: string[] }
-  live: { enabled: boolean; upcoming: number; shown: number; next: { title: string; startsAt: string } | null }
-  contact: { phone: string; email: string; hours: string; ready: boolean }
-  reviews: {
-    approved: number
-    waiting: number
-    average: number | null
-    latest: { name: string | null; rating: number | null; text: string } | null
-  }
+  live: { enabled: boolean; shown: number }
+  contact: { ready: boolean }
+  reviews: { approved: number; average: number | null }
+  memory: { kept: number; waiting: number; latest: string | null; byArea: Record<MemoryArea, { kept: number; waiting: number }> }
+  finance: { keyDates: number; priced: number }
+  ops: { hours: string }
 }
 
 /** Loads the business brain's parts for the signed-in creator (redirects like every /services page). */
 export async function loadBrainSummary(): Promise<BrainSummary> {
   const { business, user } = await loadServicesContext()
-  const [workspace, offers, liveSessions, assistants, services, reviewRows] = await Promise.all([
+  const [workspace, offers, liveSessions, assistants, services, reviewRows, memoryCounts, latestMemory] = await Promise.all([
     prismaClient.workspace.findUnique({
       where: { id: business.workspaceId },
       select: {
@@ -52,12 +51,22 @@ export async function loadBrainSummary(): Promise<BrainSummary> {
     listAssistants(),
     getBusinessServices(business.workspaceId),
     prismaClient.review.findMany({
-      where: { userId: user.id, status: { in: ['APPROVED', 'SUBMITTED'] } },
-      orderBy: [{ submittedAt: { sort: 'desc', nulls: 'last' } }],
-      select: { status: true, rating: true, text: true, customerName: true },
+      where: { userId: user.id, status: 'APPROVED' },
+      select: { rating: true },
       take: 300,
     }),
+    prismaClient.brainMemory.groupBy({ by: ['status', 'area'], where: { userId: user.id, status: { in: ['APPROVED', 'SUGGESTED'] } }, _count: true }),
+    prismaClient.brainMemory.findFirst({
+      where: { userId: user.id, status: 'APPROVED' },
+      orderBy: { approvedAt: { sort: 'desc', nulls: 'last' } },
+      select: { title: true },
+    }),
   ])
+  const memoryCount = (status: string, area?: string) =>
+    memoryCounts.filter((row) => row.status === status && (!area || row.area === area)).reduce((sum, row) => sum + row._count, 0)
+  const byArea = Object.fromEntries(
+    MEMORY_AREAS.map((area) => [area, { kept: memoryCount('APPROVED', area), waiting: memoryCount('SUGGESTED', area) }]),
+  ) as Record<MemoryArea, { kept: number; waiting: number }>
 
   const site = siteContentFromLegacy({
     businessName: business.name,
@@ -69,11 +78,7 @@ export async function loadBrainSummary(): Promise<BrainSummary> {
 
   const activeServices = site.services.filter((service) => service.active).length
   const shownLive = liveSessionsForSite(liveSessions, site.live)
-  const nextLive = shownLive[0] ?? liveSessions[0] ?? null
-
-  const approved = reviewRows.filter((row) => row.status === 'APPROVED')
-  const rated = approved.map((row) => row.rating).filter((rating): rating is number => typeof rating === 'number')
-  const latest = approved.find((row) => row.text?.trim()) ?? null
+  const rated = reviewRows.map((row) => row.rating).filter((rating): rating is number => typeof rating === 'number')
   const status = workspace?.contextStatus
   const footer = site.footer
 
@@ -88,27 +93,17 @@ export async function loadBrainSummary(): Promise<BrainSummary> {
       form: services.form.enabled && Boolean(services.form.agent),
       tour: Boolean(services.tour.agent),
     },
-    menu: { items: offers.length + activeServices, offers: offers.length, services: activeServices },
-    docs: { count: site.docs.length, names: site.docs.map((doc) => doc.name).filter(Boolean).slice(0, 3) },
+    menu: { items: offers.length + activeServices },
+    docs: { count: site.docs.length },
     links: { platforms: site.social.accounts.map((account) => account.platform) },
-    live: {
-      enabled: site.live.enabled,
-      upcoming: liveSessions.length,
-      shown: shownLive.length,
-      next: nextLive ? { title: nextLive.title, startsAt: nextLive.startsAt } : null,
-    },
-    contact: {
-      phone: footer.phone,
-      email: footer.email,
-      hours: footer.hours,
-      ready: Boolean(footer.phone || footer.email),
-    },
+    live: { enabled: site.live.enabled, shown: shownLive.length },
+    contact: { ready: Boolean(footer.phone || footer.email) },
     reviews: {
-      approved: approved.length,
-      waiting: reviewRows.length - approved.length,
+      approved: reviewRows.length,
       average: rated.length ? Math.round((rated.reduce((sum, rating) => sum + rating, 0) / rated.length) * 10) / 10 : null,
-      // Text stays exactly as the customer wrote it (Bangla included).
-      latest: latest ? { name: latest.customerName, rating: latest.rating, text: latest.text ?? '' } : null,
     },
+    memory: { kept: memoryCount('APPROVED'), waiting: memoryCount('SUGGESTED'), latest: latestMemory?.title ?? null, byArea },
+    finance: { keyDates: site.keyDates.length, priced: site.services.filter((service) => service.active && service.price.trim()).length },
+    ops: { hours: footer.hours },
   }
 }

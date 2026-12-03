@@ -419,7 +419,8 @@ const ProjectWorkflowTree = React.forwardRef<HTMLDivElement, ProjectWorkflowTree
         ref={ref}
         role="region"
         aria-label={ariaLabel}
-        className={cn('relative h-full min-h-[420px] w-full overflow-hidden antialiased select-none', className)}
+        // Phones get the stacked list, which grows with its cards; only the canvas is clipped to the box.
+        className={cn('relative w-full antialiased select-none md:h-full md:min-h-[420px] md:overflow-hidden', className)}
       >
         {showGrid && (
           <div

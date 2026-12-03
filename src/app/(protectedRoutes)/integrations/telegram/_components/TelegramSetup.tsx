@@ -1,12 +1,11 @@
 'use client'
 
 import { useEffect, useState, useTransition } from 'react'
-import Link from 'next/link'
+import { Bell, Bot, MessagesSquare } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { guardAction } from '@/lib/clientActionErrors'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
+import type { FeatureCard } from '@/components/ui/dev-tool-landing-page'
 import {
   connectTelegramBot,
   disconnectTelegram,
@@ -15,7 +14,8 @@ import {
   setTelegramEnabled,
   type TelegramSetupView,
 } from '@/actions/telegram'
-import { TelegramLogo } from '../../_components/PartnerLogos'
+import { CARD_GLOW, CardBody, CardHint, CardWarning, ChannelLanding } from '../../_components/ChannelLanding'
+import { landingButton, landingFieldClass } from '../../_components/IntegrationLanding'
 
 type Props = { initialSetup: TelegramSetupView | null; publicAppUrl: boolean }
 
@@ -25,26 +25,7 @@ const ALERTS: { title: string; body: string }[] = [
   { title: 'Ready to buy', body: 'The AI showed a buyer the order button.' },
 ]
 
-function Step({ number, title, done, children }: { number: number; title: string; done?: boolean; children: React.ReactNode }) {
-  return (
-    <section className="rounded-xl border bg-card p-5">
-      <div className="mb-3 flex items-center gap-3">
-        <span
-          className={
-            done
-              ? 'grid size-7 place-items-center rounded-full bg-primary text-sm font-medium text-primary-foreground'
-              : 'grid size-7 place-items-center rounded-full border text-sm font-medium'
-          }
-        >
-          {done ? '✓' : number}
-        </span>
-        <h2 className="font-medium">{title}</h2>
-      </div>
-      <div className="space-y-3 pl-10 text-sm">{children}</div>
-    </section>
-  )
-}
-
+/** Integrations → Telegram: your own bot, the chat its alerts go to, and what they say. */
 export function TelegramSetup({ initialSetup, publicAppUrl }: Props) {
   const [setup, setSetup] = useState(initialSetup)
   const [token, setToken] = useState('')
@@ -117,148 +98,152 @@ export function TelegramSetup({ initialSetup, publicAppUrl }: Props) {
       }),
     )
 
-  return (
-    <div className="mx-auto max-w-2xl space-y-5 pb-10">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Link href="/integrations" className="hover:text-foreground">
-          Integrations
-        </Link>
-        <span>/</span>
-        <span className="text-foreground">Telegram</span>
-      </div>
-
-      <header className="flex items-start gap-4">
-        <div className="size-12 shrink-0 *:size-12">
-          <TelegramLogo />
-        </div>
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold">Telegram</h1>
-          <p className="text-muted-foreground">
-            Buyer chats show up in Telegram, on your phone or in a team group. Reply to an alert and your answer goes
-            straight into the buyer&apos;s chat. It&apos;s free: you use your own bot.
-          </p>
-        </div>
-      </header>
-
-      {!publicAppUrl ? (
-        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          Telegram can only reach this app on a public https address. Set NEXT_PUBLIC_APP_URL to your live address
-          to connect a bot.
-        </p>
-      ) : null}
-
-      <Step number={1} title="Make a bot" done={Boolean(setup)}>
-        {setup ? (
-          <p>
-            Using <span className="font-medium">@{setup.botUsername}</span>.
-          </p>
-        ) : (
-          <>
-            <p className="text-muted-foreground">
-              Open{' '}
-              <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-                @BotFather
-              </a>{' '}
-              in Telegram, send <code className="rounded bg-muted px-1">/newbot</code>, pick a name, and paste the token
-              it sends you here.
-            </p>
+  const features: FeatureCard[] = [
+    {
+      id: 'bot',
+      title: 'Your bot',
+      description: setup
+        ? 'Your own Telegram bot sends the alerts. Replies you send it go into the buyer’s chat.'
+        : 'Open @BotFather in Telegram, send /newbot, pick a name, and paste the token it sends you here.',
+      icon: Bot,
+      accent: 'text-emerald-400',
+      glow: CARD_GLOW.emerald,
+      proof: {
+        label: 'BotFather',
+        lines: [
+          { text: '/newbot', dim: false },
+          { text: 'token: 123456789:AA…', dim: true },
+          { text: setup ? `bot: @${setup.botUsername}` : 'bot: none yet', dim: true },
+        ],
+      },
+      extra: (
+        <CardBody>
+          {!publicAppUrl ? (
+            <CardWarning>
+              Telegram can only reach this app on a public https address. Set NEXT_PUBLIC_APP_URL to your live address to connect a bot.
+            </CardWarning>
+          ) : null}
+          {setup ? (
+            <>
+              <p>
+                Using <span className="font-medium text-zinc-100">@{setup.botUsername}</span>.
+              </p>
+              <button type="button" className={landingButton.danger} onClick={disconnect} disabled={pending}>
+                Disconnect @{setup.botUsername}
+              </button>
+            </>
+          ) : (
             <form
-              className="flex flex-col gap-2 sm:flex-row"
+              className="flex max-w-md flex-col gap-2 sm:flex-row"
               onSubmit={(event) => {
                 event.preventDefault()
                 connect()
               }}
             >
-              <Input
+              <input
                 type="password"
                 autoComplete="off"
                 placeholder="123456789:AA..."
                 value={token}
                 onChange={(event) => setToken(event.target.value)}
                 aria-label="Bot token"
-                className="flex-1"
+                className={landingFieldClass}
               />
-              <Button type="submit" disabled={pending || !token.trim() || !publicAppUrl}>
+              <button type="submit" className={`${landingButton.primary} shrink-0`} disabled={pending || !token.trim() || !publicAppUrl}>
                 {pending ? 'Connecting…' : 'Connect'}
-              </Button>
+              </button>
             </form>
-          </>
-        )}
-      </Step>
-
-      <Step number={2} title="Pick where alerts go" done={linked}>
-        {!setup ? (
-          <p className="text-muted-foreground">Connect your bot first.</p>
-        ) : linked ? (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p>
-              Alerts go to <span className="font-medium">{setup.chatTitle}</span>.
-            </p>
-            <Button variant="outline" size="sm" onClick={() => setChangingChat(true)}>
-              Change chat
-            </Button>
-          </div>
-        ) : (
-          <>
-            <p className="text-muted-foreground">
-              Add the bot to your team group, or use a private chat with it. Telegram will ask you to confirm, then this
-              page updates by itself.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button asChild>
-                <a href={setup.groupLinkUrl} target="_blank" rel="noreferrer">
+          )}
+        </CardBody>
+      ),
+    },
+    {
+      id: 'chat',
+      title: 'Where alerts go',
+      description: linked
+        ? 'Alerts go to this chat. Add the bot to another group any time.'
+        : 'Add the bot to your team group, or use a private chat with it. Telegram asks you to confirm, then this page updates by itself.',
+      icon: MessagesSquare,
+      accent: 'text-amber-400',
+      glow: CARD_GLOW.amber,
+      proof: {
+        label: 'Alerts to',
+        lines: [
+          { text: linked && setup?.chatTitle ? setup.chatTitle : setup ? 'waiting for Telegram…' : 'connect your bot first', dim: !linked },
+          { text: 'group or private chat', dim: true },
+          { text: 'updates by itself', dim: true },
+        ],
+      },
+      extra: (
+        <CardBody>
+          {!setup ? (
+            <CardHint>Connect your bot first.</CardHint>
+          ) : linked ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <p>
+                Alerts go to <span className="font-medium text-zinc-100">{setup.chatTitle}</span>.
+              </p>
+              <button type="button" className={landingButton.secondary} onClick={() => setChangingChat(true)}>
+                Change chat
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-2">
+                <a href={setup.groupLinkUrl} target="_blank" rel="noreferrer" className={landingButton.light}>
                   Add to a group
                 </a>
-              </Button>
-              <Button asChild variant="outline">
-                <a href={setup.privateLinkUrl} target="_blank" rel="noreferrer">
+                <a href={setup.privateLinkUrl} target="_blank" rel="noreferrer" className={landingButton.secondary}>
                   Use a private chat
                 </a>
-              </Button>
-              {changingChat ? (
-                <Button variant="ghost" onClick={() => setChangingChat(false)}>
-                  Cancel
-                </Button>
-              ) : null}
+                {changingChat ? (
+                  <button type="button" className={landingButton.secondary} onClick={() => setChangingChat(false)}>
+                    Cancel
+                  </button>
+                ) : null}
+              </div>
+              <CardHint>Waiting for Telegram…</CardHint>
+            </>
+          )}
+        </CardBody>
+      ),
+    },
+    {
+      id: 'alerts',
+      title: 'What you’ll get',
+      description:
+        'Reply to an alert (swipe it, or tap Reply) to answer the buyer. The AI waits while you talk; hand the chat back to the AI from the project’s buyers page.',
+      icon: Bell,
+      accent: 'text-rose-400',
+      glow: CARD_GLOW.rose,
+      proof: {
+        label: 'Alerts',
+        lines: ALERTS.map((alert, index) => ({ text: alert.title, dim: index > 0 })),
+      },
+      extra: (
+        <CardBody>
+          <ul className="max-w-md space-y-1.5">
+            {ALERTS.map((alert) => (
+              <li key={alert.title}>
+                <span className="font-medium text-zinc-100">{alert.title}.</span> <span className="text-zinc-400">{alert.body}</span>
+              </li>
+            ))}
+          </ul>
+          {setup && linked ? (
+            <div className="flex flex-wrap items-center gap-4 pt-1">
+              <label className="flex items-center gap-2">
+                <Switch checked={setup.enabled} onCheckedChange={toggle} disabled={pending} aria-label="Send alerts" />
+                <span>{setup.enabled ? 'Alerts on' : 'Alerts off'}</span>
+              </label>
+              <button type="button" className={landingButton.light} onClick={test} disabled={pending || !setup.enabled}>
+                Send a test
+              </button>
             </div>
-            <p className="text-xs text-muted-foreground">Waiting for Telegram…</p>
-          </>
-        )}
-      </Step>
+          ) : null}
+        </CardBody>
+      ),
+    },
+  ]
 
-      <Step number={3} title="What you'll get" done={linked}>
-        <ul className="space-y-2">
-          {ALERTS.map((alert) => (
-            <li key={alert.title}>
-              <span className="font-medium">{alert.title}.</span>{' '}
-              <span className="text-muted-foreground">{alert.body}</span>
-            </li>
-          ))}
-        </ul>
-        <p className="text-muted-foreground">
-          Reply to an alert (swipe it, or tap Reply) to answer the buyer. The AI waits while you talk; hand the chat back
-          to the AI from the project&apos;s buyers page.
-        </p>
-        {setup && linked ? (
-          <div className="flex flex-wrap items-center gap-4 border-t pt-4">
-            <label className="flex items-center gap-2">
-              <Switch checked={setup.enabled} onCheckedChange={toggle} disabled={pending} aria-label="Send alerts" />
-              <span>{setup.enabled ? 'Alerts on' : 'Alerts off'}</span>
-            </label>
-            <Button variant="outline" size="sm" onClick={test} disabled={pending || !setup.enabled}>
-              Send a test
-            </Button>
-          </div>
-        ) : null}
-      </Step>
-
-      {setup ? (
-        <div className="flex justify-end">
-          <Button variant="ghost" size="sm" className="text-destructive" onClick={disconnect} disabled={pending}>
-            Disconnect @{setup.botUsername}
-          </Button>
-        </div>
-      ) : null}
-    </div>
-  )
+  return <ChannelLanding kind="telegram" connected={linked} features={features} />
 }

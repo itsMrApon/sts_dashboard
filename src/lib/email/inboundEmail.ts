@@ -268,7 +268,7 @@ export async function answerDueEmail(conversationId: string, now = new Date()) {
   const lastEmail = waiting.find((m) => m.role === 'user' && m.via === 'email')
   if (!lastEmail || waiting[0]?.role !== 'user') return false
 
-  const setup = await projectChatSetup(chat.offer, chat.roomName)
+  const setup = await projectChatSetup(chat.offer, chat.roomName, chat.contactId)
   const result = await generateRoomChatReply({
     roomName: chat.roomName,
     message: '',

@@ -14,5 +14,7 @@ export const JOB_EVENTS = {
   mapsBatchCreator: 'sts/maps-batch.creator',
   leadIntelRunAll: 'sts/lead-intel.run-all',
   questionsCreator: 'sts/questions.creator',
+  memoryCreator: 'sts/memory.creator',
+  aiScheduleRun: 'sts/ai-schedule.run',
   ping: 'sts/jobs.ping',
 } as const

@@ -2,39 +2,21 @@
 
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
+import { AudioLines, KeyRound, PhoneCall } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { guardAction } from '@/lib/clientActionErrors'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import type { FeatureCard } from '@/components/ui/dev-tool-landing-page'
 import { connectPhoneLine, disconnectPhoneLine, listPhoneNumbers, type PhoneSetupStatus } from '@/actions/phone'
 import type { TwilioNumber } from '@/lib/phone/twilioApi'
-import { PartnerLogo } from '../../_components/PartnerLogos'
+import { CARD_GLOW, CardBody, CardHint, CardWarning, ChannelLanding } from '../../_components/ChannelLanding'
+import { LandingField, landingButton, landingFieldClass } from '../../_components/IntegrationLanding'
 
 type Props = { initialStatus: PhoneSetupStatus }
 
 const TWILIO_CONSOLE = 'https://console.twilio.com'
 const TWILIO_BUY_NUMBER = 'https://console.twilio.com/us1/develop/phone-numbers/manage/search'
 
-function Step({ number, title, done, children }: { number: number; title: string; done?: boolean; children: React.ReactNode }) {
-  return (
-    <section className="rounded-xl border bg-card p-5">
-      <div className="mb-3 flex items-center gap-3">
-        <span
-          className={
-            done
-              ? 'grid size-7 place-items-center rounded-full bg-primary text-sm font-medium text-primary-foreground'
-              : 'grid size-7 place-items-center rounded-full border text-sm font-medium'
-          }
-        >
-          {done ? '✓' : number}
-        </span>
-        <h2 className="font-medium">{title}</h2>
-      </div>
-      <div className="space-y-3 pl-10 text-sm">{children}</div>
-    </section>
-  )
-}
-
+/** Integrations → Phone: your own Twilio number, answered by your Voice AI. */
 export function PhoneSetup({ initialStatus }: Props) {
   const [status, setStatus] = useState(initialStatus)
   const [accountSid, setAccountSid] = useState('')
@@ -86,159 +68,186 @@ export function PhoneSetup({ initialStatus }: Props) {
       }),
     )
 
-  return (
-    <div className="mx-auto max-w-2xl space-y-5 pb-10">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Link href="/integrations" className="hover:text-foreground">
-          Integrations
-        </Link>
-        <span>/</span>
-        <span className="text-foreground">Phone</span>
-      </div>
-
-      <header className="flex items-start gap-4">
-        <div className="size-12 shrink-0 *:size-12">
-          <PartnerLogo kind="twilio" />
-        </div>
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold">Phone</h1>
-          <p className="text-muted-foreground">
-            Your Voice AI answers calls to your own Twilio number, with the same assistant, voice and knowledge as on
-            your website. Twilio bills the call minutes to your account.
-          </p>
-        </div>
-      </header>
-
-      {!status.sipReady ? (
-        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          Phone calls aren&apos;t switched on for this app yet. The admin needs to set LIVEKIT_SIP_URI (LiveKit →
-          Settings → SIP URI).
-        </p>
-      ) : null}
-
-      {line ? (
-        <Step number={1} title="Your number is live" done>
-          <p className="text-2xl font-semibold tracking-wide">{line.phoneNumber}</p>
-          {line.voiceReady ? (
-            <p className="text-muted-foreground">Call it from your phone to hear your assistant pick up.</p>
+  const features: FeatureCard[] = [
+    {
+      id: 'twilio',
+      title: 'Twilio account',
+      description: line
+        ? 'Your Twilio account is connected. Twilio bills the call minutes to it.'
+        : 'Copy the Account SID and Auth Token from the home page of the Twilio console, then find your numbers.',
+      icon: KeyRound,
+      accent: 'text-emerald-400',
+      glow: CARD_GLOW.emerald,
+      proof: {
+        label: 'Twilio console',
+        lines: [
+          { text: 'Account SID: AC…', dim: false },
+          { text: 'Auth Token: ••••••••', dim: true },
+          { text: line ? 'mode: connected' : 'mode: none until pasted', dim: true },
+        ],
+      },
+      extra: (
+        <CardBody>
+          {!status.sipReady ? (
+            <CardWarning>
+              Phone calls aren&apos;t switched on for this app yet. The admin needs to set LIVEKIT_SIP_URI (LiveKit → Settings → SIP URI).
+            </CardWarning>
+          ) : null}
+          {line ? (
+            <CardHint>Your keys are stored on this line. Disconnect it to use another account.</CardHint>
           ) : (
-            <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3">
-              Calls can&apos;t be answered yet: your voice engine is missing a key.{' '}
-              <Link href="/ai-agents/config" className="font-medium underline">
-                Add it in AI Agents → Config
-              </Link>
-              .
-            </p>
-          )}
-          <p className="text-muted-foreground">
-            The assistant and its style come from{' '}
-            <Link href="/services/speak" className="font-medium text-primary underline">
-              Services → Voice AI
-            </Link>
-            . Each call&apos;s transcript is saved with your other voice calls.
-          </p>
-          <div className="flex justify-end border-t pt-4">
-            <Button variant="ghost" size="sm" className="text-destructive" onClick={disconnect} disabled={pending}>
-              Disconnect {line.phoneNumber}
-            </Button>
-          </div>
-        </Step>
-      ) : (
-        <>
-          <Step number={1} title="Sign in to Twilio" done={Boolean(numbers)}>
-            <p className="text-muted-foreground">
-              Copy the Account SID and Auth Token from the home page of the{' '}
-              <a href={TWILIO_CONSOLE} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-                Twilio console
-              </a>
-              .
-            </p>
             <form
-              className="space-y-2"
+              className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault()
                 findNumbers()
               }}
             >
-              <Input
-                placeholder="Account SID (AC…)"
-                autoComplete="off"
-                value={accountSid}
-                onChange={(event) => setAccountSid(event.target.value)}
-                aria-label="Twilio Account SID"
-              />
-              <Input
-                type="password"
-                placeholder="Auth Token"
-                autoComplete="off"
-                value={authToken}
-                onChange={(event) => setAuthToken(event.target.value)}
-                aria-label="Twilio Auth Token"
-              />
-              <div className="flex justify-end">
-                <Button type="submit" variant="outline" disabled={pending || !accountSid.trim() || !authToken.trim()}>
+              <LandingField label="Account SID" htmlFor="twilio-sid">
+                <input
+                  id="twilio-sid"
+                  placeholder="AC…"
+                  autoComplete="off"
+                  value={accountSid}
+                  onChange={(event) => setAccountSid(event.target.value)}
+                  className={landingFieldClass}
+                />
+              </LandingField>
+              <LandingField label="Auth Token" htmlFor="twilio-token">
+                <input
+                  id="twilio-token"
+                  type="password"
+                  autoComplete="off"
+                  value={authToken}
+                  onChange={(event) => setAuthToken(event.target.value)}
+                  className={landingFieldClass}
+                />
+              </LandingField>
+              <div className="flex flex-wrap items-center gap-3">
+                <button type="submit" className={landingButton.primary} disabled={pending || !accountSid.trim() || !authToken.trim()}>
                   {pending && !numbers ? 'Looking…' : 'Find my numbers'}
-                </Button>
+                </button>
+                <a href={TWILIO_CONSOLE} target="_blank" rel="noreferrer" className="text-xs text-zinc-400 underline hover:text-zinc-200">
+                  Open the Twilio console
+                </a>
               </div>
             </form>
-          </Step>
+          )}
+        </CardBody>
+      ),
+    },
+    {
+      id: 'number',
+      title: line ? 'Your number is live' : 'Your number',
+      description: line
+        ? line.voiceReady
+          ? 'Call it from your phone to hear your assistant pick up.'
+          : 'Calls reach this number, but your voice engine is missing a key, so they can’t be answered yet.'
+        : 'Pick the number your Voice AI answers. While connected, calls to it go to your AI instead of its current Twilio call settings.',
+      icon: PhoneCall,
+      accent: 'text-amber-400',
+      glow: CARD_GLOW.amber,
+      proof: {
+        label: 'Line',
+        lines: [
+          { text: line ? line.phoneNumber : 'number: not picked', dim: !line },
+          { text: 'Twilio → SIP → Voice AI', dim: true },
+          { text: line ? (line.voiceReady ? 'answering: yes' : 'answering: needs a key') : 'answering: no', dim: true },
+        ],
+      },
+      extra: (
+        <CardBody>
+          {line ? (
+            <>
+              <p className="text-2xl font-semibold tracking-wide text-zinc-100">{line.phoneNumber}</p>
+              {line.voiceReady ? null : (
+                <CardWarning>
+                  Add the missing key in{' '}
+                  <Link href="/ai-agents/config" className="font-medium underline">
+                    AI Agents → Config
+                  </Link>
+                  .
+                </CardWarning>
+              )}
+              <button type="button" className={landingButton.danger} onClick={disconnect} disabled={pending}>
+                Disconnect {line.phoneNumber}
+              </button>
+            </>
+          ) : !numbers ? (
+            <CardHint>Your Twilio numbers show up here after Find my numbers.</CardHint>
+          ) : numbers.length === 0 ? (
+            <CardHint>
+              This account has no numbers yet.{' '}
+              <a href={TWILIO_BUY_NUMBER} target="_blank" rel="noreferrer" className="text-zinc-200 underline">
+                Buy one in Twilio
+              </a>
+              , then press Find my numbers again.
+            </CardHint>
+          ) : (
+            <>
+              <div role="radiogroup" aria-label="Twilio numbers" className="max-w-md space-y-2">
+                {numbers.map((number) => {
+                  const busy = Boolean(number.trunkSid)
+                  return (
+                    <label
+                      key={number.sid}
+                      className={
+                        busy
+                          ? 'flex cursor-not-allowed items-center gap-3 rounded-lg bg-[#0d0d0f] p-3 opacity-50'
+                          : 'flex cursor-pointer items-center gap-3 rounded-lg bg-[#0d0d0f] p-3 ring-zinc-500 has-[:checked]:ring-1'
+                      }
+                    >
+                      <input
+                        type="radio"
+                        name="twilio-number"
+                        value={number.sid}
+                        checked={numberSid === number.sid}
+                        disabled={busy}
+                        onChange={() => setNumberSid(number.sid)}
+                        className="accent-zinc-100"
+                      />
+                      <span className="font-medium text-zinc-100">{number.phoneNumber}</span>
+                      <span className="truncate text-zinc-500">
+                        {busy ? 'Already on a SIP trunk' : number.friendlyName !== number.phoneNumber ? number.friendlyName : ''}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+              <button type="button" className={landingButton.primary} onClick={connect} disabled={pending || !numberSid || !status.sipReady}>
+                {pending ? 'Connecting…' : 'Connect this number'}
+              </button>
+              <CardHint>Disconnect any time to put the number back.</CardHint>
+            </>
+          )}
+        </CardBody>
+      ),
+    },
+    {
+      id: 'voice',
+      title: 'Who answers',
+      description:
+        'The same assistant, voice and knowledge as on your website. Each call’s transcript is saved with your other voice calls.',
+      icon: AudioLines,
+      accent: 'text-rose-400',
+      glow: CARD_GLOW.rose,
+      proof: {
+        label: 'Voice AI',
+        lines: [
+          { text: 'Services → Voice AI', dim: false },
+          { text: 'assistant, voice, knowledge', dim: true },
+          { text: 'transcripts: saved', dim: true },
+        ],
+      },
+      extra: (
+        <CardBody>
+          <Link href="/services/speak" className={`inline-flex ${landingButton.light}`}>
+            Open Voice AI
+          </Link>
+        </CardBody>
+      ),
+    },
+  ]
 
-          <Step number={2} title="Pick the number">
-            {!numbers ? (
-              <p className="text-muted-foreground">Your Twilio numbers show up here.</p>
-            ) : numbers.length === 0 ? (
-              <p className="text-muted-foreground">
-                This account has no numbers yet.{' '}
-                <a href={TWILIO_BUY_NUMBER} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-                  Buy one in Twilio
-                </a>
-                , then press Find my numbers again.
-              </p>
-            ) : (
-              <>
-                <div role="radiogroup" aria-label="Twilio numbers" className="space-y-2">
-                  {numbers.map((number) => {
-                    const busy = Boolean(number.trunkSid)
-                    return (
-                      <label
-                        key={number.sid}
-                        className={
-                          busy
-                            ? 'flex cursor-not-allowed items-center gap-3 rounded-lg border p-3 opacity-50'
-                            : 'flex cursor-pointer items-center gap-3 rounded-lg border p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/10'
-                        }
-                      >
-                        <input
-                          type="radio"
-                          name="twilio-number"
-                          value={number.sid}
-                          checked={numberSid === number.sid}
-                          disabled={busy}
-                          onChange={() => setNumberSid(number.sid)}
-                          className="accent-primary"
-                        />
-                        <span className="font-medium">{number.phoneNumber}</span>
-                        <span className="truncate text-muted-foreground">
-                          {busy ? 'Already on a SIP trunk' : number.friendlyName !== number.phoneNumber ? number.friendlyName : ''}
-                        </span>
-                      </label>
-                    )
-                  })}
-                </div>
-                <p className="text-muted-foreground">
-                  While connected, calls to this number go to your AI instead of its current Twilio call settings.
-                  Disconnect any time to put it back.
-                </p>
-                <div className="flex justify-end">
-                  <Button onClick={connect} disabled={pending || !numberSid || !status.sipReady}>
-                    {pending ? 'Connecting…' : 'Connect this number'}
-                  </Button>
-                </div>
-              </>
-            )}
-          </Step>
-        </>
-      )}
-    </div>
-  )
+  return <ChannelLanding kind="phone" connected={Boolean(line)} features={features} />
 }

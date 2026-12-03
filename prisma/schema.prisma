@@ -57,6 +57,9 @@ model User {
   agentRequests              AgentRequest[]
   agentToolGrants            AgentToolGrant[]
   messageDrafts              MessageDraft[]
+  brainMemories              BrainMemory[]
+  aiSchedules                AiSchedule[]
+  brainMemoryCursors         BrainMemoryCursor[]
   /// Platform packages: "Setup & Integrate" ($49 one-time) and "Run My Business" ($499/month).
   /// `subscription` stays the single access flag and is derived from these.
   setupPaidAt                DateTime?
@@ -1651,4 +1654,89 @@ model MessageDraft {
   conversation MessageConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([userId, updatedAt])
+}
+
+/// Brain → Memory: what the business learned by itself. Short notes the AI pulled out of chats,
+/// emails, calls, meetings and the creator's website, each pointing back to where it came from.
+/// The raw source is never copied here. Only APPROVED memories reach the assistants.
+model BrainMemory {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String    @db.Uuid
+  /// sales | support | marketing | finance | ops
+  area        String    @db.VarChar(16)
+  /// fact | policy | decision | insight | person
+  kind        String    @db.VarChar(16)
+  /// A few words, shown on chips and in lists. Language as written (Bangla kept).
+  title       String    @db.VarChar(120)
+  /// One or two sentences. Language as written (Bangla kept).
+  text        String
+  /// conversation | call | meeting | website | manual
+  sourceType  String    @db.VarChar(16)
+  sourceId    String?   @db.VarChar(100)
+  /// Where it came from, in words ("WhatsApp chat", "Call on 3 Dec", "yourdomain.com").
+  sourceLabel String?   @db.VarChar(200)
+  /// Set when the memory is about one person: their email, lower case. Chats with them read it.
+  personEmail String?   @db.VarChar(255)
+  /// SUGGESTED (waits for the creator), APPROVED or ARCHIVED.
+  status      String    @default("SUGGESTED") @db.VarChar(16)
+  /// The memory this one replaces (archived when this one is kept).
+  replacesId  String?   @db.Uuid
+  /// sha256 of the normalised text: the same note is never suggested twice.
+  fingerprint String    @db.VarChar(64)
+  approvedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fingerprint])
+  @@index([userId, status, updatedAt])
+  @@index([userId, personEmail])
+}
+
+/// How far the Memory job has read each source for one creator, so nothing is read twice.
+model BrainMemoryCursor {
+  userId       String   @db.Uuid
+  /// conversation | call | meeting | website
+  sourceType   String   @db.VarChar(16)
+  scannedUntil DateTime
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, sourceType])
+}
+
+/// A job the creator gave /ai to repeat ("every weekday at 8, tell me who is waiting"). Each run
+/// posts into its own Messages chat (and Telegram when linked). Writes still go through the agent
+/// gate: drafts wait in Messages, other changes in Notifications.
+model AiSchedule {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String    @db.Uuid
+  /// A few words for the chat and lists. Language as written (Bangla kept).
+  title       String    @db.VarChar(120)
+  /// What /ai does each time, in the creator's words, without the timing.
+  job         String
+  /// The days it runs, in the creator's time zone: 0 = Sunday … 6 = Saturday. All seven = every day.
+  days        Int[]
+  /// Local time of day in minutes (8:00 = 480). Runs start on the next 15-minute tick.
+  minuteOfDay Int
+  /// IANA zone the time is in, e.g. Asia/Dhaka.
+  timezone    String    @db.VarChar(64)
+  /// The Messages chat (MessageConversation id) each run posts into.
+  threadId    String?   @db.Uuid
+  enabled     Boolean   @default(true)
+  nextRunAt   DateTime
+  lastRunAt   DateTime?
+  /// Why the last run failed (no Gemini key…), cleared when one works.
+  lastError   String?   @db.VarChar(300)
+  runCount    Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([enabled, nextRunAt])
+  @@index([userId])
+  @@index([threadId])
 }

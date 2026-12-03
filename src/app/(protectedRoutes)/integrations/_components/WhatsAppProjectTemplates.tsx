@@ -3,18 +3,16 @@
 import { useRouter } from 'next/navigation'
 import { useEffect, useState, useTransition } from 'react'
 import { toast } from '@/lib/toast'
-import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
 import { listWhatsAppTemplatesAction } from '@/actions/messages'
 import { saveWhatsAppProjectTemplates } from '@/actions/whatsapp'
 import type { WhatsAppTemplate } from '@/lib/whatsapp/kapso'
 import { guardAction } from '@/lib/clientActionErrors'
-
-const SELECT = 'h-9 w-full rounded-md border bg-background px-3 text-sm disabled:opacity-50'
+import { LandingField, landingButton, landingFieldClass } from './IntegrationLanding'
 
 /**
  * Which approved templates go to people who sign up for a project with WhatsApp: a greeting at
  * once, and a reminder a day and an hour before. Their replies are answered by the project's AI.
+ * Sits inside the WhatsApp page's "Project sign-ups" card, which carries the title.
  */
 export function WhatsAppProjectTemplates({ greeting, reminder }: { greeting: string | null; reminder: string | null }) {
   const router = useRouter()
@@ -51,11 +49,10 @@ export function WhatsAppProjectTemplates({ greeting, reminder }: { greeting: str
   const preview = (value: string) => templates?.find((t) => `${t.name}|${t.language}` === value)?.body ?? null
 
   const field = (key: 'greeting' | 'reminder', label: string, hint: string) => (
-    <div className="grid gap-1.5">
-      <Label htmlFor={`wa-${key}`}>{label}</Label>
+    <LandingField label={label} htmlFor={`wa-${key}`}>
       <select
         id={`wa-${key}`}
-        className={SELECT}
+        className={`${landingFieldClass} disabled:opacity-50`}
         value={picked[key]}
         disabled={!templates}
         onChange={(event) => setPicked((current) => ({ ...current, [key]: event.target.value }))}
@@ -70,32 +67,25 @@ export function WhatsAppProjectTemplates({ greeting, reminder }: { greeting: str
         ))}
       </select>
       {preview(picked[key]) ? (
-        <p className="whitespace-pre-wrap rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">{preview(picked[key])}</p>
+        <p className="max-w-md rounded-md bg-[#0d0d0f] px-3 py-2 text-xs whitespace-pre-wrap text-zinc-400">{preview(picked[key])}</p>
       ) : (
-        <p className="text-xs text-muted-foreground">{hint}</p>
+        <p className="max-w-md text-xs text-zinc-500">{hint}</p>
       )}
-    </div>
+    </LandingField>
   )
 
   return (
-    <section className="space-y-4 rounded-xl border bg-card p-5">
-      <div>
-        <h2 className="font-medium">Project sign-ups</h2>
-        <p className="text-sm text-muted-foreground">
-          When someone signs up for a project with WhatsApp, they get your greeting at once. When they answer, the project&apos;s
-          AI chats with them, and you see it in Messages.
-        </p>
-      </div>
-      {loadError ? <p className="text-sm text-destructive">{loadError}</p> : null}
-      {!templates && !loadError ? <p className="text-sm text-muted-foreground">Loading your approved templates…</p> : null}
+    <div className="space-y-4">
+      {loadError ? <p className="text-sm text-rose-400">{loadError}</p> : null}
+      {!templates && !loadError ? <p className="text-xs text-zinc-500">Loading your approved templates…</p> : null}
       {templates && templates.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No approved templates yet. Create one in Kapso (or Meta&apos;s WhatsApp Manager) and wait for approval.</p>
+        <p className="max-w-md text-xs text-zinc-500">No approved templates yet. Create one in Kapso (or Meta&apos;s WhatsApp Manager) and wait for approval.</p>
       ) : null}
       {field('greeting', 'Greeting', 'Blanks are filled with their first name, then the project name.')}
       {field('reminder', 'Reminder (a day and an hour before)', 'Blanks are filled with their first name, the project, the time and the join link.')}
-      <Button size="sm" type="button" onClick={save} disabled={pending || !templates}>
+      <button type="button" className={landingButton.primary} onClick={save} disabled={pending || !templates}>
         Save
-      </Button>
-    </section>
+      </button>
+    </div>
   )
 }

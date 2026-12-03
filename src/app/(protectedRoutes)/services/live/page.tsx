@@ -1,6 +1,0 @@
-import { redirect } from 'next/navigation'
-
-/** Moved: this part of the business brain now lives under AI Agents → Brain. */
-export default function MovedLivePage() {
-  redirect('/ai-agents/brain/live')
-}

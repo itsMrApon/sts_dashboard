@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useSyncExternalStore, type ReactNode } from 'react'
 import { SetupLinks } from '@/components/integrations/SetupLinks'
+import { PlainControls } from '@/components/sakuga/SakugaScope'
 import { PageViewport } from '@/components/ReusableComponent/PageViewport'
 import {
   Component as DevToolLandingPage,
@@ -17,6 +18,8 @@ import type { IntegrationSetupLink } from '@/lib/integrations/setupLinks'
  * The look every integration page shares (partner apps and lead sources): a header, a hero with a
  * three-step walkthrough beside a copyable prompt, three cards that hold the form, and a borderless
  * "Where to get it" box. Pages pass content; this file owns the styling so they can't drift apart.
+ * The page is always dark, so it carries the `dark` theme: app controls inside a card (switches,
+ * selects) use the dark tokens in light mode too, and plain controls instead of the comic ones.
  */
 
 /** Dark, borderless text field used inside the cards. */
@@ -128,38 +131,42 @@ export function IntegrationLanding({
 }: Props) {
   return (
     <PageViewport scrollable>
-      <DevToolLandingPage
-        header={
-          <div className="flex items-center justify-between gap-3 border-b border-zinc-800/50 px-6 py-4 md:px-12">
-            <Link href={backHref} className={landingHeaderAction}>
-              {backLabel}
-            </Link>
-            <p className="text-sm font-medium text-zinc-200">{label}</p>
-            {headerAction ?? <span aria-hidden className="w-16" />}
-          </div>
-        }
-        badge={badge}
-        heroTitle={heroTitle}
-        heroDescription={heroDescription}
-        walkthroughLabel="Walkthrough"
-        explanations={explanations}
-        walkthroughLines={[1, 2, 3]}
-        promptTabsByStep={promptTabsByStep}
-        defaultPromptTab={defaultPromptTab}
-        defaultWalkthroughLine={defaultStep}
-        featuresTitle={featuresTitle}
-        featuresDescription={featuresDescription}
-        features={features}
-      />
-      {setup && setup.links.length > 0 ? (
-        <div className="bg-[#09090b] px-6 pb-12 md:px-12 lg:px-24">
-          <SetupLinks
-            links={setup.links}
-            note={setup.note}
-            className="mx-auto max-w-5xl rounded-2xl bg-[#111115] p-6 text-sm text-zinc-300"
+      <div className="dark">
+        <PlainControls>
+          <DevToolLandingPage
+            header={
+              <div className="flex items-center justify-between gap-3 border-b border-zinc-800/50 px-6 py-4 md:px-12">
+                <Link href={backHref} className={landingHeaderAction}>
+                  {backLabel}
+                </Link>
+                <p className="text-sm font-medium text-zinc-200">{label}</p>
+                {headerAction ?? <span aria-hidden className="w-16" />}
+              </div>
+            }
+            badge={badge}
+            heroTitle={heroTitle}
+            heroDescription={heroDescription}
+            walkthroughLabel="Walkthrough"
+            explanations={explanations}
+            walkthroughLines={[1, 2, 3]}
+            promptTabsByStep={promptTabsByStep}
+            defaultPromptTab={defaultPromptTab}
+            defaultWalkthroughLine={defaultStep}
+            featuresTitle={featuresTitle}
+            featuresDescription={featuresDescription}
+            features={features}
           />
-        </div>
-      ) : null}
+          {setup && setup.links.length > 0 ? (
+            <div className="bg-[#09090b] px-6 pb-12 md:px-12 lg:px-24">
+              <SetupLinks
+                links={setup.links}
+                note={setup.note}
+                className="mx-auto max-w-5xl rounded-2xl bg-[#111115] p-6 text-sm text-zinc-300"
+              />
+            </div>
+          ) : null}
+        </PlainControls>
+      </div>
     </PageViewport>
   )
 }

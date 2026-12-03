@@ -1,3 +1,7 @@
+/* Astryx (components/ui/astryx-*) ships its CSS in these layers. Declaring them first ranks them
+   below Tailwind's, so app styles and theme variables (--color-border, --color-accent) always win. */
+@layer reset, astryx-base, astryx-theme;
+
 @import "tailwindcss";
 @import "tw-animate-css";
 

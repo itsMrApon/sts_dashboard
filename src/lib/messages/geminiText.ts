@@ -2,7 +2,9 @@ import {
   FunctionCallingMode,
   GoogleGenerativeAI,
   SchemaType,
+  type Content,
   type FunctionDeclaration,
+  type Part,
 } from '@google/generative-ai'
 import { DEFAULT_LLM_MODEL } from '@/lib/llm/defaultModel'
 import {
@@ -169,6 +171,8 @@ function toFunctionDeclarations(tools: ToolDeclaration[]): FunctionDeclaration[]
       ? raw.required.filter((r): r is string => typeof r === 'string')
       : undefined
 
+    // Gemini rejects an object with no properties: a tool without inputs declares none.
+    if (Object.keys(properties).length === 0) return { name: tool.name, description: tool.description } as FunctionDeclaration
     return {
       name: tool.name,
       description: tool.description,
@@ -427,4 +431,88 @@ export async function summarizeToolResults(options: {
     accountUserId: options.accountUserId,
     usageSurface: options.usageSurface,
   })
+}
+
+export type ToolLoopResult =
+  | { ok: true; text: string; steps: number }
+  | { ok: false; error: string; code: 'NO_API_KEY' | 'INVALID_API_KEY' | 'QUOTA_EXCEEDED' | 'MODEL_ERROR' | 'UNKNOWN'; steps: number }
+
+/**
+ * A real agent loop: Gemini asks for tools, `execute` runs each one, the results go back, until
+ * Gemini answers in text or `maxSteps` rounds pass. The caller decides what a tool may do (the
+ * /ai operator turns writes into drafts and approvals). A model that fails before any tool ran is
+ * swapped for the next fallback; once a tool has run, a failure stops the loop so nothing repeats.
+ */
+export async function runToolLoop(options: {
+  userMessage: string
+  history: Message[]
+  systemPrompt: string
+  tools: ToolDeclaration[]
+  execute: (call: RequestedToolCall) => Promise<Record<string, unknown>>
+  maxSteps?: number
+  llmModel?: string | null
+  apiKey?: string | null
+  accountUserId?: string | null
+  usageSurface?: string | null
+}): Promise<ToolLoopResult> {
+  const apiKey = options.apiKey?.trim()
+  if (!apiKey) return { ok: false, error: GEMINI_KEY_MISSING_MESSAGE, code: 'NO_API_KEY', steps: 0 }
+  const maxSteps = options.maxSteps ?? 6
+  const genAI = new GoogleGenerativeAI(apiKey)
+  const declarations = toFunctionDeclarations(options.tools)
+  const chatHistory = options.history
+    .filter((m) => m.role !== 'system')
+    .map((m) => ({ role: m.role === 'assistant' ? ('model' as const) : ('user' as const), parts: [{ text: m.content }] }))
+  const candidates = [...new Set([options.llmModel || MODEL_FALLBACK, ...MODEL_FALLBACKS])]
+
+  let lastError: unknown = null
+  let steps = 0
+  for (const modelName of candidates) {
+    try {
+      const model = genAI.getGenerativeModel(
+        {
+          model: modelName,
+          systemInstruction: { role: 'system', parts: [{ text: options.systemPrompt }] },
+          tools: [{ functionDeclarations: declarations }],
+          toolConfig: { functionCallingConfig: { mode: FunctionCallingMode.AUTO } },
+        },
+        { timeout: GEMINI_TIMEOUT_MS },
+      )
+      // The conversation is sent whole each round (not ChatSession: this SDK tags tool results with
+      // a "function" role the API no longer accepts; tool results go back as the user's turn).
+      const contents: Content[] = [...chatHistory, { role: 'user', parts: [{ text: options.userMessage }] }]
+
+      for (;;) {
+        const { response } = await model.generateContent({ contents })
+        const usage = usageFromGeminiResponse(response, options.userMessage, '')
+        recordLlmUsage({ accountUserId: options.accountUserId, llmModel: modelName, usageSurface: options.usageSurface, inputUnits: usage.input, outputUnits: usage.output })
+        const calls = response.functionCalls?.() ?? []
+        let text = ''
+        try {
+          text = response.text()
+        } catch {
+          text = ''
+        }
+        if (calls.length === 0 || steps >= maxSteps) return { ok: true, text: text.trim(), steps }
+
+        steps += 1
+        // The model's own turn goes back exactly as sent (it can carry thought signatures).
+        const modelTurn = response.candidates?.[0]?.content
+        contents.push(modelTurn ? { role: 'model', parts: modelTurn.parts } : { role: 'model', parts: calls.map((call) => ({ functionCall: call })) })
+        const results: Part[] = []
+        for (const call of calls) {
+          const output = await options.execute({ name: call.name, args: (call.args || {}) as Record<string, unknown> })
+          results.push({ functionResponse: { name: call.name, response: output } })
+        }
+        contents.push({ role: 'user', parts: results })
+      }
+    } catch (err: unknown) {
+      lastError = err
+      const message = err instanceof Error ? err.message : String(err)
+      console.warn('[gemini:loop]', errorStatus(err) ?? '-', modelName, `step ${steps}`, message.slice(0, 240))
+      if (steps > 0 || !worthTryingNextModel(err)) break
+    }
+  }
+  const mapped = mapGeminiError(lastError, options.llmModel)
+  return mapped.ok ? { ok: false, error: 'Gemini request failed.', code: 'UNKNOWN', steps } : { ...mapped, steps }
 }

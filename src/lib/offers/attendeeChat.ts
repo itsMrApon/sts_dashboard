@@ -6,6 +6,7 @@ import { chatStyleInstruction } from '@/lib/services/persona'
 import { appendToConversation, readStoredMessages, type StoredMessage } from '@/lib/messages/conversationStore'
 import { offerChatSessionId } from './offerAi'
 import { buildOfferBrief } from './offerAiBrief'
+import { contactContext } from '@/lib/leads/personBrief'
 import { attendeeEmailFor } from './offerAttendance'
 import { loadPublicOffer, type PublicOfferRecord } from './publicOffer'
 
@@ -70,15 +71,19 @@ export async function contactByEmail(userId: string, email: string) {
   })
 }
 
-/** The system prompt additions the project page chat uses: the Chat AI style and the offer brief. */
-export async function projectChatSetup(offer: PublicOfferRecord, roomName: string) {
-  const business = await getBusinessByRoomName(roomName)
+/**
+ * The system prompt additions the project chat uses on every channel: the Chat AI style, the
+ * offer brief and, when the business knows this person, what it knows about them.
+ */
+export async function projectChatSetup(offer: PublicOfferRecord, roomName: string, contactId?: string) {
+  const [business, person] = await Promise.all([getBusinessByRoomName(roomName), contactId ? contactContext(offer.creatorUserId, contactId) : null])
   const chat = business ? (await getBusinessServices(business.workspaceId)).chat : null
   const brief = buildOfferBrief(
     { title: offer.title, description: offer.description, businessName: offer.business.name, prices: offer.prices },
     'chat',
   )
-  return { instruction: chat ? `${chatStyleInstruction(chat.config)}\n\n${brief}` : brief, persona: chat?.agent ?? null }
+  const instruction = [chat ? chatStyleInstruction(chat.config) : null, brief, person].filter(Boolean).join('\n\n')
+  return { instruction, persona: chat?.agent ?? null }
 }
 
 export const CHANNEL_STYLE: Record<AttendeeVia, string> = {

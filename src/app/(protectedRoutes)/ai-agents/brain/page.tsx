@@ -1,44 +1,47 @@
-import Link from 'next/link'
-import { ChevronLeft } from 'lucide-react'
+import { WebsiteConnectionProvider } from '@/components/services/connection/WebsiteConnection'
 import { PageViewport } from '@/components/ReusableComponent/PageViewport'
-import { BRAIN_PARTS } from './_lib/brainParts'
+import { isBrainPopup, type DepartmentPart, PART_LABEL } from './_lib/brainParts'
 import { loadBrainSummary } from './_lib/loadBrainSummary'
+import { loadMemoryData } from './_lib/loadMemoryData'
+import { loadPartsData } from './_lib/loadPartsData'
 import { BrainMap } from './_components/BrainMap'
+import { loadServicesContext } from '../../services/_lib/servicesContext'
+
+type Props = { searchParams: Promise<{ open?: string; part?: string }> }
+
+const isPart = (value: unknown): value is DepartmentPart => typeof value === 'string' && value in PART_LABEL
 
 /**
- * AI Agents → Brain: what every assistant knows about the business (Menu, Docs, Links, Live,
- * Contact, Reviews), as a workflow tree. Each card opens its editor.
+ * AI Agents → Brain: what every assistant knows about the business, as a workflow tree of five
+ * departments. Each department and Memory open as a popup over the map (?open=<id>, and
+ * &part=<part> picks the tab).
  */
-export default async function BrainPage() {
-  const summary = await loadBrainSummary()
+export default async function BrainPage({ searchParams }: Props) {
+  const [{ business, connection }, summary, memory, parts, params] = await Promise.all([
+    loadServicesContext(),
+    loadBrainSummary(),
+    loadMemoryData(),
+    loadPartsData(),
+    searchParams,
+  ])
+  const initialOpen = isBrainPopup(params.open) ? params.open : null
 
   return (
-    <PageViewport bottomPad={16} className="flex min-h-0 w-full flex-col md:-mt-6">
-      <header className="flex shrink-0 flex-wrap items-end justify-between gap-3 pb-2">
-        <div className="min-w-0 space-y-1">
-          <Link href="/ai-agents" className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-xs transition-colors">
-            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            AI Agents
-          </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">Brain</h1>
-          <p className="text-muted-foreground text-sm">What every assistant knows about {summary.businessName}. Click a card to edit it.</p>
+    // Publishing the first time needs the website connection; the popups ask through this.
+    <WebsiteConnectionProvider roomName={business.roomName} initial={connection}>
+      <PageViewport bottomPad={16} className="flex min-h-0 w-full flex-col md:-mt-6">
+        <h1 className="shrink-0 pb-1 text-center text-2xl font-semibold tracking-tight">Brain</h1>
+        <div className="min-h-0 flex-1 overflow-y-auto md:overflow-hidden">
+          <BrainMap
+            summary={summary}
+            memory={memory}
+            site={parts.site}
+            reviews={parts.reviews}
+            initialOpen={initialOpen}
+            initialPart={isPart(params.part) ? params.part : undefined}
+          />
         </div>
-        <nav aria-label="Brain parts" className="hidden flex-wrap gap-1.5 md:flex">
-          {BRAIN_PARTS.map((part) => (
-            <Link
-              key={part.id}
-              href={part.href}
-              title={part.hint}
-              className="border-border bg-background hover:bg-muted inline-flex h-8 items-center rounded-full border px-3 text-[12.5px] font-medium transition-colors"
-            >
-              {part.label}
-            </Link>
-          ))}
-        </nav>
-      </header>
-      <div className="border-border bg-muted/20 min-h-0 flex-1 overflow-y-auto rounded-2xl border md:overflow-hidden">
-        <BrainMap summary={summary} />
-      </div>
-    </PageViewport>
+      </PageViewport>
+    </WebsiteConnectionProvider>
   )
 }

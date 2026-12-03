@@ -10,6 +10,7 @@ import { prismaClient } from '@/lib/prismaClient'
 import { generateRoomChatReply } from '@/lib/services/chatReply'
 import { getLiveKitConnectionDetails } from '@/lib/livekit/livekitVoiceAgent'
 import { buildOfferBrief, CHAT_ORDER_MARKER } from './offerAiBrief'
+import { contactContext } from '@/lib/leads/personBrief'
 import type { PublicOfferRecord } from './publicOffer'
 import type { OfferChatMessage } from './publicOfferTypes'
 
@@ -97,7 +98,7 @@ export async function replyToOfferChat(
   }
   // In the business room the Chat AI assistant from Services answers, in its style; a product's own
   // agent (an override) answers as itself. Either way the offer's brief is added.
-  const business = await getBusinessByRoomName(offer.agentRoomName)
+  const [business, person] = await Promise.all([getBusinessByRoomName(offer.agentRoomName), contactContext(offer.creatorUserId, contactId)])
   const chat = business ? (await getBusinessServices(business.workspaceId)).chat : null
   const brief = buildOfferBrief(
     { title: offer.title, description: offer.description, businessName: offer.business.name, prices: offer.prices },
@@ -107,7 +108,8 @@ export async function replyToOfferChat(
     roomName: offer.agentRoomName,
     message,
     sessionId: offerChatSessionId(offer.slug, contactId),
-    extraInstruction: chat ? `${chatStyleInstruction(chat.config)}\n\n${brief}` : brief,
+    // The business's style, the offer, and what it knows about this person (matched by email).
+    extraInstruction: [chat ? chatStyleInstruction(chat.config) : null, brief, person].filter(Boolean).join('\n\n'),
     persona: chat?.agent ?? null,
     marker: CHAT_ORDER_MARKER,
     projectId: offer.id,

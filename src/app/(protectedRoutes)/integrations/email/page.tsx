@@ -1,8 +1,5 @@
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { ArrowLeft } from 'lucide-react'
 import { onAuthenticateUser } from '@/actions/auth'
-import { PageViewport } from '@/components/ReusableComponent/PageViewport'
 import { prismaClient } from '@/lib/prismaClient'
 import { publicBaseUrl } from '@/lib/offers/publicBaseUrl'
 import { inboundEmailUrl, loadEmailReceivingView } from '@/lib/email/inboundEmail'
@@ -22,26 +19,11 @@ export default async function EmailIntegrationPage() {
   const platformFallback = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
 
   return (
-    <PageViewport scrollable>
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 py-2">
-        <Link href="/integrations" className="inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-          <ArrowLeft className="size-4" />
-          Integrations
-        </Link>
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Email</h1>
-          <p className="text-sm text-muted-foreground">
-            Send from your own address. Form answers, callback requests, review requests and webinar reminders all use this one
-            account.
-          </p>
-        </div>
-        <EmailSettings
-          ownerEmail={auth.user.email ?? ''}
-          platformFallback={platformFallback}
-          connection={row ? { ...row, verifiedAt: row.verifiedAt?.toISOString() ?? null } : null}
-        />
-        {row ? <EmailReceiving view={receiving} webhookAddress={receiving.token ? inboundEmailUrl(baseUrl, receiving.token) : null} /> : null}
-      </div>
-    </PageViewport>
+    <EmailSettings
+      ownerEmail={auth.user.email ?? ''}
+      platformFallback={platformFallback}
+      connection={row ? { ...row, verifiedAt: row.verifiedAt?.toISOString() ?? null } : null}
+      receiving={row ? <EmailReceiving view={receiving} webhookAddress={receiving.token ? inboundEmailUrl(baseUrl, receiving.token) : null} /> : null}
+    />
   )
 }

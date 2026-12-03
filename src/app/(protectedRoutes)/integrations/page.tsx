@@ -8,7 +8,6 @@ import { loadLeadAppUrls } from '@/lib/leads/import/leadAppClients'
 import { loadLeadConnectionSettings } from '@/lib/leads/leadConnectionSettings'
 import { loadTriggerSettings } from '@/lib/jobs/triggerSettings'
 import { activeJobProvider, loadInngestStatus } from '@/lib/jobs/jobProvider'
-import { isPlatformOwner } from '@/lib/platform/platformOwner'
 import { IntegrationsFolders } from './_components/IntegrationsFolders'
 
 /** "Inngest active" when the active runner is set up; nothing when no jobs can run. */
@@ -46,7 +45,8 @@ const page = async () => {
     prismaClient.instagramConnection.findUnique({ where: { userId: auth.user.id }, select: { username: true } }),
     prismaClient.emailConnection.findUnique({ where: { userId: auth.user.id }, select: { fromEmail: true } }),
   ])
-  const cronJobs = isPlatformOwner(auth.user.email) ? await loadCronJobsStatus() : null
+  // Every creator sees which runner is up; only platform owners can change it (the page and actions check).
+  const cronJobs = await loadCronJobsStatus()
   const connectedPartners = connectors
     .filter((connector) => connector.enabled)
     .map((connector) => ({ id: connector.id, kind: connector.kind, label: connector.label }))

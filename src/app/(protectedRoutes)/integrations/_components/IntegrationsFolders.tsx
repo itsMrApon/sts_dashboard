@@ -25,7 +25,7 @@ type Props = {
   leadSources?: { fathomOk: boolean; googleOk: boolean; gcalLinked: boolean; serperOk: boolean }
   /** The creator's own Twenty, listmonk and Mautic, by address when connected. */
   leadApps?: Record<LeadAppKind, string | null>
-  /** Platform owners only: Inngest and trigger.dev, which run everyone's cron jobs. `status` names the active one when it is set up. */
+  /** Inngest and trigger.dev, which run everyone's cron jobs (every creator sees it; owners manage it). `status` names the active one when it is set up. */
   cronJobs?: { status: string | null } | null
   /** The creator's WhatsApp number when connected ("Connected" when Kapso gave no number). */
   whatsApp?: string | null
@@ -91,7 +91,7 @@ export function IntegrationsFolders({
         { title: 'Fathom', description: 'Recorded calls and their summaries come in as leads', href: '/integrations/fathom', status: leadSources?.fathomOk ? 'Connected' : null, logo: <PartnerLogo kind="fathom" /> },
         { title: 'Google OAuth', description: 'Link Google Calendar and schedule Meet calls with leads', href: '/integrations/google', status: leadSources?.gcalLinked ? 'Calendar linked' : leadSources?.googleOk ? 'Saved' : null, logo: <PartnerLogo kind="google" /> },
         { title: 'Serper', description: 'Find businesses on Google Maps for your outreach', href: '/integrations/serper', status: leadSources?.serperOk ? 'Connected' : null, logo: <PartnerLogo kind="serper" /> },
-        // Platform owners only: Inngest (primary) and trigger.dev (backup) run every creator's jobs.
+        // Inngest (primary) and trigger.dev (backup) run every creator's jobs; owners manage them.
         ...(cronJobs
           ? [{ title: 'Cron jobs', description: "Inngest runs every creator's scheduled jobs; trigger.dev is the backup", href: '/integrations/cron-jobs', status: cronJobs.status, logo: <PartnerLogo kind="trigger" /> }]
           : []),

@@ -1,8 +1,8 @@
 import type { PromptTabId } from '@/components/ui/dev-tool-landing-page'
 
 /**
- * Words for Integrations → Connectors → Cron jobs (the background jobs page, platform owners
- * only), in the same shape as the channel and lead source pages: a three-step walkthrough and, for
+ * Words for Integrations → Connectors → Cron jobs (the background jobs page). Platform owners get
+ * the setup guide; every other creator gets `creator`, which only explains what runs. Same shape as the channel and lead source pages: a three-step walkthrough and, for
  * each step, the steps to copy. Step 2 also has the terminal commands. The step text names the
  * cards on the page (Job runner, trigger.dev, Inngest), so it stays in sync with them.
  */
@@ -75,11 +75,45 @@ export const JOBS_GUIDE = {
       ],
     },
   ] satisfies [JobsStep, JobsStep, JobsStep],
+  /** What a creator who doesn't run the platform reads: what runs, and that there is nothing to set up. */
+  creator: {
+    heroDescription:
+      'Cron jobs are the things sts-ai does for you on a schedule, while you’re away. The platform team keeps them running; you don’t need to set anything up here.',
+    steps: [
+      {
+        title: 'What runs',
+        walkthrough: 'Reminders, review requests, your morning summary, lead intel and your scheduled /ai jobs.',
+        steps: [
+          'Reminders and review requests go out on time for your projects and bookings.',
+          'Your morning summary and the daily lead intel (01:00 UTC) arrive without you pressing anything.',
+          'Jobs you schedule in /ai run at the times you set. Pause or stop them from Notifications.',
+        ],
+      },
+      {
+        title: 'Who runs it',
+        walkthrough: 'Inngest runs them; trigger.dev stands by as the backup. The platform team manages both.',
+        steps: [
+          'Inngest is the main runner. trigger.dev is ready as the backup if Inngest is ever down.',
+          'Switching between them is done by the platform team. Your jobs keep their schedule either way.',
+        ],
+      },
+      {
+        title: 'Where to check',
+        walkthrough: 'Results and anything that needs you show up in Notifications (the STS button, top right).',
+        steps: [
+          'Open Notifications (the STS button, top right) to see scheduled jobs, run one now, pause or stop it.',
+          'If the Job runner card here says jobs are paused, the platform team is on it. Nothing to do on your side.',
+        ],
+      },
+    ] satisfies [JobsStep, JobsStep, JobsStep],
+  },
 }
 
-export function jobsPrompts(): Record<number, JobsPrompt[]> {
+/** Owners get the setup steps (and the CLI tab); everyone else gets the creator explanation. */
+export function jobsPrompts(forOwner = true): Record<number, JobsPrompt[]> {
+  const steps: JobsStep[] = forOwner ? JOBS_GUIDE.steps : JOBS_GUIDE.creator.steps
   return Object.fromEntries(
-    JOBS_GUIDE.steps.map((step, index) => {
+    steps.map((step, index) => {
       const prompts: JobsPrompt[] = [
         {
           id: 'universal',

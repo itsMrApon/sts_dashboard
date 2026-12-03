@@ -19,7 +19,8 @@ import { IntegrationLanding, LandingField, landingButton, landingFieldClass, lan
 /**
  * Integrations → Connectors → Cron jobs: which system runs every creator's background jobs, on
  * the shared integration page. Three cards: Job runner (the switch and a test run), trigger.dev
- * (its key) and Inngest (its worker). Platform owners only; the page checks.
+ * (its key) and Inngest (its worker). Every creator sees the status; only platform owners
+ * (`canManage`) get the switch, the tests and the key form. The actions check again.
  */
 
 type ActionResult = { ok: true; message?: string } | { ok: false; error: string }
@@ -56,12 +57,15 @@ function StatusPill({ tone, children }: { tone: 'active' | 'ready' | 'off'; chil
 
 export function JobsLanding({
   active,
+  canManage,
   settings,
   inngest,
   local,
   setup,
 }: {
   active: JobProvider
+  /** Platform owner: may switch runners, run tests and change the trigger.dev key. */
+  canManage: boolean
   settings: TriggerSettings
   inngest: InngestStatus
   /** Running on a developer's computer (next dev): it reads .env, not the server's .env.production. */
@@ -72,7 +76,8 @@ export function JobsLanding({
   const [pending, startTransition] = useTransition()
   const [secretKey, setSecretKey] = useState('')
   const [projectRef, setProjectRef] = useState('')
-  const promptTabsByStep = useMemo(() => toPromptTabs(jobsPrompts()), [])
+  const promptTabsByStep = useMemo(() => toPromptTabs(jobsPrompts(canManage)), [canManage])
+  const guideSteps = canManage ? JOBS_GUIDE.steps : JOBS_GUIDE.creator.steps
 
   const triggerReady = settings.source !== 'none'
   const inngestReady = inngest.canSend && inngest.workerKeySet
@@ -137,7 +142,7 @@ export function JobsLanding({
                     <span className="font-medium text-zinc-100">{runner.name}</span>
                     <StatusPill tone={isActive ? 'active' : runner.ready ? 'ready' : 'off'}>{isActive ? 'Active' : runner.ready ? 'Ready' : 'Not set up'}</StatusPill>
                   </span>
-                  {!isActive ? (
+                  {!isActive && canManage ? (
                     <button type="button" disabled={pending} onClick={() => run(() => setJobRunner(runner.id), 'Switched')} className={landingButton.secondary}>
                       Make active
                     </button>
@@ -146,7 +151,9 @@ export function JobsLanding({
               )
             })}
           </ul>
-          {!activeReady ? (
+          {!activeReady && !canManage ? (
+            <CardWarning>Scheduled jobs are paused while the platform team sets up {activeName}. Nothing to do on your side.</CardWarning>
+          ) : !activeReady ? (
             local ? (
               <CardWarning>
                 On this computer, jobs don’t run: {active === 'inngest' ? `your local .env has no ${missingInngest}` : 'your local .env has no trigger.dev key'}. That’s
@@ -159,12 +166,18 @@ export function JobsLanding({
               </CardWarning>
             )
           ) : null}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button type="button" disabled={pending} onClick={() => run(runDailyLeadJobsNow, 'Lead jobs started')} className={landingButton.light}>
-              Run lead jobs now
-            </button>
-          </div>
-          <CardHint>Starts today’s lead intel on {activeName} instead of waiting for 01:00 UTC.</CardHint>
+          {canManage ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button type="button" disabled={pending} onClick={() => run(runDailyLeadJobsNow, 'Lead jobs started')} className={landingButton.light}>
+                  Run lead jobs now
+                </button>
+              </div>
+              <CardHint>Starts today’s lead intel on {activeName} instead of waiting for 01:00 UTC.</CardHint>
+            </>
+          ) : (
+            <CardHint>Managed by the sts-ai platform team. Your scheduled jobs run on {activeName}{active === 'inngest' ? '' : ' (the backup)'}.</CardHint>
+          )}
         </CardBody>
       ),
     },
@@ -190,6 +203,8 @@ export function JobsLanding({
               {inngest.dev ? 'Using the local Inngest dev server. ' : ''}
               {inngest.lastPingAt ? `The worker last answered ${timeAgo(inngest.lastPingAt)}.` : 'The worker hasn’t been tested yet.'}
             </p>
+          ) : !canManage ? (
+            <p className="text-sm text-zinc-400">Not set up yet.</p>
           ) : (
             <CardWarning>
               {local
@@ -197,14 +212,16 @@ export function JobsLanding({
                 : `Missing ${missingInngest} in .env.production. Add them and deploy the app.`}
             </CardWarning>
           )}
-          <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={pending || !inngestReady} onClick={() => run(testInngestWorker, 'The worker answered')} className={landingButton.light}>
-              {pending ? 'Waiting…' : 'Test worker'}
-            </button>
-            <a href="https://app.inngest.com" target="_blank" rel="noopener noreferrer" className={landingButton.secondary}>
-              Open Inngest
-            </a>
-          </div>
+          {canManage ? (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={pending || !inngestReady} onClick={() => run(testInngestWorker, 'The worker answered')} className={landingButton.light}>
+                {pending ? 'Waiting…' : 'Test worker'}
+              </button>
+              <a href="https://app.inngest.com" target="_blank" rel="noopener noreferrer" className={landingButton.secondary}>
+                Open Inngest
+              </a>
+            </div>
+          ) : null}
         </CardBody>
       ),
     },
@@ -219,14 +236,18 @@ export function JobsLanding({
         label: 'Connection',
         lines: [
           {
-            text: triggerReady ? `key: ${ENV_LABEL[settings.environment ?? 'unknown']} …${settings.keyHint ?? ''} (${settings.source === 'saved' ? 'saved here' : 'from env'})` : 'key: not set',
+            text: !triggerReady ? 'key: not set' : canManage ? `key: ${ENV_LABEL[settings.environment ?? 'unknown']} …${settings.keyHint ?? ''} (${settings.source === 'saved' ? 'saved here' : 'from env'})` : 'key: set',
             dim: !triggerReady,
           },
-          { text: `project: ${settings.projectRef ?? 'not set'}`, dim: true },
+          { text: canManage ? `project: ${settings.projectRef ?? 'not set'}` : `status: ${triggerReady ? 'ready as backup' : 'not set up'}`, dim: true },
           { text: 'deploy: npm run trigger:deploy', dim: true },
         ],
       },
-      extra: (
+      extra: !canManage ? (
+        <CardBody>
+          <p className="text-sm text-zinc-400">{triggerReady ? 'Ready as the backup runner.' : 'Not set up yet.'} The platform team manages its key.</p>
+        </CardBody>
+      ) : (
         <CardBody>
           {settings.storageMissing ? (
             <CardWarning>The settings table isn’t in the database yet, so keys can’t be saved here. Run the latest Prisma migration first.</CardWarning>
@@ -286,16 +307,18 @@ export function JobsLanding({
       label={JOBS_GUIDE.label}
       backLabel="All connectors"
       headerAction={
+        canManage ? (
         <a href={active === 'inngest' ? 'https://app.inngest.com' : triggerDashboard} target="_blank" rel="noopener noreferrer" className={landingHeaderAction}>
           Dashboard
         </a>
+        ) : undefined
       }
       badge="Inngest + trigger.dev"
-      heroDescription={JOBS_GUIDE.heroDescription}
-      explanations={{ 1: JOBS_GUIDE.steps[0].walkthrough, 2: JOBS_GUIDE.steps[1].walkthrough, 3: JOBS_GUIDE.steps[2].walkthrough }}
+      heroDescription={canManage ? JOBS_GUIDE.heroDescription : JOBS_GUIDE.creator.heroDescription}
+      explanations={{ 1: guideSteps[0].walkthrough, 2: guideSteps[1].walkthrough, 3: guideSteps[2].walkthrough }}
       promptTabsByStep={promptTabsByStep}
       defaultPromptTab="universal"
-      defaultStep={activeReady ? 3 : 1}
+      defaultStep={canManage && activeReady ? 3 : 1}
       featuresDescription={JOBS_GUIDE.featuresDescription}
       features={features}
       setup={setup}

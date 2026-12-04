@@ -50,6 +50,11 @@ export type FrostedFolderLookbookProps = {
    *  left free for other content; it glides to the centre as it opens, so the sheets still spread
    *  across the whole stage. */
   closedSide?: "center" | "end"
+  /** Stages narrower than this get the phone layout (one sheet at a time when `swipeOnPhones`). */
+  compactBelow?: number
+  /** Wider stages lay the sheets out in this many columns, sized by the stage rather than by the
+   *  folder (they shrink to fit while inside it). Leave unset to keep one row capped by the folder. */
+  wideColumns?: number
   /** Phones: show one sheet at a time, full size, and swipe (or use the arrow keys / dots) for the
    *  next, instead of shrinking all of them into a 2 x 2 grid. */
   swipeOnPhones?: boolean
@@ -95,8 +100,17 @@ const STACK = [
 ]
 const SPREAD_R = [-3, 1.6, -1.4, 2.8]
 
-function layoutFor(W: number, H: number, n: number, ratio = PRINT_RATIO, side: "center" | "end" = "center", swipeOnPhones = false) {
-  const compact = W < 700
+function layoutFor(
+  W: number,
+  H: number,
+  n: number,
+  ratio = PRINT_RATIO,
+  side: "center" | "end" = "center",
+  swipeOnPhones = false,
+  compactBelow = 700,
+  wideColumns?: number,
+) {
+  const compact = W < compactBelow
   // phones, swiping: one sheet in the middle at full size, its neighbours waiting just off each side
   const swipe = compact && swipeOnPhones
   // text cards on a phone are width-bound: give them the edge gutter back
@@ -113,14 +127,19 @@ function layoutFor(W: number, H: number, n: number, ratio = PRINT_RATIO, side: "
   const anchorX = side === "end" && !compact && W >= 860 ? W - g - fw * 0.62 : W / 2
   const closed = { x: anchorX - fw / 2, y: centred.y }
   // sheets keep one size, in the folder and on the table
-  const cols = swipe ? 1 : compact ? 2 : Math.max(1, n)
+  const cols = swipe ? 1 : compact ? 2 : Math.max(1, Math.min(n, wideColumns ?? n))
   const rows = Math.ceil(Math.max(1, n) / cols)
   const gap = Math.max(12, Math.round(fw * 0.06))
   // a turned sheet is wider than its box: keep the turned corners inside the gutter too
   const turn = Math.sin(((compact ? 1.5 : 3) * Math.PI) / 180) * (ratio / 2)
   // squarer sheets may take more of the folder and of the table's height
   const roomy = ratio < PRINT_RATIO
+  // sheets sized by the stage: as big as the columns and rows allow, shrunk while in the folder
+  const free = !compact && wideColumns !== undefined
   const pw = Math.floor(
+    free
+      ? Math.min((W - g * 2 - gap * (cols - 1)) / (cols + turn * 2), (areaH - gap * (rows - 1)) / rows / ratio)
+      : 
     // swiping: as wide as still fits inside the folder when the sheets go back in, leaving a sliver
     // of the next sheet showing at the edge
     swipe ? Math.min(W - g * 2 - W * 0.14, fw * 0.86, areaH / ratio) : Math.min(
@@ -129,6 +148,8 @@ function layoutFor(W: number, H: number, n: number, ratio = PRINT_RATIO, side: "
       compact ? ((roomy ? areaH : fh * 1.1) - gap * (rows - 1)) / rows / ratio : fw,
     ),
   )
+  // how small a sheet is while it sits in the folder (1: the same size as on the table)
+  const inScale = free ? Math.min(1, (fw * (roomy ? 0.84 : 0.66)) / pw) : 1
   const ph = Math.round(pw * ratio)
   // swiping: sheets sit a full stage-half apart, so the neighbours wait out of sight (turned corners
   // included) and only slide in during a swipe
@@ -155,7 +176,7 @@ function layoutFor(W: number, H: number, n: number, ratio = PRINT_RATIO, side: "
     ? { x: W / 2 + fw * 0.3, y: closed.y + fh + (hintTop - closed.y - fh) * 0.52, r: -16 }
     : { x: jawOpen.x + fw * 0.43 + bcW * 0.92, y: closed.y + fh * 0.97, r: 18 }
   const via = compact ? { x: jaw.x + bcW * 0.55, y: jaw.y + (rest.y - jaw.y) * 0.35 } : { x: jaw.x + (rest.x - jaw.x) * 0.85, y: jaw.y }
-  return { W, H, compact, swipe, step, g, vp, cy, fw, fh, closed, anchorX, pw, ph, gap, cards, n, bcW, jaw, rest, via, ratio }
+  return { W, H, compact, swipe, step, g, vp, cy, fw, fh, closed, anchorX, pw, ph, inScale, gap, cards, n, bcW, jaw, rest, via, ratio }
 }
 
 type Layout = ReturnType<typeof layoutFor>
@@ -238,7 +259,7 @@ function pose(L: Layout, S: Motion, lift: number) {
     const p = S.prints[i]
     const pc = clamp01(p)
     const hx = bx + L.fw * (0.535 + k.dx)
-    const hy = by + L.fh * (0.04 + i * 0.012) + L.ph / 2 - lift * (1 - clamp01(S.cover * 6)) * (0.06 + 0.012 * i) * L.fh
+    const hy = by + L.fh * (0.04 + i * 0.012) + (L.ph * L.inScale) / 2 - lift * (1 - clamp01(S.cover * 6)) * (0.06 + 0.012 * i) * L.fh
     const base = L.cards[i]
     // swiping: the row moves so sheet `slide` sits in the middle; the ones beside it lean away a little
     const off = i - S.slide
@@ -249,6 +270,7 @@ function pose(L: Layout, S: Motion, lift: number) {
       x: hx + (c.x - hx) * p,
       y: hy + (c.y - hy) * p,
       r: k.r + (c.r - k.r) * p + swing * Math.sin(pc * Math.PI),
+      s: L.inScale + (1 - L.inScale) * pc,
       p,
     })
   }
@@ -288,7 +310,7 @@ const CSS =
   ".ffl-ruled:after{content:'';position:absolute;inset:9% 11% 12%;background:repeating-linear-gradient(180deg,transparent 0 3.2%,rgba(50,40,84,.11) 3.2% 3.5%)}" +
   ".ffl-sheet{position:absolute;left:0;top:0;z-index:2}" +
   ".ffl-in{position:absolute;inset:0;display:flex;flex-direction:column;padding:var(--ffl-m);background:var(--ffl-paper);border-radius:2px;box-shadow:0 0 0 1px rgba(20,14,40,.16),0 10px 24px -10px rgba(0,0,0,.62);transition:transform .38s cubic-bezier(.2,.8,.2,1),box-shadow .38s;overflow:hidden}" +
-  ".ffl-plain{padding:0;border-radius:14px;background:var(--ffl-surface,var(--ffl-paper));font-size:var(--ffl-c);box-shadow:0 0 0 1px rgba(255,255,255,.06),0 14px 30px -12px rgba(0,0,0,.7)}" +
+  ".ffl-plain{padding:0;border-radius:0;background:var(--ffl-surface,var(--ffl-paper));font-size:var(--ffl-c);box-shadow:0 0 0 1px rgba(255,255,255,.06),0 14px 30px -12px rgba(0,0,0,.7)}" +
   ".ffl-open .ffl-sheet:hover .ffl-plain{box-shadow:0 0 0 1px rgba(255,255,255,.08),0 28px 46px -14px rgba(0,0,0,.75)}" +
   ".ffl-photo{position:relative;flex:1 1 0;min-height:0;overflow:hidden;background:var(--ffl-deep);transition:filter .4s}" +
   ".ffl-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}" +
@@ -346,6 +368,8 @@ export function FrostedFolderLookbook({
   sheetRatio = PRINT_RATIO,
   closedSide = "center",
   swipeOnPhones = false,
+  compactBelow = 700,
+  wideColumns,
   openHint = true,
   openLabel = "Open file",
   closeLabel = "Close file",
@@ -410,7 +434,7 @@ export function FrostedFolderLookbook({
       // inside the folder the sheets sit deeper than the cover, so they slide a little against it as it tilts
       const deep = (1 - Math.max(0, Math.min(1, q.p))) * lay.fw * 0.007 * (1 + i * 0.2)
       el.style.transform =
-        "translate3d(" + (q.x - lay.pw / 2 - P.bx - s.tx * deep).toFixed(2) + "px," + (q.y - lay.ph / 2 - P.by - s.ty * deep).toFixed(2) + "px,0) rotate(" + q.r.toFixed(3) + "deg)"
+        "translate3d(" + (q.x - lay.pw / 2 - P.bx - s.tx * deep).toFixed(2) + "px," + (q.y - lay.ph / 2 - P.by - s.ty * deep).toFixed(2) + "px,0) rotate(" + q.r.toFixed(3) + "deg)" + (q.s < 1 ? " scale(" + q.s.toFixed(4) + ")" : "")
       el.style.zIndex = P.front ? "2" : lay.swipe ? String(20 - Math.round(Math.abs(i - P.slide) * 3)) : "6"
     }
     // the clip lies on the table, not on the folder: take the folder's own travel back out
@@ -486,7 +510,7 @@ export function FrostedFolderLookbook({
       const r = entries[0].contentRect
       if (r.width < 10 || r.height < 10) return
       const ratio = typeof sheetRatio === "function" ? sheetRatio(r.width) : sheetRatio
-      const lay = layoutFor(r.width, r.height, n, ratio, closedSide, swipeOnPhones)
+      const lay = layoutFor(r.width, r.height, n, ratio, closedSide, swipeOnPhones, compactBelow, wideColumns)
       m.current.L = lay
       if (m.current.S.prints.length !== n) {
         m.current.S = restState(n, m.current.open)
@@ -502,7 +526,7 @@ export function FrostedFolderLookbook({
       cancelAnimationFrame(m.current.raf)
       m.current.raf = 0
     }
-  }, [n, sheetRatio, closedSide, swipeOnPhones, kick])
+  }, [n, sheetRatio, closedSide, swipeOnPhones, compactBelow, wideColumns, kick])
 
   React.useLayoutEffect(() => {
     paint()

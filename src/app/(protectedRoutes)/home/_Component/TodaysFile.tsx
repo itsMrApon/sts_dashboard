@@ -30,6 +30,11 @@ const ICONS: Record<CardIcon, LucideIcon> = {
 /** The card behind each list. */
 const CARD_SURFACE = '#15131c'
 
+/** Below this stage width (phones, tablets) one card at a time, swiped; wider, a 2×2 grid. */
+const WIDE_STAGE = 1000
+/** Portrait cards when swiping; wider cards in the 2×2 grid. Defined here so it stays stable. */
+const cardRatio = (stageWidth: number) => (stageWidth < WIDE_STAGE ? 1.36 : 0.8)
+
 function TaskCard({ card, busy, onDone }: { card: FileCard; busy: boolean; onDone: (taskId: string, done: boolean) => void }) {
   const Icon = ICONS[card.icon]
   const done = card.tasks.filter((task) => task.done).length
@@ -82,6 +87,17 @@ export default function TodaysFile({ intro }: { intro?: React.ReactNode }) {
   const [file, setFile] = React.useState<TodaysFileView | null>(null)
   const [failed, setFailed] = React.useState<string | null>(null)
   const [busyCard, setBusyCard] = React.useState<string | null>(null)
+  const wrapRef = React.useRef<HTMLDivElement>(null)
+  // wide stages put the intro at the left of the closed folder; narrower ones put it above
+  const [wide, setWide] = React.useState(false)
+
+  React.useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= WIDE_STAGE))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   React.useEffect(() => {
     let alive = true
@@ -138,13 +154,13 @@ export default function TodaysFile({ intro }: { intro?: React.ReactNode }) {
   const starting = file?.kind === 'start'
 
   return (
-    <div className="relative w-full">
+    <div ref={wrapRef} className="relative w-full">
       {intro ? (
         <div
-          className={`mb-6 transition-opacity duration-300 lg:absolute lg:left-0 lg:top-1/2 lg:z-10 lg:mb-0 lg:max-w-[42%] lg:-translate-y-1/2 ${
-            open ? 'lg:pointer-events-none lg:opacity-0' : ''
+          className={`transition-opacity duration-300 ${
+            wide ? `absolute left-0 top-1/2 z-10 max-w-[42%] -translate-y-1/2 ${open ? 'pointer-events-none opacity-0' : ''}` : 'mb-6'
           }`}
-          aria-hidden={open || undefined}
+          aria-hidden={(wide && open) || undefined}
         >
           {intro}
         </div>
@@ -165,10 +181,14 @@ export default function TodaysFile({ intro }: { intro?: React.ReactNode }) {
         background="transparent"
         closedSide="end"
         swipeOnPhones
+        compactBelow={WIDE_STAGE}
+        wideColumns={2}
+        sheetRatio={cardRatio}
         openHint={false}
         onOpenChange={setOpen}
-        height="clamp(540px, 74svh, 660px)"
-        className="rounded-2xl"
+        // phones keep their height; bigger screens give the cards more room
+        height="var(--today-h)"
+        className="rounded-2xl [--today-h:clamp(540px,74svh,660px)] md:[--today-h:clamp(560px,80svh,820px)] lg:[--today-h:clamp(600px,84svh,900px)]"
       />
     </div>
   )

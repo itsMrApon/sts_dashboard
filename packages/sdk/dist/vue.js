@@ -115,7 +115,7 @@ export function useStsForm() {
     };
 }
 /**
- * The voice tour on your own page. Tag sections with `data-sts-step="…"` and style
+ * The voice tour for this page of your website (one tour per page, set in Support → Tour). Tag sections with `data-sts-step="…"` and style
  * `[data-sts-active]`. `follow()` speaks each section as the visitor scrolls to it; `play('pricing')`
  * speaks one step from your own event.
  */
@@ -127,16 +127,9 @@ export function useStsWizard(slug) {
     const speaking = shallowRef(false);
     const playing = shallowRef(false);
     let player = null;
-    const slugReady = slug
-        ? Promise.resolve(slug)
-        : client.info().then((info) => {
-            const first = info.services.wizards[0]?.slug;
-            if (!first)
-                throw new Error('No published tour for this business');
-            return first;
-        });
-    slugReady
-        .then((value) => client.wizard.load(value))
+    // Each page of your website has its own tour: the one for this page, unless you name one.
+    client.wizard.reportPage();
+    (slug ? client.wizard.load(slug) : client.wizard.forPage())
         .then((value) => {
         wizard.value = value;
     })
@@ -150,12 +143,14 @@ export function useStsWizard(slug) {
             player = createWizardPlayer(wizard.value, {
                 onStep: (current) => {
                     step.value = current;
+                    client.wizard.report(wizard.value?.slug ?? '', 'step', current.id);
                 },
                 onSpeakingChange: (value) => {
                     speaking.value = value;
                 },
                 onEnd: () => {
                     playing.value = false;
+                    client.wizard.report(wizard.value?.slug ?? '', 'finish');
                 },
             });
         }
@@ -189,6 +184,11 @@ export function useStsWizard(slug) {
             playing.value = false;
         },
         setMuted: (value) => ensurePlayer()?.setMuted(value),
+        /** Call from a step's button (ctaLabel / ctaUrl): counts the click in your dashboard. */
+        clicked: (clickedStep) => {
+            if (wizard.value)
+                client.wizard.report(wizard.value.slug, 'click', clickedStep.id);
+        },
     };
 }
 /** Business details (name, description, profile) for your own about or footer block. */

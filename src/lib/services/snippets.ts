@@ -112,10 +112,14 @@ export function CallbackForm() {
   )
 }`
 
-const TOUR_BUTTON = `import { useStsWizard } from '@sts-ai/sdk/react'
+const TOUR_BUTTON = `'use client'
+import { usePathname } from 'next/navigation'
+import { useStsWizard } from '@sts-ai/sdk/react'
 
+// Plays this page's tour (each page has its own in Support → Tour); hidden on pages with none.
 export function TourButton() {
-  const { start, stop, playing, caption } = useStsWizard()
+  const { wizard, start, stop, playing, caption } = useStsWizard(undefined, usePathname())
+  if (!wizard) return null
   return (
     <>
       <button onClick={playing ? stop : start}>{playing ? 'Stop tour' : 'Take the tour'}</button>
@@ -300,7 +304,7 @@ export function NextLive() {
 }`
 
 /** Services → <service> → Integrate: three steps that only place this service. */
-export function serviceGuide(service: GuideService, hostedUrl: string): GuideStep[] {
+export function serviceGuide(service: GuideService): GuideStep[] {
   switch (service) {
     case 'chat':
       return [
@@ -310,12 +314,6 @@ export function serviceGuide(service: GuideService, hostedUrl: string): GuideSte
           body: 'Floats on every page, bottom right.',
           file: 'app/layout.tsx',
           code: `import { ChatPopup } from '@/components/ChatPopup'\n\n// inside <StsProvider>\n{children}\n<div className="fixed bottom-6 right-6 z-50">\n  <ChatPopup />\n</div>`,
-        },
-        {
-          title: 'Or just link the chat page',
-          body: 'No code: a button that opens your hosted chat.',
-          file: 'components/ChatLink.tsx',
-          code: `<a href="${hostedUrl}" target="_blank" rel="noopener">\n  Chat with us\n</a>`,
         },
       ]
     case 'speak':
@@ -327,65 +325,41 @@ export function serviceGuide(service: GuideService, hostedUrl: string): GuideSte
           file: 'components/Header.tsx',
           code: `import { CallButton } from '@/components/CallButton'\n\nexport function Header() {\n  return (\n    <header>\n      <Logo />\n      <nav>…</nav>\n      <CallButton />\n    </header>\n  )\n}`,
         },
-        {
-          title: 'Or just link the call page',
-          body: 'No code: opens your hosted voice call.',
-          file: 'components/CallLink.tsx',
-          code: `<a href="${hostedUrl}" target="_blank" rel="noopener">\n  Talk to us\n</a>`,
-        },
       ]
     case 'form':
       return [
         { title: 'Build the form', body: 'Questions, consent and submit come from the hook.', file: 'components/CallbackForm.tsx', code: CALLBACK_FORM },
         {
           title: 'Place it in your footer or contact section',
-          body: 'Answers are emailed to you.',
+          body: 'Answers land in Messages (and a copy by email).',
           file: 'components/Footer.tsx',
           code: `import { CallbackForm } from '@/components/CallbackForm'\n\nexport function Footer() {\n  return (\n    <footer id="contact">\n      <h2>Request a callback</h2>\n      <CallbackForm />\n    </footer>\n  )\n}`,
-        },
-        {
-          title: 'Or link the hosted form',
-          body: 'One question per screen, full page.',
-          file: 'components/FormLink.tsx',
-          code: `<a href="${hostedUrl}" target="_blank" rel="noopener">\n  Request a callback\n</a>`,
         },
       ]
     case 'tour':
       return [
         {
           title: 'Tag the sections the guide visits',
-          body: 'Use each step’s Website section name.',
+          body: 'On each page that has a tour. Open the page once and its spots show in Support → Tour.',
           file: 'app/page.tsx',
           code: `<section data-sts-step="pricing">…</section>\n<section data-sts-step="testimonials">…</section>\n<section data-sts-step="contact">…</section>`,
         },
-        { title: 'Add the tour button', body: 'The guide scrolls to each section while it speaks.', file: 'components/TourButton.tsx', code: TOUR_BUTTON },
+        { title: 'Add the tour button', body: 'Plays the tour for the page the visitor is on.', file: 'components/TourButton.tsx', code: TOUR_BUTTON },
         {
           title: 'Put it in your hero',
-          body: 'Or link the hosted tour instead.',
+          body: 'Visitors start it with one click.',
           file: 'components/Hero.tsx',
-          code: `import { TourButton } from '@/components/TourButton'\n\n<TourButton />\n\n// No code:\n<a href="${hostedUrl}" target="_blank" rel="noopener">Take the tour</a>`,
+          code: `import { TourButton } from '@/components/TourButton'\n\n<TourButton />`,
         },
       ]
     case 'live':
       return [
         { title: 'List your live sessions', body: 'Each one with a countdown and a Join button.', file: 'components/LiveSessions.tsx', code: LIVE_SESSIONS },
         { title: 'Show the next one', body: 'A single link for your hero or a top bar.', file: 'components/NextLive.tsx', code: LIVE_NEXT },
-        {
-          title: 'Or link your hosted page',
-          body: 'Each session also has its own live link with a waiting room.',
-          file: 'components/LiveLink.tsx',
-          code: `<a href="${hostedUrl}" target="_blank" rel="noopener">\n  Join us live\n</a>`,
-        },
       ]
     case 'menu':
       return [
         { title: 'Show your Menu', body: 'Your products and services, with order links.', file: 'components/ServiceMenu.tsx', code: SERVICE_MENU },
-        {
-          title: 'Or link the hosted site',
-          body: 'Your services are on your hosted page too.',
-          file: 'components/SiteLink.tsx',
-          code: `<a href="${hostedUrl}" target="_blank" rel="noopener">\n  See our services\n</a>`,
-        },
       ]
     case 'docs':
       return [

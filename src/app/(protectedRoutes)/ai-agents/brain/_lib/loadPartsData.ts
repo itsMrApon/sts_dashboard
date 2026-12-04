@@ -4,7 +4,6 @@ import { prismaClient } from '@/lib/prismaClient'
 import { loadBusinessOffers, loadUpcomingLiveSessions, type BusinessOffer, type LiveSession } from '@/lib/business/businessOffers'
 import { siteContentFromLegacy, type BusinessSiteContent } from '@/lib/business/siteContent'
 import { publicBaseUrl } from '@/lib/offers/publicBaseUrl'
-import { loadPublicBusiness, type PublicServiceLinks } from '@/lib/public/publicService'
 import { listReviews, loadReviewSettings, type ReviewView } from '@/lib/reviews/reviews'
 import { loadServicesContext } from '../../../services/_lib/servicesContext'
 
@@ -14,9 +13,7 @@ export type SiteStatus = 'DRAFT' | 'PUBLISHED' | 'STALE'
 export type SitePartsData = {
   businessName: string
   description: string | null
-  /** The hosted business site (/business/<room>). */
-  publicHref: string
-  links: PublicServiceLinks
+  /** The business content the SDK and the AI use. */
   offers: BusinessOffer[]
   content: BusinessSiteContent
   status: SiteStatus
@@ -46,7 +43,7 @@ async function appOrigin(): Promise<string> {
 export async function loadPartsData(): Promise<{ site: SitePartsData; reviews: ReviewsData }> {
   const { business, user } = await loadServicesContext()
   const origin = await appOrigin()
-  const [workspace, projects, linked, offers, publicBusiness, liveSessions, reviews, reviewSettings] = await Promise.all([
+  const [workspace, projects, linked, offers, liveSessions, reviews, reviewSettings] = await Promise.all([
     prismaClient.workspace.findUnique({
       where: { id: business.workspaceId },
       select: {
@@ -66,7 +63,6 @@ export async function loadPartsData(): Promise<{ site: SitePartsData; reviews: R
     prismaClient.publishProduct.findMany({ where: { publishProfileId: business.publishProfileId }, select: { webinarId: true } }),
     loadBusinessOffers(business.publishProfileId),
     // The preview's hero buttons link to the services that are on, like the hosted site.
-    loadPublicBusiness(business.roomName),
     loadUpcomingLiveSessions(business.publishProfileId, origin),
     listReviews(user.id),
     loadReviewSettings(user.id),
@@ -76,8 +72,6 @@ export async function loadPartsData(): Promise<{ site: SitePartsData; reviews: R
     site: {
       businessName: business.name,
       description: business.description,
-      publicHref: `/business/${encodeURIComponent(business.roomName)}`,
-      links: publicBusiness?.links ?? {},
       offers,
       content: siteContentFromLegacy({
         businessName: business.name,

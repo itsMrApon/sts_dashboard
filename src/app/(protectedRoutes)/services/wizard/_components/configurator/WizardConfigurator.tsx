@@ -9,7 +9,6 @@ import {
   Compass,
   Footprints,
   Loader2,
-  Palette,
   Play,
   Plus,
   Sparkles,
@@ -19,6 +18,8 @@ import {
   Waves,
 } from 'lucide-react'
 import { toast } from '@/lib/toast'
+import { TourPageCard } from './TourPageCard'
+import { pageLabel } from '@/lib/wizard/tourPages'
 import {
   draftVoiceWizardSteps,
   setVoiceWizardPublished,
@@ -27,9 +28,7 @@ import {
 import type { AssistantSummary } from '@/actions/assistants'
 import { ServiceAssistantPicker } from '@/components/services/studio/ServiceAssistantPicker'
 import { ServiceStudio } from '@/components/services/studio/ServiceStudio'
-import { WizardTour } from '@/app/(publicRoutes)/wizard/[slug]/_components/WizardTour'
 import { Field, Segmented, StudioSection, ToggleRow } from '@/components/services/studio/StudioPrimitives'
-import { WizardGem } from '@/components/wizard/WizardGem'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -38,13 +37,9 @@ import {
   WIZARD_LANGUAGES,
   WIZARD_LIMITS,
   WIZARD_PAUSES,
-  WIZARD_SHAPES,
-  WIZARD_THEMES,
   WIZARD_VOICES,
   emptyStep,
-  resolveTheme,
   spokenText,
-  type PublicWizard,
   type VoiceWizardStep,
   type WizardLanguage,
   type WizardSettings,
@@ -82,13 +77,14 @@ type Props = {
   assistantName?: string
   /** Shown in the live tour's header. */
   businessName?: string
+  /** Support → Tour: the website page this tour plays on, and the tour spots the SDK found there. */
+  page?: { pagePath: string; sections: string[]; isHome: boolean }
 }
 
 const SELECT_CLASS = 'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm'
 const SECTIONS = {
   full: [
     { id: 'basics', label: 'Basics' },
-    { id: 'look', label: 'Look' },
     { id: 'playback', label: 'Playback' },
     { id: 'steps', label: 'Steps' },
   ],
@@ -98,13 +94,6 @@ const SECTIONS = {
     { id: 'playback', label: 'Playback' },
     { id: 'steps', label: 'Steps' },
   ],
-}
-
-/** Short content hash: a saved step's narration clip URL changes when its text does. */
-function textVersion(text: string): string {
-  let hash = 0
-  for (let index = 0; index < text.length; index += 1) hash = (hash * 31 + text.charCodeAt(index)) | 0
-  return (hash >>> 0).toString(36)
 }
 
 function settingsSnapshot(wizard: EditableWizard) {
@@ -117,10 +106,11 @@ export function WizardConfigurator({
   assistants = [],
   tourAssistantId = null,
   assistantName,
-  businessName = '',
+  page,
 }: Props) {
   const showBehaviour = part !== 'service'
-  const showLook = part !== 'assistant'
+  // Each website page has its own steps, so Support → Tour edits them per page.
+  const showSteps = showBehaviour || Boolean(page)
   const router = useRouter()
   const [wizard, setWizard] = useState<EditableWizard>(initialWizard)
   const [savedSnapshot, setSavedSnapshot] = useState(() => settingsSnapshot(initialWizard))
@@ -133,9 +123,7 @@ export function WizardConfigurator({
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
   const isDirty = settingsSnapshot(wizard) !== savedSnapshot
-  const palette = resolveTheme(wizard.theme)
   const selectedStep = wizard.steps.find((step) => step.id === selectedStepId) ?? wizard.steps[0]
-  const publicPath = `/wizard/${wizard.slug}`
 
   // "Go to steps" (product settings) links to #tour-steps. The app scrolls inside its own panel,
   // so the browser's hash jump doesn't reach it: bring the section into view ourselves.
@@ -305,59 +293,28 @@ export function WizardConfigurator({
   const patchSettings = (partial: Partial<WizardSettings>) => patch({ settings: { ...wizard.settings, ...partial } })
   const pauseLabel = WIZARD_PAUSES.find((pause) => pause.ms === wizard.settings.pauseMs)?.label ?? 'Natural'
 
-  // The real tour player with the unsaved steps. Saved English steps play their AI voice clip;
-  // edited (or Bangla) steps use the browser voice until saved.
-  const liveWizard = useMemo<PublicWizard>(
-    () => ({
-      slug: wizard.slug,
-      name: wizard.name,
-      guideName: wizard.guideName || 'Nova',
-      businessName: businessName || wizard.name,
-      language: wizard.language,
-      theme: wizard.theme,
-      shape: wizard.shape,
-      steps: wizard.steps
-        .filter((step) => step.heading.trim() || step.body.trim())
-        .map((step) => {
-          const text = spokenText(step)
-          return { ...step, audioVersion: !isDirty && savedSteps.get(step.id) === text ? textVersion(text) : null }
-        }),
-      chatUrl: null,
-      isPublished: wizard.isPublished,
-      settings: wizard.settings,
-    }),
-    [businessName, isDirty, savedSteps, wizard],
-  )
 
+  // Website tours only: a product's tour plays in its project room, not on a website.
   const live =
-    part === 'assistant'
+    part !== 'service'
       ? undefined
       : {
-          href: publicPath,
-          content: liveWizard.steps.length ? (
-            <WizardTour wizard={liveWizard} embedded />
-          ) : (
-            <div
-              className={cn('flex h-full flex-col items-center justify-center gap-4 p-6 text-center', palette.isLight ? 'text-zinc-900' : 'text-zinc-50')}
-              style={{ backgroundColor: palette.colorBack }}
-            >
-              <WizardGem theme={wizard.theme} shape={wizard.shape} size={150} />
-              <p className="text-sm opacity-70">No steps yet</p>
-            </div>
-          ),
+          image: '/services/previews/wizard.webp',
+          imageAlt: 'The voice-guided tour highlighting a section of a website',
         }
 
   return (
     <ServiceStudio
-      name={wizard.product ? 'Product tour' : part === 'assistant' ? `${assistantName ?? 'Tour guide'} · Tour` : 'Tour'}
+      results={part === 'service' ? 'wizard' : undefined}
+      name={wizard.product ? 'Product tour' : part === 'assistant' ? `${assistantName ?? 'Tour guide'} · Tour` : page ? `Tour · ${pageLabel(page.pagePath)}` : 'Tour'}
       icon={Compass}
-      tagline={part === 'assistant' ? 'What your business tour says, step by step. Colours, shape and publishing live in Services → Tour.' : undefined}
+      tagline={part === 'assistant' ? 'What your business tour says, step by step. Publishing lives in Services → Tour.' : undefined}
       status={{ live: wizard.isPublished, label: wizard.isPublished ? 'Published' : 'Draft' }}
       toggle={
         part === 'assistant'
           ? undefined
           : {
-              label: 'Published',
+              label: page ? 'On this page' : 'Published',
               checked: wizard.isPublished,
               onChange: togglePublished,
               busy: isPublishing,
@@ -371,7 +328,7 @@ export function WizardConfigurator({
       sections={SECTIONS[part].length ? SECTIONS[part] : undefined}
       live={live}
       guide={
-        part === 'assistant'
+        part !== 'service'
           ? undefined
           : { service: 'tour', notice: wizard.isPublished ? null : 'This tour is a draft. Publish it so your site can play it.' }
       }
@@ -451,42 +408,6 @@ export function WizardConfigurator({
       </StudioSection>
       ) : null}
 
-      {showLook ? (
-      <StudioSection
-        id="look"
-        icon={Palette}
-        accent="rose"
-        title="Look"
-      >
-        <Field label="Theme">
-          <div role="radiogroup" aria-label="Theme" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {(Object.keys(WIZARD_THEMES) as WizardThemeId[]).map((themeId) => (
-              <button
-                key={themeId}
-                type="button"
-                role="radio"
-                aria-checked={wizard.theme === themeId}
-                onClick={() => patch({ theme: themeId })}
-                className={cn(
-                  'flex items-center gap-2 rounded-xl border p-2 text-sm',
-                  wizard.theme === themeId ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted/60',
-                )}
-              >
-                <span
-                  className="h-7 w-7 rounded-full border border-white/10"
-                  style={{ background: `linear-gradient(135deg, ${WIZARD_THEMES[themeId].colors.join(', ')})` }}
-                />
-                {WIZARD_THEMES[themeId].label}
-              </button>
-            ))}
-          </div>
-        </Field>
-        <Field label="Shape">
-          <Segmented ariaLabel="Shape" value={wizard.shape} options={WIZARD_SHAPES} onChange={(shape) => patch({ shape })} />
-        </Field>
-      </StudioSection>
-      ) : null}
-
       {showBehaviour ? (
       <>
       <StudioSection
@@ -538,7 +459,12 @@ export function WizardConfigurator({
           disabled={Boolean(wizard.product)}
         />
       </StudioSection>
+      </>
+      ) : null}
 
+      {page ? <TourPageCard slug={wizard.slug} page={page} /> : null}
+
+      {showSteps ? (
       <StudioSection
         id="steps"
         icon={Footprints}
@@ -562,6 +488,13 @@ export function WizardConfigurator({
           </div>
         }
       >
+        {page?.sections.length ? (
+          <datalist id="tour-page-sections">
+            {page.sections.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        ) : null}
         {wizard.steps.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border py-8 text-center text-sm text-muted-foreground">
             No steps yet. Let AI draft it or add one.
@@ -639,9 +572,13 @@ export function WizardConfigurator({
                   value={step.target}
                   maxLength={WIZARD_LIMITS.target}
                   onChange={(e) => patchStep(step.id, { target: e.target.value })}
-                  placeholder="Website section (optional), e.g. pricing"
+                  placeholder={page?.sections.length ? `Section on this page, e.g. ${page.sections[0]}` : 'Website section (optional), e.g. pricing'}
                   aria-label={`Step ${index + 1} website section`}
+                  list={page?.sections.length ? 'tour-page-sections' : undefined}
                 />
+                {page?.sections.length && step.target && !page.sections.includes(step.target) ? (
+                  <p className="text-[10px] text-amber-500">Not found on {page.pagePath} yet. Check the name, or add the tag to that page.</p>
+                ) : null}
                 {step.target ? (
                   <p className="text-[10px] text-muted-foreground">
                     On your site: <code>{`<section data-sts-step="${step.target}">`}</code>
@@ -672,7 +609,6 @@ export function WizardConfigurator({
           voice costs.
         </p>
       </StudioSection>
-      </>
       ) : null}
     </ServiceStudio>
   )

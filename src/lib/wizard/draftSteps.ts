@@ -67,12 +67,6 @@ export async function loadBusinessFacts(input: {
     facts.profileSummary = JSON.stringify(workspace.compactProfileJson).slice(0, 3000)
   }
 
-  const channel = await prismaClient.messageChannel.findFirst({
-    where: { workspaceId: input.workspaceId },
-    orderBy: { updatedAt: 'desc' },
-    select: { roomName: true },
-  })
-  if (channel?.roomName) facts.chatUrl = `/business/${encodeURIComponent(channel.roomName)}#chat`
   return facts
 }
 

@@ -25,11 +25,9 @@ export function PlainControls({ children }: { children: ReactNode }) {
 }
 
 /** Paths of the buyer-facing pages (the public route group), for things that live outside it, like toasts. */
-const PUBLIC_PREFIXES = ['/o/', '/pay/', '/live/', '/chat', '/speak/', '/form/', '/business/', '/wizard/']
+const PUBLIC_PREFIXES = ['/o/', '/pay/', '/live/']
 
 export function isPublicSurface(pathname: string | null): boolean {
   if (!pathname) return false
-  // /wizard/<slug>/configure is the creator's editor, not the public tour.
-  if (pathname.startsWith('/wizard/') && pathname.endsWith('/configure')) return false
   return PUBLIC_PREFIXES.some((prefix) => pathname === prefix.replace(/\/$/, '') || pathname.startsWith(prefix))
 }

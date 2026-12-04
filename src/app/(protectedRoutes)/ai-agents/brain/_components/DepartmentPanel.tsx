@@ -6,7 +6,6 @@ import {
   BrainCircuit,
   CalendarDays,
   Code2,
-  ExternalLink,
   FileCheck2,
   Globe,
   LifeBuoy,
@@ -293,31 +292,13 @@ function DepartmentBody({
               ) : null}
               {tab === 'live' ? <LiveSection {...sectionProps} sessions={site.liveSessions} /> : null}
               {tab === 'docs' ? (
-                <>
-                  <DocsSection {...sectionProps} />
-                  <p className="text-muted-foreground text-xs">
-                    Customers can print these as a checklist or save it as a PDF:{' '}
-                    <a href={`${site.publicHref}/documents`} target="_blank" rel="noopener noreferrer" className="text-primary font-medium underline">
-                      open the printable page
-                    </a>
-                    . It shows what is published.
-                  </p>
-                </>
+                <DocsSection {...sectionProps} />
               ) : null}
               {tab === 'contact' ? <FooterSection {...sectionProps} /> : null}
               {tab === 'links' ? <SocialSection {...sectionProps} /> : null}
               {tab === 'keyDates' ? <KeyDatesSection {...sectionProps} /> : null}
 
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <a
-                  href={site.publicHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-muted-foreground hover:bg-muted/60 hover:text-foreground inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                  Open your page
-                </a>
                 <button
                   type="button"
                   aria-expanded={showGuide}
@@ -331,7 +312,7 @@ function DepartmentBody({
                   Add to your website
                 </button>
               </div>
-              {showGuide ? <Guide service={sitePart.guide} publicHref={site.publicHref} published={status === 'PUBLISHED'} /> : null}
+              {showGuide ? <Guide service={sitePart.guide} published={status === 'PUBLISHED'} /> : null}
             </div>
           ) : null}
         </section>
@@ -368,13 +349,11 @@ const NOTE_PLACEHOLDER: Record<DepartmentId, string> = {
   ops: 'Most orders are ready in 3 business days.',
 }
 
-function Guide({ service, publicHref, published }: { service: GuideService; publicHref: string; published: boolean }) {
-  const [origin, setOrigin] = useState('')
-  useEffect(() => setOrigin(window.location.origin), [])
+function Guide({ service, published }: { service: GuideService; published: boolean }) {
   return (
     <CodeWalkthrough
-      steps={serviceGuide(service, `${origin}${publicHref}`)}
-      notice={published ? null : 'Not published yet. Publish so your page, the SDK and your AI use this content.'}
+      steps={serviceGuide(service)}
+      notice={published ? null : 'Not published yet. Publish so the SDK and your AI use this content.'}
     />
   )
 }

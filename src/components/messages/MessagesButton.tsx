@@ -7,9 +7,9 @@ import { listInboxAction } from '@/actions/messages'
 import type { InboxThread } from '@/lib/messages/inbox'
 import type { PartnerAssistantInfo } from '@/actions/messages'
 import { MessageInbox } from './MessageInbox'
-import { NEW_PARTNER_CHAT, OPEN_MESSAGES_EVENT } from './openMessages'
+import { NEW_PARTNER_CHAT, OPEN_MESSAGES_EVENT, WEBSITE_VISITORS } from './openMessages'
 
-/** The query parameter a link uses to open the panel: `?inbox=1`, or `?inbox=<conversation>`. */
+/** The query parameter a link uses to open the panel: `?inbox=1`, `?inbox=website`, or `?inbox=<conversation>`. */
 const PARAM = 'inbox'
 
 /**
@@ -21,6 +21,8 @@ export function MessagesButton({ className }: { className?: string }) {
   const [open, setOpen] = useState(false)
   const [startId, setStartId] = useState<string | null>(null)
   const [startNewChat, setStartNewChat] = useState(false)
+  /** Opened on one kind of conversation (website visitors); bumps remount the list on that filter. */
+  const [startFilter, setStartFilter] = useState<{ source: 'website'; at: number } | null>(null)
   const [data, setData] = useState<{
     threads: InboxThread[]
     canEmail: boolean
@@ -38,8 +40,10 @@ export function MessagesButton({ className }: { className?: string }) {
 
   const show = useCallback((threadId?: string | null) => {
     const newChat = threadId === NEW_PARTNER_CHAT
+    const website = threadId === WEBSITE_VISITORS
     setStartNewChat(newChat)
-    setStartId(threadId && threadId !== '1' && !newChat ? threadId : null)
+    setStartFilter(website ? { source: 'website', at: Date.now() } : null)
+    setStartId(threadId && threadId !== '1' && !newChat && !website ? threadId : null)
     setOpen(true)
   }, [])
 
@@ -80,6 +84,8 @@ export function MessagesButton({ className }: { className?: string }) {
       <CurvedPanel open={open} onClose={close} title="Messages" anchor={toggleRef}>
         {data ? (
           <MessageInbox
+            key={startFilter?.at ?? 'inbox'}
+            initialFilter={startFilter?.source}
             threads={data.threads}
             canEmail={data.canEmail}
             partnerAssistant={data.partnerAssistant}

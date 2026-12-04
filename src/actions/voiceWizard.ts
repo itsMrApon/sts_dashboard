@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { onAuthenticateUser } from '@/actions/auth'
 import { prismaClient } from '@/lib/prismaClient'
 import { draftStepsWithAi, loadOfferFacts } from '@/lib/wizard/draftSteps'
-import { getWizardForOwner } from '@/lib/wizard/wizardRepo'
+import { createWizardRecord, getWizardForOwner } from '@/lib/wizard/wizardRepo'
+import { normalizePagePath, pageLabel } from '@/lib/wizard/tourPages'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { getBusinessServices } from '@/lib/services/serviceConfig'
 import { PAID_ACCESS_ERROR, userCanGoLive } from '@/lib/billing/paidAccess'
@@ -28,8 +29,10 @@ import {
 
 type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
-function revalidateWizard(slug: string, webinarId: string | null) {
-  revalidatePath(`/wizard/${slug}`)
+/** Website tours per business: enough for every page type of a site, few enough to keep up. */
+const WEBSITE_TOUR_LIMIT = 30
+
+function revalidateWizard(webinarId: string | null) {
   revalidatePath('/services/wizard')
   if (webinarId) {
     // A product's own profile: its settings and share page.
@@ -88,7 +91,7 @@ export async function updateVoiceWizard(
   })
   await pruneStaleClips(existing.id, voice, steps)
 
-  revalidateWizard(slug, existing.webinarId)
+  revalidateWizard(existing.webinarId)
   return { ok: true, steps }
 }
 
@@ -122,7 +125,7 @@ export async function setVoiceWizardPublished(
     where: { id: wizard.id },
     data: { isPublished: published, publishedAt: published ? new Date() : null },
   })
-  revalidateWizard(slug, wizard.webinarId)
+  revalidateWizard(wizard.webinarId)
   return { ok: true, audioFailures: failed, audioKeyMissing: missingKey }
 }
 
@@ -152,3 +155,70 @@ export async function draftVoiceWizardSteps(input: {
   return { ok: true, ...draft }
 }
 
+
+/** Support → Tour: a tour for another page of your website, in the same voice and look as Home. */
+export async function addWebsiteTourPage(input: { path: string }): Promise<ActionResult<{ slug: string; pagePath: string }>> {
+  const userId = await requireUserId()
+  if (!userId) return { ok: false, error: 'UNAUTHENTICATED' }
+  const pagePath = normalizePagePath(typeof input?.path === 'string' ? input.path : '')
+  if (!pagePath) return { ok: false, error: 'Type a page of your website, like /pricing or /blog/*' }
+  const business = await getCreatorBusiness(userId)
+  if (!business) return { ok: false, error: 'Set up your business first.' }
+
+  const tours = await prismaClient.voiceWizard.findMany({
+    where: { userId, webinarId: null },
+    orderBy: { createdAt: 'asc' },
+    select: { pagePath: true, guideName: true, language: true, voice: true, theme: true, shape: true, settings: true },
+  })
+  if (tours.some((tour) => (tour.pagePath || '/') === pagePath)) return { ok: false, error: `${pageLabel(pagePath)} already has a tour.` }
+  if (tours.length >= WEBSITE_TOUR_LIMIT) return { ok: false, error: `Up to ${WEBSITE_TOUR_LIMIT} pages. Use a pattern like /blog/* for pages that share a layout.` }
+
+  const home = tours.find((tour) => tour.pagePath === '/') ?? tours[0]
+  const language: WizardLanguage = isWizardLanguage(home?.language) ? home.language : 'en'
+  const created = await createWizardRecord({
+    userId,
+    name: `${business.name} · ${pageLabel(pagePath)}`.slice(0, 255),
+    workspaceId: business.workspaceId,
+    language,
+    guideName: home?.guideName,
+    pagePath,
+  })
+  if (home) {
+    await prismaClient.voiceWizard.update({
+      where: { id: created.id },
+      data: { voice: home.voice, theme: home.theme, shape: home.shape, settings: home.settings ?? {} },
+    })
+  }
+  revalidatePath('/services/wizard')
+  return { ok: true, slug: created.slug, pagePath }
+}
+
+/** Moves a website tour to another page of your website. */
+export async function setWebsiteTourPage(slug: string, path: string): Promise<ActionResult<{ pagePath: string }>> {
+  const userId = await requireUserId()
+  if (!userId) return { ok: false, error: 'UNAUTHENTICATED' }
+  const pagePath = normalizePagePath(typeof path === 'string' ? path : '')
+  if (!pagePath) return { ok: false, error: 'Type a page of your website, like /pricing or /blog/*' }
+  const wizard = await getWizardForOwner(slug, userId)
+  if (!wizard || wizard.webinarId) return { ok: false, error: 'Tour not found' }
+  const taken = await prismaClient.voiceWizard.findFirst({
+    where: { userId, webinarId: null, pagePath, NOT: { id: wizard.id } },
+    select: { id: true },
+  })
+  if (taken) return { ok: false, error: `${pageLabel(pagePath)} already has a tour.` }
+  await prismaClient.voiceWizard.update({ where: { id: wizard.id }, data: { pagePath } })
+  revalidatePath('/services/wizard')
+  return { ok: true, pagePath }
+}
+
+/** Removes one page's tour. Home stays: it is where every business starts. */
+export async function deleteWebsiteTourPage(slug: string): Promise<ActionResult> {
+  const userId = await requireUserId()
+  if (!userId) return { ok: false, error: 'UNAUTHENTICATED' }
+  const wizard = await getWizardForOwner(slug, userId)
+  if (!wizard || wizard.webinarId) return { ok: false, error: 'Tour not found' }
+  if ((wizard.pagePath || '/') === '/') return { ok: false, error: 'The Home tour stays. Turn it off instead.' }
+  await prismaClient.voiceWizard.delete({ where: { id: wizard.id } })
+  revalidatePath('/services/wizard')
+  return { ok: true }
+}

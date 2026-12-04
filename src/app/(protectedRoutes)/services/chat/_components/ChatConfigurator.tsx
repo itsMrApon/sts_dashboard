@@ -1,17 +1,14 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { Gauge, MessageSquare, MessagesSquare, Palette, Paperclip, Plus, RotateCcw, ShieldCheck, Sparkles, X } from 'lucide-react'
+import { Gauge, MessageSquare, MessagesSquare, Paperclip, Plus, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { saveAssistantBehaviour, type AssistantSummary } from '@/actions/assistants'
-import { PublicServiceShell } from '@/app/(publicRoutes)/_components/PublicServiceShell'
-import { ChatRoom } from '@/app/(publicRoutes)/chat/[roomName]/_components/ChatRoom'
-import type { SocialAccountInput } from '@/app/(publicRoutes)/speak/[roomName]/_lib/humanContacts'
+import type { SocialAccountInput } from '@/lib/services/humanContacts'
 import { saveServiceLook } from '@/actions/services'
 import { ServiceAssistantPicker } from '@/components/services/studio/ServiceAssistantPicker'
 import { ServiceStudio } from '@/components/services/studio/ServiceStudio'
 import {
-  AccentPicker,
   ChoiceCards,
   Field,
   Segmented,
@@ -74,7 +71,6 @@ const label = <T extends string>(options: readonly { id: T; label: string }[], i
   options.find((option) => option.id === id)?.label ?? id
 
 export function ChatConfigurator(props: Props) {
-  const { roomName } = props
   const isAssistant = props.mode === 'assistant'
   const agentName = props.assistant?.name ?? 'Your assistant'
   const initial = props.mode === 'service' ? props.initial : { enabled: props.live, config: props.initialConfig }
@@ -83,7 +79,6 @@ export function ChatConfigurator(props: Props) {
   const [saved, setSaved] = useState(() => JSON.stringify({ enabled: initial.enabled, config: initial.config }))
   const [isSaving, startSaving] = useTransition()
   const [newSuggestion, setNewSuggestion] = useState('')
-  const [liveKey, setLiveKey] = useState(0)
 
   const dirty = JSON.stringify({ enabled, config }) !== saved
   // The status pill shows what visitors get now, i.e. the last saved switch.
@@ -103,7 +98,7 @@ export function ChatConfigurator(props: Props) {
         toast.success('Chat behaviour saved')
         return
       }
-      const result = await saveServiceLook({ service: 'chat', enabled, look: { accent: config.accent } })
+      const result = await saveServiceLook({ service: 'chat', enabled, look: {} })
       if (!result.ok) {
         toast.error(result.error)
         return
@@ -129,42 +124,20 @@ export function ChatConfigurator(props: Props) {
     setNewSuggestion('')
   }
 
-  const hostedPath = `/business/${encodeURIComponent(roomName)}#chat`
   const live =
     props.mode === 'service'
       ? {
-          href: hostedPath,
-          actions: (
-            <button
-              type="button"
-              onClick={() => setLiveKey((key) => key + 1)}
-              aria-label="Restart the chat"
-              title="Restart the chat"
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-          ),
-          content: (
-            <PublicServiceShell businessName={props.businessName} service="chat" links={{}} embedded>
-              <ChatRoom
-                key={liveKey}
-                roomName={roomName}
-                agentName={agentName}
-                config={config}
-                isOwner
-                socialAccounts={props.socialAccounts}
-              />
-            </PublicServiceShell>
-          ),
+          image: '/services/previews/chat.webp',
+          imageAlt: 'Chat AI as a pop-up chat on a website',
         }
       : undefined
 
   return (
     <ServiceStudio
+      results="chat"
       name={isAssistant ? `${agentName} · Chat` : 'Chat AI'}
       icon={MessageSquare}
-      tagline={isAssistant ? 'How this assistant chats: persona, greeting, behaviour. Colours live in Services → Chat AI.' : undefined}
+      tagline={isAssistant ? 'How this assistant chats: persona, greeting, behaviour. Your website draws its own design.' : undefined}
       status={
         isAssistant
           ? { live: initial.enabled, label: initial.enabled ? 'Running Chat AI' : 'Not in use' }
@@ -423,19 +396,6 @@ export function ChatConfigurator(props: Props) {
         </p>
       </StudioSection>
       </>
-      ) : null}
-
-      {!isAssistant ? (
-      <StudioSection
-        id="look"
-        icon={Palette}
-        accent="rose"
-        title="Look"
-      >
-        <Field label="Accent colour">
-          <AccentPicker value={config.accent} onChange={(value) => patch({ accent: value })} />
-        </Field>
-      </StudioSection>
       ) : null}
 
       {isAssistant ? (

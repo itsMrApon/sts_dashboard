@@ -180,8 +180,10 @@ type Conversation = Awaited<ReturnType<typeof ownedConversations>>[number]
 /** `mine`: a partner chat, where the creator wrote the user turns and the assistant answered. */
 function toInboxMessages(stored: StoredMessage[], prefix = '', mine = false): InboxMessage[] {
   return stored.map((m, i) => ({
-    id: `${prefix}${i}`,
-    who: m.role === 'user' ? (mine ? 'you' : 'them') : m.from === 'creator' ? 'you' : m.from === 'agent' ? 'agent' : 'ai',
+    id: m.call ? `call:${m.call.transcriptId}` : `${prefix}${i}`,
+    // A website call shows as a call card with its transcript.
+    ...(m.call ? { call: { durationSec: m.call.durationSec, outcome: m.call.outcome, lines: m.call.lines } } : {}),
+    who: m.call ? 'call' : m.role === 'user' ? (mine ? 'you' : 'them') : m.from === 'creator' ? 'you' : m.from === 'agent' ? 'agent' : 'ai',
     text: m.content,
     subject: m.subject,
     at: m.timestamp ?? null,
@@ -243,6 +245,14 @@ function describeConversation(c: Conversation, index: LeadIndex, contacts: Await
       (contact?.email ? index.byEmail.get(contact.email.toLowerCase()) : undefined) ??
       (contact?.phone ? index.byPhone.get(phoneKey(contact.phone)) : undefined) ??
       null
+  } else if (source === 'website') {
+    // A form they sent says who they are: its name for the title, its email or phone for the lead.
+    const answers = readStoredMessages(c.messages).flatMap((m) => m.form?.answers ?? [])
+    const find = (pattern: RegExp) => answers.find((answer) => pattern.test(answer.label) && answer.value.trim())?.value.trim()
+    const email = answers.map((answer) => answer.value.trim()).find((value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))
+    const phone = find(/phone|mobile|whatsapp|ফোন|মোবাইল/iu)
+    title = find(/name|নাম/iu)?.slice(0, 60) || email || 'Website visitor'
+    lead = (email ? index.byEmail.get(email.toLowerCase()) : undefined) ?? (phone ? index.byPhone.get(phoneKey(phone)) : undefined) ?? null
   }
   const stored = readStoredMessages(c.messages)
   const summary = summarize(toInboxMessages(stored, '', source === 'assistant'))

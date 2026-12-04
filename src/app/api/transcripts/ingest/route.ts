@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prismaClient } from '@/lib/prismaClient'
 import { analyseTranscript } from '@/lib/leads/analyseTranscript'
+import { attachWebsiteCall } from '@/lib/messages/websiteVisitors'
 
 export async function POST(req: NextRequest) {
   const apiKey = req.headers.get('x-api-key')
@@ -44,6 +45,9 @@ export async function POST(req: NextRequest) {
         summary: analysis.summary,
       },
     })
+
+    // A call a visitor started on your website joins their Messages thread.
+    await attachWebsiteCall(record)
 
     const ingestUrl = `${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/events/ingest`
     await fetch(ingestUrl, {

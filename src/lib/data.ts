@@ -1,4 +1,5 @@
-import { Sparkle, Webcam, Home, Users, Settings, Globe, Megaphone, Share2 } from 'lucide-react'
+import { Sparkle, Webcam, Home, Users, Wallet, Globe, Megaphone, Share2 } from 'lucide-react'
+/** Meridian model: each area is named for the business job it does (Sales, Support, Marketing…); the routes stay the same. */
 export const sidebarData = [
   {
     id: 1,
@@ -8,44 +9,44 @@ export const sidebarData = [
   },
   {
     id: 2,
-    title: 'Projects',
+    title: 'Sales',
     icon: Webcam,
     link: '/projects',
   },
   {
     id: 3,
-    title: 'Services',
+    title: 'Support',
     icon: Globe,
     link: '/services',
   },
   {
     id: 4,
-    title: 'Social',
+    title: 'Tools',
     icon: Share2,
     link: '/social',
   },
   {
     id: 5,
-    title: 'Leads',
+    title: 'Marketing',
     icon: Users,
     link: '/lead',
   },
   {
     id: 6,
-    title: 'Integrations',
+    title: 'Sources',
     icon: Megaphone,
     link: '/integrations',
   },
   {
     id: 7,
-    title: 'Ai Agents',
+    title: 'Operations',
     icon: Sparkle,
     link: '/ai-agents',
   },
   {
     id: 8,
-    title: 'Settings',
-    icon: Settings,
+    title: 'Finance',
+    icon: Wallet,
     link: '/settings',
   },
 ]

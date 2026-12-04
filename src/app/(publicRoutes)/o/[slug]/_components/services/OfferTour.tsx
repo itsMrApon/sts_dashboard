@@ -2,7 +2,7 @@
 
 import type { Ref } from 'react'
 import type { PublicWizard } from '@/lib/wizard/types'
-import { WizardTour, type WizardTourControl } from '@/app/(publicRoutes)/wizard/[slug]/_components/WizardTour'
+import { WizardTour, type WizardTourControl } from './WizardTour'
 
 export type OfferTourControl = WizardTourControl
 

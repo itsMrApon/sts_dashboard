@@ -745,7 +745,7 @@ function WaysStep({ frame, offer, startTime, onSaved }: { frame: FrameProps; off
                 {panels.includes('WIZARD') ? (
                   <p className="text-xs text-white/70">
                     The tour is {offer.tour.status === 'published' ? 'live' : 'a draft'} ({offer.tour.steps} steps).{' '}
-                    <Link href={`/services/wizard?product=${offer.id}`} className="underline underline-offset-2">Edit it in Services → Tour</Link>
+                    <Link href={`/projects/${offer.id}/tour`} className="underline underline-offset-2">Edit the tour steps</Link>
                   </p>
                 ) : null}
                 <label className="flex flex-col gap-1.5 text-xs text-white/75">

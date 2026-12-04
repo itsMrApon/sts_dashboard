@@ -103,6 +103,7 @@ export function MessageInbox({
   threads,
   onRefresh,
   initialOpenId = null,
+  initialFilter,
   urlParam = 't',
   className,
   partnerAssistant = null,
@@ -117,6 +118,8 @@ export function MessageInbox({
   /** Reload the list (the Messages panel fetches it itself); defaults to refreshing the page. */
   onRefresh?: () => void
   initialOpenId?: string | null
+  /** Open on one kind of conversation, with the list showing (e.g. website visitors). */
+  initialFilter?: InboxSource
   /** Query parameter that holds the open conversation, so a link can open it. */
   urlParam?: string
   className?: string
@@ -125,10 +128,10 @@ export function MessageInbox({
   const refresh = onRefresh ?? (() => router.refresh())
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useState<Filter>(initialFilter ?? 'all')
   const [openId, setOpenId] = useState<string | null>(initialOpenId)
   /** Phones show one thing at a time: the list, or the open chat (a new chat when none is open). */
-  const [mobileList, setMobileList] = useState(false)
+  const [mobileList, setMobileList] = useState(Boolean(initialFilter))
   const [thread, setThread] = useState<ThreadDetail | null>(null)
   const [, startLoading] = useTransition()
   const [patches, setPatches] = useState<Record<string, ThreadPatch>>({})
@@ -295,7 +298,7 @@ export function MessageInbox({
   }
 
   const activeId = thread?.id && shown.some((t) => t.id === thread.id) ? thread.id : openId
-  const filters: Filter[] = ['all', 'waiting', 'drafts', ...sources, ...(archivedCount || filter === 'archived' ? (['archived'] as Filter[]) : [])]
+  const filters: Filter[] = ['all', 'waiting', 'drafts', ...sources, ...(initialFilter && !sources.includes(initialFilter) ? [initialFilter] : []), ...(archivedCount || filter === 'archived' ? (['archived'] as Filter[]) : [])]
 
   return (
     // data-sakuga="off": the chatcn sidebar puts icons first in its buttons, which the app's

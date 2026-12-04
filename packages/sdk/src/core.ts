@@ -12,6 +12,7 @@ import {
   type StsSpeakConnection,
   type StsWizard,
 } from './types.js'
+import { cleanPath, sectionsOnPage, tourForPage } from './tourPages.js'
 
 const SESSION_HEADER = 'X-Sts-Session'
 const SITE_KEY_HEADER = 'X-Sts-Site-Key'
@@ -145,6 +146,46 @@ export function createSts(options: StsOptions) {
     wizard: {
       async load(slug: string): Promise<StsWizard> {
         return (await request<{ wizard: StsWizard }>(`/api/sdk/v1/wizards/${encodeURIComponent(slug)}`)).wizard
+      },
+      /**
+       * Tells your dashboard (Support → Results) how far visitors get: a step played, the tour's
+       * end, or a step's button clicked. The React and Vue hooks call it for you; never throws.
+       */
+      /**
+       * The published tour for a page of your website (default: the page the visitor is on), or
+       * null when that page has none.
+       */
+      async forPage(pathname?: string): Promise<StsWizard | null> {
+        const path = pathname ?? (typeof location === 'undefined' ? '/' : location.pathname)
+        const match = tourForPage((await ensureSession()).info.services.wizards, path)
+        return match ? (await request<{ wizard: StsWizard }>(`/api/sdk/v1/wizards/${encodeURIComponent(match.slug)}`)).wizard : null
+      },
+      /**
+       * Tells your dashboard which tour spots (`data-sts-step`) this page has, so Support → Tour
+       * offers them by name. Once per page per visit; the React and Vue hooks call it. Never throws.
+       */
+      reportPage(pathname?: string): void {
+        if (typeof location === 'undefined') return
+        const path = cleanPath(pathname ?? location.pathname)
+        const key = `sts-page:${path}`
+        try {
+          if (sessionStorage.getItem(key)) return
+          sessionStorage.setItem(key, '1')
+        } catch {
+          // No storage: report anyway, the server keeps one row per page.
+        }
+        void request('/api/sdk/v1/pages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path, sections: sectionsOnPage() }),
+        }).catch(() => undefined)
+      },
+      report(slug: string, kind: 'step' | 'finish' | 'click', stepId?: string): void {
+        void request('/api/sdk/v1/activity', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind, tour: slug, step: stepId }),
+        }).catch(() => undefined)
       },
     },
     business: {

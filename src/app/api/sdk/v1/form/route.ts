@@ -2,6 +2,7 @@ import { EMBED_DAILY_QUOTAS, EMBED_RATE_LIMITS } from '@/lib/embed/rateLimit'
 import { submitBusinessForm } from '@/lib/services/formSubmit'
 import { getBusinessServices } from '@/lib/services/serviceConfig'
 import { guardSdkRequest, sdkJson, sdkOptions, serviceDisabled } from '@/lib/sdk/sdkGuard'
+import { sdkVisitorId } from '@/lib/services/activity'
 
 export async function OPTIONS(request: Request) {
   return sdkOptions(request)
@@ -38,6 +39,8 @@ export async function POST(request: Request) {
       values: body?.values,
       consent: body?.consent === true,
       source: 'sdk',
+      roomName: guard.business.roomName,
+      visitorId: sdkVisitorId(guard.claims.sid),
     })
     if (!result.ok) {
       return sdkJson({ error: result.error, code: result.code, fieldId: result.fieldId ?? null }, guard.corsHeaders, {

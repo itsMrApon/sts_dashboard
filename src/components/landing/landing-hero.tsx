@@ -198,7 +198,9 @@ export function LandingHero({
   return (
     <div
       className={cn(
-        "relative isolate flex min-h-[50rem] w-full items-center justify-center overflow-hidden px-5 py-24 sm:px-8",
+        "relative isolate flex w-full justify-center overflow-hidden px-5 sm:px-8",
+        // with `top` (the signed-in /home), start right under the header instead of centring in a tall box
+        top ? "items-start pt-0 pb-24" : "min-h-[50rem] items-center py-24",
         className,
       )}
     >

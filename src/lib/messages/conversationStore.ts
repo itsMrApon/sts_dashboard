@@ -21,6 +21,17 @@ export type StoredMessage = {
   via?: 'email' | 'whatsapp'
   /** Emails only: the Message-ID, so the answer threads under it. */
   messageId?: string
+  /** A website voice call: `content` is its summary, this its transcript (shown as a call card). */
+  call?: StoredCall
+  /** A website form they sent: `subject` is the form's title, `content` the answers as text. */
+  form?: { submissionId: string | null; answers: { label: string; value: string }[] }
+}
+
+export type StoredCall = {
+  transcriptId: string
+  durationSec: number | null
+  outcome: string | null
+  lines: { role: 'user' | 'agent'; text: string }[]
 }
 
 const MESSAGE_LIMIT = 200

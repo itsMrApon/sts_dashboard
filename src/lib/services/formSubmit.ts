@@ -1,6 +1,7 @@
 import 'server-only'
 import { prismaClient } from '@/lib/prismaClient'
 import { canSendEmail, sendPlainEmail } from '@/lib/email/sendEmail'
+import { attachWebsiteForm } from '@/lib/messages/websiteVisitors'
 import { FORM_HONEYPOT_FIELD, validateFormValues, type FormServiceConfig } from '@/lib/services/types'
 
 export type FormSubmitResult =
@@ -61,6 +62,9 @@ export async function submitBusinessForm(input: {
   source: keyof typeof SOURCE_LABEL
   /** Where the visitor came from (the link's `?src=` tag), already normalized. */
   cameFrom?: string | null
+  /** The business room and the visitor's conversation key: the answers join their Messages thread. */
+  roomName?: string
+  visitorId?: string | null
 }): Promise<FormSubmitResult> {
   // Spam trap: bots fill every field, including the hidden one. Look successful, send nothing.
   const trap = (input.values as Record<string, unknown> | null)?.[FORM_HONEYPOT_FIELD]
@@ -86,12 +90,27 @@ export async function submitBusinessForm(input: {
           cameFrom: input.cameFrom ?? null,
         })
 
+  // Messages is where you reply to people, so every real form lands there first.
+  const inMessages = Boolean(savedId && input.roomName)
+  if (savedId && input.roomName) {
+    await attachWebsiteForm({
+      roomName: input.roomName,
+      userId: input.ownerUserId,
+      visitorId: input.visitorId ?? null,
+      submissionId: savedId,
+      formTitle: input.config.title,
+      answers: answers.map(({ label, value }) => ({ label, value })),
+    })
+  }
+
   const owner = input.config.notifyEmail
     ? null
     : await prismaClient.user.findUnique({ where: { id: input.ownerUserId }, select: { email: true } })
   const to = input.config.notifyEmail || owner?.email?.trim()
   const deliveryFailed = (reason: string): FormSubmitResult => {
     console.warn(`[form] not delivered (${input.source}): ${reason}`)
+    // The answers are safe in Messages: the visitor is done; only the email copy is missing.
+    if (inMessages) return { ok: true, message: input.config.successMessage }
     return {
       ok: false,
       status: 503,

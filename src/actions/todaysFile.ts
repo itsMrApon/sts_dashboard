@@ -1,14 +1,13 @@
 'use server'
 
 import { onAuthenticateUser } from '@/actions/auth'
-import { TodaysFileInputError, getTodaysFile, setMoveDone, writeOwnMove, type TodaysFileView } from '@/lib/home/todaysFile'
+import { TASK_ID, TodaysFileInputError, getTodaysFile, setTaskDone, type TodaysFileView } from '@/lib/home/todaysFile'
 
-/** Today's File on /home: open it, tick a move done, or swap a move for your own. */
+/** Today's File on /home: open it, or tick a task on one of its cards. */
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/
-const MOVE_ID = /^[a-z]{2,12}$/
 
 async function currentUserId() {
   const auth = await onAuthenticateUser()
@@ -33,27 +32,22 @@ export async function openTodaysFileAction(input: { timeZone: string }): Promise
   }
 }
 
-export async function setMoveDoneAction(input: { day: string; moveId: string; done: boolean }): Promise<Result<TodaysFileView>> {
+export async function setTaskDoneAction(input: { day: string; cardId: string; taskId: string; done: boolean }): Promise<Result<TodaysFileView>> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
-  if (typeof input?.day !== 'string' || !DAY.test(input.day) || typeof input.moveId !== 'string' || !MOVE_ID.test(input.moveId) || typeof input.done !== 'boolean') {
-    return { ok: false, error: 'That move is gone. Reload the page.' }
+  if (
+    typeof input?.day !== 'string' ||
+    !DAY.test(input.day) ||
+    typeof input.cardId !== 'string' ||
+    !TASK_ID.test(input.cardId) ||
+    typeof input.taskId !== 'string' ||
+    !TASK_ID.test(input.taskId) ||
+    typeof input.done !== 'boolean'
+  ) {
+    return { ok: false, error: 'That task is gone. Reload the page.' }
   }
   try {
-    return { ok: true, data: await setMoveDone(userId, input.day, input.moveId, input.done) }
-  } catch (error) {
-    return { ok: false, error: failure(error) }
-  }
-}
-
-export async function writeOwnMoveAction(input: { day: string; moveId: string; text: string }): Promise<Result<TodaysFileView>> {
-  const userId = await currentUserId()
-  if (!userId) return { ok: false, error: 'Sign in again.' }
-  if (typeof input?.day !== 'string' || !DAY.test(input.day) || typeof input.moveId !== 'string' || !MOVE_ID.test(input.moveId) || typeof input.text !== 'string') {
-    return { ok: false, error: 'That move is gone. Reload the page.' }
-  }
-  try {
-    return { ok: true, data: await writeOwnMove(userId, input.day, input.moveId, input.text) }
+    return { ok: true, data: await setTaskDone(userId, input.day, input.cardId, input.taskId, input.done) }
   } catch (error) {
     return { ok: false, error: failure(error) }
   }

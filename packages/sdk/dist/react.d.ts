@@ -72,9 +72,15 @@ export declare function useStsForm(): {
  * Voice tour across your own page. Tag sections with `data-sts-step="…"`; style `[data-sts-active]`.
  * Each business has one wizard, so `slug` is optional.
  */
-export declare function useStsWizard(slug?: string): {
+/**
+ * The tour for the page the visitor is on (each page of your website has its own, set in
+ * Support → Tour). In Next.js pass `usePathname()` so it follows client-side navigation; pass a
+ * `slug` to play one tour anywhere. `wizard` stays null on a page with no tour.
+ */
+export declare function useStsWizard(slug?: string, pathname?: string): {
     wizard: StsWizard | null;
     ready: boolean;
+    clicked: (clickedStep: StsWizardStep) => void;
     start: () => void;
     follow: () => void;
     savedSound: () => "on" | "off" | null;

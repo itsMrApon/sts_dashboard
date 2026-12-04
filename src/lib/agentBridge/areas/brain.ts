@@ -31,7 +31,7 @@ export const BRAIN_TOOLS: AgentTool[] = [
     async run(ctx) {
       const brain = await loadBusinessBrain(ctx.userId)
       if (!brain) throw new Error(NO_BUSINESS)
-      const offers = { businessPageUrl: brain.businessPageUrl, primaryOfferUrl: brain.primaryOfferUrl, offers: brain.offers }
+      const offers = { primaryOfferUrl: brain.primaryOfferUrl, offers: brain.offers }
       return { text: JSON.stringify(offers, null, 2), structured: offers }
     },
   },

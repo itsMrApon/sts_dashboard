@@ -27,6 +27,7 @@ import {
   type FormServiceConfig,
   type SpeakServiceConfig,
 } from '@/lib/services/types'
+import { loadServiceResults, type ServiceResults } from '@/lib/services/serviceResults'
 
 type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
@@ -235,4 +236,17 @@ export async function draftFormWithAI(agentId: string): Promise<
   })
   const { title, description, submitLabel, successMessage, fields } = config
   return { ok: true, draft: { title, description, submitLabel, successMessage, fields } }
+}
+
+/** Support → Results for one service: the last 7 days, counted from what visitors did. */
+export async function loadServiceResultsAction(kind: string): Promise<ActionResult<{ results: ServiceResults }>> {
+  if (kind !== 'chat' && kind !== 'speak' && kind !== 'form' && kind !== 'wizard') return { ok: false, error: 'Unknown service' }
+  const business = await myBusiness()
+  if (!business) return { ok: false, error: 'UNAUTHENTICATED' }
+  try {
+    return { ok: true, results: await loadServiceResults(business, kind) }
+  } catch (error) {
+    console.error('[results]', kind, error)
+    return { ok: false, error: 'Couldn’t load results. Try again.' }
+  }
 }

@@ -7,6 +7,7 @@ import { getSiteKeyFromRequest } from '@/lib/embed/verifySiteKeyAccess'
 import { buildSdkSessionPayload } from '@/lib/sdk/sdkPayload'
 import { sdkError, sdkJson, sdkOptions, SDK_ROUTE_ERROR_CORS } from '@/lib/sdk/sdkGuard'
 import { withRouteErrors } from '@/lib/http/routeErrors'
+import { recordActivity, sdkVisitorId } from '@/lib/services/activity'
 export const OPTIONS = withRouteErrors('api/sdk/v1/session', async function OPTIONS(request: Request) {
   return sdkOptions(request)
 }, SDK_ROUTE_ERROR_CORS)
@@ -30,6 +31,15 @@ export const POST = withRouteErrors('api/sdk/v1/session', async function POST(re
 
   const business = await getBusinessByRoomName(config.roomName)
   if (!business) return sdkError(request, 404, 'BUSINESS_NOT_FOUND', 'Business not found.')
+
+  // One visit per session (Support → Results counts each visitor once).
+  void recordActivity({
+    workspaceId: business.workspaceId,
+    service: 'site',
+    kind: 'visit',
+    via: 'sdk',
+    visitorId: sdkVisitorId(issued.session.claims.sid),
+  })
 
   return sdkJson(
     { session: sessionPayload(issued.session), ...(await buildSdkSessionPayload(business)) },

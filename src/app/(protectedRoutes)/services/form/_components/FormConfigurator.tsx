@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useState, useTransition } from 'react'
 import {
   AlertTriangle,
   ArrowDown,
@@ -10,21 +10,18 @@ import {
   FileText,
   ListChecks,
   Loader2,
-  Palette,
   PartyPopper,
   Plus,
-  RotateCcw,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { saveAssistantBehaviour, type AssistantSummary } from '@/actions/assistants'
-import { draftFormWithAI, saveServiceLook, submitFormPreview } from '@/actions/services'
-import { FormFlow } from '@/components/services/form/FormFlow'
+import { draftFormWithAI, saveServiceLook } from '@/actions/services'
 import { ServiceAssistantPicker } from '@/components/services/studio/ServiceAssistantPicker'
 import { ServiceStudio } from '@/components/services/studio/ServiceStudio'
-import { AccentPicker, ChoiceCards, Field, StudioSection, ToggleRow } from '@/components/services/studio/StudioPrimitives'
+import { ChoiceCards, Field, StudioSection, ToggleRow } from '@/components/services/studio/StudioPrimitives'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -74,7 +71,7 @@ type Props =
 const TYPED_ANSWER: FormFieldType[] = ['text', 'textarea', 'email', 'phone', 'number', 'url']
 
 export function FormConfigurator(props: Props) {
-  const { roomName, emailReady } = props
+  const { emailReady } = props
   const isAssistant = props.mode === 'assistant'
   const ownerEmail = props.mode === 'assistant' ? props.ownerEmail : ''
   const initial = props.mode === 'service' ? props.initial : { enabled: props.live, config: props.initialConfig }
@@ -83,8 +80,6 @@ export function FormConfigurator(props: Props) {
   const [saved, setSaved] = useState(() => JSON.stringify({ enabled: initial.enabled, config: initial.config }))
   const [isSaving, startSaving] = useTransition()
   const [isDrafting, startDrafting] = useTransition()
-  // Remounts the preview (back to question 1, answers cleared).
-  const [previewKey, setPreviewKey] = useState(0)
 
   const dirty = JSON.stringify({ enabled, config }) !== saved
   const savedEnabled = (JSON.parse(saved) as { enabled: boolean }).enabled
@@ -93,11 +88,6 @@ export function FormConfigurator(props: Props) {
   const patchField = (id: string, partial: Partial<FormField>) =>
     patch({ fields: config.fields.map((field) => (field.id === id ? { ...field, ...partial } : field)) })
 
-  // Blank choices being typed stay in the editor but not in the preview.
-  const previewConfig = useMemo(
-    () => ({ ...config, fields: config.fields.map((field) => ({ ...field, options: field.options.filter((option) => option.trim()) })) }),
-    [config],
-  )
 
   const moveField = (index: number, direction: -1 | 1) => {
     const target = index + direction
@@ -127,7 +117,7 @@ export function FormConfigurator(props: Props) {
           toast.success('Form saved')
           return
         }
-        const result = await saveServiceLook({ service: 'form', enabled, look: { accent: config.accent, theme: config.theme } })
+        const result = await saveServiceLook({ service: 'form', enabled, look: {} })
         if (!result.ok) {
           toast.error(result.error)
           return
@@ -157,35 +147,18 @@ export function FormConfigurator(props: Props) {
           return
         }
         patch(result.draft)
-        setPreviewKey((key) => key + 1)
         toast.success('Draft ready. Review the questions, then save.')
       }),
     )
 
-  const preview = (
-    <FormFlow
-      key={previewKey}
-      frame="embedded"
-      config={previewConfig}
-      defaultCountry="US"
-      followRedirect={false}
-      onSubmit={async (values, consent) => {
-        if (isAssistant && !initial.enabled) {
-          return { ok: false, error: 'Test sends use the live form. Make this assistant run Form (Services → Form) to test sending.' }
-        }
-        if (dirty) return { ok: false, error: 'Save the form first. Test sends use the saved version.' }
-        return submitFormPreview({ values, consent })
-      }}
-    />
-  )
-
   return (
     <ServiceStudio
+      results="form"
       name={isAssistant ? `${props.assistant?.name} · Form` : 'Form'}
       icon={ClipboardList}
       tagline={
         isAssistant
-          ? 'What this assistant\'s form asks, one question at a time. Colours and background live in Services → Form.'
+          ? 'What this assistant\'s form asks, one question at a time. Your website draws its own design.'
           : undefined
       }
       status={
@@ -202,19 +175,8 @@ export function FormConfigurator(props: Props) {
         isAssistant
           ? undefined
           : {
-              href: `/business/${encodeURIComponent(roomName)}#form`,
-              content: preview,
-              actions: (
-                <button
-                  type="button"
-                  onClick={() => setPreviewKey((key) => key + 1)}
-                  aria-label="Restart the form"
-                  title="Restart the form"
-                  className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                </button>
-              ),
+              image: '/services/previews/form.webp',
+              imageAlt: 'The callback form, one question at a time, on a website',
             }
       }
       guide={
@@ -503,30 +465,6 @@ export function FormConfigurator(props: Props) {
       </>
       ) : null}
 
-      {!isAssistant ? (
-      <StudioSection
-        id="look"
-        icon={Palette}
-        accent="rose"
-        title="Look"
-      >
-        <Field label="Background">
-          <ChoiceCards
-            ariaLabel="Background"
-            columns={2}
-            value={config.theme}
-            options={[
-              { id: 'light', label: 'Light' },
-              { id: 'dark', label: 'Dark' },
-            ]}
-            onChange={(theme) => patch({ theme })}
-          />
-        </Field>
-        <Field label="Accent colour">
-          <AccentPicker value={config.accent} onChange={(value) => patch({ accent: value })} />
-        </Field>
-      </StudioSection>
-      ) : null}
     </ServiceStudio>
   )
 }

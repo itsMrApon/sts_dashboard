@@ -33,6 +33,8 @@ export async function createWizardRecord(input: {
   workspaceId: string | null
   language: WizardLanguage
   guideName?: string
+  /** Website tours: the page it plays on. */
+  pagePath?: string | null
 }) {
   const guideName = input.guideName?.trim() || 'Nova'
   const facts = await loadBusinessFacts({ workspaceId: input.workspaceId, fallbackName: input.name })
@@ -44,6 +46,7 @@ export async function createWizardRecord(input: {
       guideName,
       language: input.language,
       slug: slugify(input.name),
+      pagePath: input.pagePath ?? null,
       steps: templateSteps(facts, guideName, input.language),
     },
     select: { id: true, slug: true },
@@ -69,6 +72,8 @@ export async function getWizardForOwner(slug: string, userId: string) {
     theme: isWizardThemeId(wizard.theme) ? wizard.theme : 'obsidian',
     shape: isWizardShape(wizard.shape) ? wizard.shape : 'circle',
     workspaceId: wizard.workspaceId,
+    /** Website tours: the page of the creator's website it plays on. */
+    pagePath: wizard.pagePath,
     /** Set when this is a product's own tour. */
     webinarId: wizard.webinarId,
     /** The product this profile belongs to, and its AI agent (set in the product's settings). */
@@ -125,26 +130,57 @@ export async function getPublicWizard(slug: string, viewerUserId: string | null)
   }
 }
 
-/** Single-business model: each business has exactly one wizard, created on first visit. */
-export async function getOrCreateBusinessWizard(business: CreatorBusiness) {
-  const existing = await prismaClient.voiceWizard.findFirst({
+/** A website tour (one per page of the creator's website): `slug` when given, else the Home page tour. */
+export async function getOrCreateBusinessWizard(business: CreatorBusiness, slug?: string | null) {
+  const tours = await prismaClient.voiceWizard.findMany({
     where: { userId: business.userId, webinarId: null },
     orderBy: { createdAt: 'asc' },
-    select: { slug: true },
+    select: { slug: true, pagePath: true },
   })
-  const slug =
-    existing?.slug ??
+  const picked =
+    (slug ? tours.find((tour) => tour.slug === slug) : null) ?? tours.find((tour) => tour.pagePath === '/') ?? tours[0]
+  const tourSlug =
+    picked?.slug ??
     (
       await createWizardRecord({
         userId: business.userId,
         name: `${business.name} tour`,
         workspaceId: business.workspaceId,
         language: 'en',
+        pagePath: '/',
       })
     ).slug
-  const wizard = await getWizardForOwner(slug, business.userId)
+  const wizard = await getWizardForOwner(tourSlug, business.userId)
   if (!wizard) throw new Error('WIZARD_NOT_FOUND')
   return wizard
+}
+
+export type WebsiteTourPage = { slug: string; pagePath: string; isPublished: boolean; stepCount: number }
+
+/** Every website tour, one per page: Home first, then by path. */
+export async function listWebsiteTours(userId: string): Promise<WebsiteTourPage[]> {
+  const rows = await prismaClient.voiceWizard.findMany({
+    where: { userId, webinarId: null },
+    select: { slug: true, pagePath: true, isPublished: true, steps: true },
+  })
+  return rows
+    .map((row) => ({
+      slug: row.slug,
+      pagePath: row.pagePath || '/',
+      isPublished: row.isPublished,
+      stepCount: Array.isArray(row.steps) ? row.steps.length : 0,
+    }))
+    .sort((a, b) => (a.pagePath === '/' ? -1 : b.pagePath === '/' ? 1 : a.pagePath.localeCompare(b.pagePath)))
+}
+
+/** Pages the SDK has seen on the creator's website, with the tour spots on each (newest first). */
+export async function listWebsitePages(workspaceId: string) {
+  return prismaClient.websitePage.findMany({
+    where: { workspaceId },
+    orderBy: { seenAt: 'desc' },
+    take: 100,
+    select: { path: true, sections: true },
+  })
 }
 
 /**
@@ -211,36 +247,4 @@ export async function ensureOfferTourQuietly(input: { webinarId: string; userId:
   } catch (error) {
     console.warn('[wizard] could not create the product tour', input.webinarId, error)
   }
-}
-
-export type WizardProfile = {
-  /** null for the business tour. */
-  webinarId: string | null
-  label: string
-  isPublished: boolean
-}
-
-/** The business tour plus one profile per product, for the profile switcher in Services → Wizard. */
-export async function listWizardProfiles(userId: string): Promise<WizardProfile[]> {
-  const [business, products] = await Promise.all([
-    prismaClient.voiceWizard.findFirst({
-      where: { userId, webinarId: null },
-      orderBy: { createdAt: 'asc' },
-      select: { isPublished: true },
-    }),
-    prismaClient.webinar.findMany({
-      where: { presenterId: userId, deletedAt: null },
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-      select: { id: true, title: true, tour: { select: { isPublished: true } } },
-    }),
-  ])
-  return [
-    { webinarId: null, label: 'Business', isPublished: business?.isPublished ?? false },
-    ...products.map((product) => ({
-      webinarId: product.id,
-      label: product.title,
-      isPublished: product.tour?.isPublished ?? false,
-    })),
-  ]
 }

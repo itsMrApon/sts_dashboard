@@ -26,6 +26,21 @@ export declare function createSts(options: StsOptions): {
     };
     wizard: {
         load(slug: string): Promise<StsWizard>;
+        /**
+         * Tells your dashboard (Support → Results) how far visitors get: a step played, the tour's
+         * end, or a step's button clicked. The React and Vue hooks call it for you; never throws.
+         */
+        /**
+         * The published tour for a page of your website (default: the page the visitor is on), or
+         * null when that page has none.
+         */
+        forPage(pathname?: string): Promise<StsWizard | null>;
+        /**
+         * Tells your dashboard which tour spots (`data-sts-step`) this page has, so Support → Tour
+         * offers them by name. Once per page per visit; the React and Vue hooks call it. Never throws.
+         */
+        reportPage(pathname?: string): void;
+        report(slug: string, kind: "step" | "finish" | "click", stepId?: string): void;
     };
     business: {
         get(): Promise<StsBusiness>;

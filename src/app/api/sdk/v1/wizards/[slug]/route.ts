@@ -3,6 +3,7 @@ import { EMBED_RATE_LIMITS } from '@/lib/embed/rateLimit'
 import { getPublicWizard } from '@/lib/wizard/wizardRepo'
 import { guardSdkRequest, sdkJson, sdkOptions, SDK_ROUTE_ERROR_CORS } from '@/lib/sdk/sdkGuard'
 import { withRouteErrors } from '@/lib/http/routeErrors'
+import { recordActivity, sdkVisitorId } from '@/lib/services/activity'
 type RouteContext = { params: Promise<{ slug: string }> }
 
 export const OPTIONS = withRouteErrors('api/sdk/v1/wizards/[slug]', async function OPTIONS(request: Request) {
@@ -21,6 +22,15 @@ export const GET = withRouteErrors('api/sdk/v1/wizards/[slug]', async function G
   })
   const wizard = owned ? await getPublicWizard(slug, null) : null
   if (!wizard) return sdkJson({ error: 'Wizard not found', code: 'WIZARD_NOT_FOUND' }, guard.corsHeaders, { status: 404 })
+
+  void recordActivity({
+    workspaceId: guard.business.workspaceId,
+    service: 'wizard',
+    kind: 'open',
+    via: 'sdk',
+    visitorId: sdkVisitorId(guard.claims.sid),
+    ref: wizard.slug,
+  })
 
   const origin = new URL(request.url).origin
   return sdkJson(

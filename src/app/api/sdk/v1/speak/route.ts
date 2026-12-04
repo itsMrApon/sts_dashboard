@@ -3,6 +3,7 @@ import { EMBED_DAILY_QUOTAS, EMBED_RATE_LIMITS } from '@/lib/embed/rateLimit'
 import { getLiveKitConnectionDetails } from '@/lib/livekit/livekitVoiceAgent'
 import { getBusinessServices } from '@/lib/services/serviceConfig'
 import { guardSdkRequest, sdkJson, sdkOptions, serviceDisabled } from '@/lib/sdk/sdkGuard'
+import { recordActivity, sdkVisitorId } from '@/lib/services/activity'
 import { checkVoiceKeysForRoom, VOICE_UNAVAILABLE_FOR_VISITOR } from '@/lib/credentials/voiceKeyCheck'
 
 export async function OPTIONS(request: Request) {
@@ -34,11 +35,21 @@ export async function POST(request: Request) {
       ? body.participantName.trim().slice(0, 100)
       : 'Website visitor'
 
+  const callRoomName = `${guard.business.roomName}-v${Date.now()}`
   try {
     const details = await getLiveKitConnectionDetails({
-      roomName: `${guard.business.roomName}-v${Date.now()}`,
+      roomName: callRoomName,
       participantName,
       participantIdentity: `web_${guard.claims.sid}_${randomBytes(3).toString('hex')}`,
+    })
+    // Ties the call's transcript to this visitor's Messages thread when it comes in.
+    void recordActivity({
+      workspaceId: guard.business.workspaceId,
+      service: 'voice',
+      kind: 'start',
+      via: 'sdk',
+      visitorId: sdkVisitorId(guard.claims.sid),
+      ref: callRoomName,
     })
     return sdkJson({ ...details, maxCallMinutes: speak.config.maxCallMinutes }, guard.corsHeaders)
   } catch (error) {

@@ -15,7 +15,7 @@ export async function buildSdkSessionPayload(business: CreatorBusiness) {
     prismaClient.voiceWizard.findMany({
       where: { userId: business.userId, webinarId: null, isPublished: true },
       orderBy: { updatedAt: 'desc' },
-      select: { slug: true, name: true, language: true },
+      select: { slug: true, name: true, language: true, pagePath: true },
     }),
   ])
 

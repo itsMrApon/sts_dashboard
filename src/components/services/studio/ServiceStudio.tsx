@@ -1,10 +1,9 @@
 'use client'
 
-import { PlainControls } from '@/components/sakuga/SakugaScope'
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
-import { Check, Link2, Loader2, Save, type LucideIcon } from 'lucide-react'
+import Image from 'next/image'
+import { useState, type ReactNode } from 'react'
+import { Loader2, Save, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion, type Variants } from 'motion/react'
-import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { useWebsiteGate } from '@/components/services/connection/WebsiteConnection'
@@ -12,8 +11,10 @@ import { serviceGuide, type GuideService } from '@/lib/services/snippets'
 import { cn } from '@/lib/utils'
 import { CodeWalkthrough } from './CodeWalkthrough'
 import { StudioSurface } from './StudioPrimitives'
+import type { ResultsKind } from '@/lib/services/serviceResults'
+import { ResultsCard } from './ResultsCard'
 
-type View = 'settings' | 'live' | 'integrate'
+type View = 'settings' | 'integrate'
 
 type Props = {
   name: string
@@ -41,18 +42,32 @@ type Props = {
   /** Above the settings (e.g. Business section tabs). */
   settingsHeader?: ReactNode
   children: ReactNode
-  /** The hosted page, live, with the unsaved settings. Omitted in AI Agents. */
+  /** The preview image of this service on a website. Omitted in AI Agents. */
   live?: {
-    /** Hosted path, e.g. /chat/<room>: copied by the link button. */
-    href: string
-    content: ReactNode
-    actions?: ReactNode
+    /** A still of the service installed on a website (public/services/previews/*). */
+    image: string
+    imageAlt: string
   }
+  /** First in Settings: the last 7 days of this service. Omitted in AI Agents. */
+  results?: ResultsKind
   /** Where this service goes on the creator's website. Omitted in AI Agents. */
   guide?: { service: GuideService; notice?: string | null }
 }
 
-/** Per side: settings keeps the live page left (blue), integrate moves it right (emerald). */
+const ANIMATIONS = {
+  container: {
+    hidden: { opacity: 0 },
+    visible: { opacity: 1, transition: { staggerChildren: 0.08, delayChildren: 0.05 } },
+    exit: { opacity: 0, transition: { duration: 0.15 } },
+  } satisfies Variants,
+  item: {
+    hidden: { opacity: 0, y: 12 },
+    visible: { opacity: 1, y: 0, transition: { type: 'spring', stiffness: 160, damping: 22 } },
+    exit: { opacity: 0, y: -8 },
+  } satisfies Variants,
+}
+
+/** Per side: settings keeps the preview left (blue), integrate moves it right (emerald). */
 const SIDE = {
   settings: {
     gradient: 'from-blue-600 to-indigo-900',
@@ -68,105 +83,47 @@ const SIDE = {
   },
 } as const
 
-const ANIMATIONS = {
-  container: {
-    hidden: { opacity: 0 },
-    visible: { opacity: 1, transition: { staggerChildren: 0.1, delayChildren: 0.1 } },
-    exit: { opacity: 0, transition: { duration: 0.2 } },
-  } satisfies Variants,
-  item: {
-    hidden: { opacity: 0, y: 20, filter: 'blur(10px)' },
-    visible: { opacity: 1, y: 0, filter: 'blur(0px)', transition: { type: 'spring', stiffness: 100, damping: 20 } },
-    exit: { opacity: 0, y: -10, filter: 'blur(5px)' },
-  } satisfies Variants,
-}
-
-/** window.location.origin after mount ('' during SSR, so markup matches on hydration). */
-function useAppOrigin(): string {
-  const [origin, setOrigin] = useState('')
-  useEffect(() => setOrigin(window.location.origin), [])
-  return origin
-}
-
-/** Links in the live view open in a new tab, so unsaved edits here are never lost. */
-function keepLinksOutside(event: MouseEvent<HTMLDivElement>) {
-  const anchor = (event.target as HTMLElement).closest('a')
-  if (!anchor?.href) return
-  event.preventDefault()
-  window.open(anchor.href, '_blank', 'noopener,noreferrer')
-}
-
-/** The live page on its round stage: spinning ring, pulsing glow, gentle float. */
-function LiveStage({ live, side, origin }: { live: NonNullable<Props['live']>; side: keyof typeof SIDE; origin: string }) {
+/**
+ * The preview on its round stage: a still of the service installed on a website with the SDK,
+ * not the running service, so the page stays light.
+ */
+function PreviewStage({ live, side }: { live: NonNullable<Props['live']>; side: keyof typeof SIDE }) {
   const colors = SIDE[side]
-  const [copied, setCopied] = useState(false)
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(`${origin}${live.href}`)
-      setCopied(true)
-      toast.success('Link copied')
-      window.setTimeout(() => setCopied(false), 1500)
-    } catch {
-      toast.error("Couldn't copy that. Try again?")
-    }
-  }
-
   return (
     <div className="relative flex w-full items-center justify-center py-10 lg:py-14">
-      {/* Round stage behind the page */}
       <div aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 h-[340px] w-[340px] -translate-x-1/2 -translate-y-1/2 sm:h-[460px] sm:w-[460px] xl:h-[520px] xl:w-[520px]">
-        <motion.div
-          animate={{ rotate: 360 }}
-          transition={{ duration: 20, repeat: Infinity, ease: 'linear' }}
-          className={cn('absolute inset-[-12%] rounded-full border border-dashed border-white/10', colors.ring)}
-        />
+        <div className={cn('absolute inset-[-12%] animate-[spin_20s_linear_infinite] rounded-full border border-dashed border-white/10 motion-reduce:animate-none', colors.ring)} />
         <motion.div
           animate={{ scale: [1, 1.05, 1] }}
           transition={{ duration: 4, repeat: Infinity, ease: 'easeInOut' }}
           className={cn('absolute inset-0 rounded-full bg-gradient-to-br opacity-40 blur-2xl', colors.gradient)}
         />
-        <div className="absolute inset-0 rounded-full border border-white/5 bg-black/20 shadow-2xl backdrop-blur-sm" />
+        <div className="absolute inset-0 rounded-full border border-white/5 bg-black/20 shadow-2xl" />
       </div>
 
-      {/* The live page, floating in front */}
+      {/* Floats gently, like the original stage (transform only, so it stays cheap) */}
       <motion.div
         animate={{ y: [-6, 6, -6] }}
         transition={{ repeat: Infinity, duration: 6, ease: 'easeInOut' }}
-        className="relative z-10 h-[580px] w-full max-w-[400px] overflow-hidden rounded-[2rem] border border-white/5 bg-black/20 shadow-[0_20px_50px_rgba(0,0,0,0.5)] backdrop-blur-sm"
-        onClickCapture={keepLinksOutside}
+        className="relative z-10 aspect-[400/580] w-full max-w-[400px] overflow-hidden rounded-[2rem] shadow-[0_20px_50px_rgba(0,0,0,0.5)]"
       >
-        {/* What buyers see: plain controls, like the real page. */}
-        <PlainControls>{live.content}</PlainControls>
+        <Image src={live.image} alt={live.imageAlt} fill sizes="400px" className="object-cover" priority />
       </motion.div>
 
-      {/* Status label */}
       <div className="absolute bottom-0 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap">
-        <div className="flex items-center gap-2 rounded-full border border-white/5 bg-zinc-950/80 py-1 pl-4 pr-1 text-xs uppercase tracking-widest text-zinc-500 backdrop-blur">
-          <span className={cn('h-1.5 w-1.5 animate-pulse rounded-full', colors.glow)} />
-          Live
-          <span className="flex items-center">
-            {live.actions}
-            <button
-              type="button"
-              onClick={() => void copyLink()}
-              aria-label="Copy page link"
-              title="Copy page link"
-              className="rounded-full p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-            >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Link2 className="h-3.5 w-3.5" />}
-            </button>
-          </span>
+        <div className="flex items-center gap-2 rounded-full border border-white/5 bg-zinc-950/80 px-4 py-2 text-xs uppercase tracking-widest text-zinc-500 backdrop-blur">
+          <span className={cn('h-1.5 w-1.5 rounded-full', colors.glow)} />
+          Preview
         </div>
       </div>
     </div>
   )
 }
 
-/** Floating island at the bottom centre: Settings ⇄ Integrate (plus Live on phones). */
+/** Floating island at the bottom centre: Settings ⇄ Integrate. */
 function Switcher({ view, onChange, hasGuide }: { view: View; onChange: (view: View) => void; hasGuide: boolean }) {
-  const options: { id: View; label: string; mobileOnly?: boolean }[] = [
+  const options: { id: View; label: string }[] = [
     { id: 'settings', label: 'Settings' },
-    { id: 'live', label: 'Live', mobileOnly: true },
     ...(hasGuide ? [{ id: 'integrate' as const, label: 'Integrate' }] : []),
   ]
 
@@ -188,10 +145,7 @@ function Switcher({ view, onChange, hasGuide }: { view: View; onChange: (view: V
               aria-selected={active}
               onClick={() => onChange(option.id)}
               whileTap={{ scale: 0.96 }}
-              className={cn(
-                'relative flex h-12 w-24 items-center justify-center rounded-full text-sm font-medium focus:outline-none',
-                option.mobileOnly && 'lg:hidden',
-              )}
+              className="relative flex h-12 w-24 items-center justify-center rounded-full text-sm font-medium focus:outline-none"
             >
               {active ? (
                 <motion.div
@@ -219,9 +173,8 @@ function Switcher({ view, onChange, hasGuide }: { view: View; onChange: (view: V
 }
 
 /**
- * A website service's page, laid out like a product showcase: the live page on a round stage,
- * its settings beside it. Integrate swaps sides — the live page slides right and the service's
- * code guide takes the left. AI Agents (no live page) gets a plain bar + settings.
+ * A website service's page: a still preview of the service on a website, on its round stage,
+ * with the settings beside it. Integrate swaps sides. AI Agents (no hosted page) gets a plain bar.
  */
 export function ServiceStudio({
   name,
@@ -236,15 +189,14 @@ export function ServiceStudio({
   tagline,
   sections,
   settingsHeader,
+  results,
   children,
   live,
   guide,
 }: Props) {
   const [view, setView] = useState<View>('settings')
   const requireWebsite = useWebsiteGate()
-  const origin = useAppOrigin()
   const panel = view === 'integrate' && guide ? 'integrate' : 'settings'
-  const isLeft = panel === 'settings'
 
   const onToggle = (next: boolean) => {
     if (!toggle) return
@@ -281,6 +233,7 @@ export function ServiceStudio({
   const settings = (
     <div className="flex min-w-0 flex-col gap-4">
       {settingsHeader}
+      {results ? <ResultsCard kind={results} /> : null}
       {sections && sections.length > 1 ? (
         <nav aria-label="On this page" className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5 scrollbar-hide">
           {sections.map((section) => (
@@ -322,18 +275,13 @@ export function ServiceStudio({
     )
   }
 
+  const isLeft = panel === 'settings'
   const colors = SIDE[panel]
 
   return (
     <div className="relative pb-32">
-      {/* Background glow that follows the live page */}
-      <div aria-hidden className="pointer-events-none fixed inset-0 z-0">
-        <motion.div
-          animate={{ background: colors.background }}
-          transition={{ duration: 1.2, ease: [0.16, 1, 0.3, 1] }}
-          className="absolute inset-0"
-        />
-      </div>
+      {/* Background glow on the preview's side */}
+      <div aria-hidden className="pointer-events-none fixed inset-0 z-0 transition-[background] duration-700" style={{ background: colors.background }} />
 
       <motion.div
         layout
@@ -343,25 +291,14 @@ export function ServiceStudio({
           isLeft ? 'lg:flex-row' : 'lg:flex-row-reverse',
         )}
       >
-        {/* Live page */}
-        <motion.div
-          layout="position"
-          className={cn('w-full lg:sticky lg:top-20 lg:w-[46%] lg:shrink-0', view !== 'live' && 'hidden lg:block')}
-        >
-          <LiveStage live={live} side={panel} origin={origin} />
+        {/* Preview: an image on phones too, above the settings */}
+        <motion.div layout="position" className="w-full lg:sticky lg:top-20 lg:w-[46%] lg:shrink-0">
+          <PreviewStage live={live} side={panel} />
         </motion.div>
 
-        {/* Settings or Integrate */}
-        <motion.div layout="position" className={cn('w-full min-w-0 flex-1 lg:pt-6', view === 'live' && 'hidden lg:block')}>
+        <motion.div layout="position" className="w-full min-w-0 flex-1 lg:pt-6">
           <AnimatePresence mode="wait">
-            <motion.div
-              key={panel}
-              variants={ANIMATIONS.container}
-              initial="hidden"
-              animate="visible"
-              exit="exit"
-              className="flex flex-col gap-6"
-            >
+            <motion.div key={panel} variants={ANIMATIONS.container} initial="hidden" animate="visible" exit="exit" className="flex flex-col gap-6">
               <div className={cn('flex flex-col gap-3', isLeft ? 'items-start text-left' : 'items-start text-left lg:items-end lg:text-right')}>
                 <motion.h2 variants={ANIMATIONS.item} className="text-sm font-bold uppercase tracking-[0.2em] text-zinc-500">
                   {statusLine}
@@ -377,7 +314,7 @@ export function ServiceStudio({
 
               <motion.div variants={ANIMATIONS.item}>
                 {panel === 'integrate' && guide ? (
-                  <CodeWalkthrough steps={serviceGuide(guide.service, `${origin}${live.href}`)} notice={guide.notice} />
+                  <CodeWalkthrough steps={serviceGuide(guide.service)} notice={guide.notice} />
                 ) : (
                   <StudioSurface value="glass">{settings}</StudioSurface>
                 )}

@@ -244,7 +244,6 @@ export const SERVICE_TOOLS: AgentTool[] = [
           where: { id: tour.id },
           data: { isPublished: on, publishedAt: on ? new Date() : null },
         })
-        revalidatePath(`/wizard/${tour.slug}`)
         revalidatePath('/services/wizard')
         return {
           service: which,
@@ -646,7 +645,6 @@ export const SERVICE_TOOLS: AgentTool[] = [
       await pruneStaleClips(tour.id, tour.voice, steps)
       // A live tour gets its new narration ready now, so visitors don't wait on it.
       if (tour.isPublished && tour.language === 'en') await pregenerateClips(tour.id, business.userId, tour.voice, steps)
-      revalidatePath(`/wizard/${tour.slug}`)
       revalidatePath('/services/wizard')
       return { slug: tour.slug, steps: steps.length, live: tour.isPublished }
     },

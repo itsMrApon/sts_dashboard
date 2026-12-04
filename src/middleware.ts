@@ -5,12 +5,6 @@ const isPublicRoute = createRouteMatcher([
   '/sign-in(.*)',
   '/sign-up(.*)',
   '/api(.*)',
-  // Public services, keyed by the business room: /chat, /speak, /form, /business.
-  '/speak/:roomName',
-  '/form/:roomName',
-  '/business/:roomName',
-  // The Docs checklist, printable or saved as a PDF by the browser.
-  '/business/:roomName/documents',
   // Live link: waiting room and the live session room.
   '/live/:slug',
   '/live/:slug/room',
@@ -20,9 +14,6 @@ const isPublicRoute = createRouteMatcher([
   '/pay/:slug',
   // A customer's private review link.
   '/review/:token',
-  '/chat(.*)',
-  // Public tour player only — /wizard (list) and /wizard/:slug/configure stay protected.
-  '/wizard/:slug',
   '/callback(.*)',
 ])
 

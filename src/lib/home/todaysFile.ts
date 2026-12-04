@@ -7,43 +7,48 @@ import { prismaClient } from '@/lib/prismaClient'
 import { KIND_SEGMENT, SOCIAL_LIBRARY, type SocialChannel } from '@/lib/social/library'
 
 /**
- * Today's File on /home: four moves only the creator can make (call a lead, share a project, make
- * content, teach the Brain). Picked once per local day from data the app already has, then stored,
- * so the file stays the same all day and the done ticks survive reloads. Nothing here repeats
- * Notifications: those are the AI asking for OKs; these are the creator's own moves.
+ * Today's File on /home: four cards, each a short to-do list with a link per task.
+ *
+ * A new creator first gets the "start" file: getting to know the app (teach the AI, set up the
+ * website services, connect channels, get customers). Ticked steps drop out of the next day's
+ * file; once every step is done, the creator gets a daily file instead: leads to reach, projects
+ * to share, content to post and gaps in the Brain, picked once per local day from data the app
+ * already has and stored, so the lists stay the same all day and the ticks survive reloads.
  */
 
-export const MOVE_AREAS = ['lead', 'project', 'content', 'brain', 'own'] as const
-export type MoveArea = (typeof MOVE_AREAS)[number]
+export const CARD_ICONS = ['lead', 'project', 'content', 'brain', 'website', 'channels', 'grow'] as const
+export type CardIcon = (typeof CARD_ICONS)[number]
 
-export type TodaysMove = {
-  /** Stable within the day: the slot ("lead", "project"…), kept when the creator writes their own. */
+export type FileTask = {
+  /** Unique within its card. */
   id: string
-  area: MoveArea
   title: string
-  detail: string
-  /** Where the creator does it. Null for their own written moves. */
+  /** Where the creator does it (an app path). */
   href: string | null
-  /** Picture for the card (a project thumbnail). The card draws art when null. */
-  image: string | null
   done: boolean
 }
+
+export type FileCard = { id: string; icon: CardIcon; title: string; tasks: FileTask[] }
+
+export type FileKind = 'start' | 'daily'
 
 export type TodaysFileView = {
   day: string
   number: number
   /** "Wed 3 Dec". */
   dateLabel: string
-  moves: TodaysMove[]
-  /** Days in a row with every move done, today included once it is. */
+  kind: FileKind
+  cards: FileCard[]
+  /** Days in a row with every task done, today included once it is. */
   streak: number
 }
 
 export class TodaysFileInputError extends Error {}
 
 const DAY = 86_400_000
-const TITLE_MAX = 140
+const PER_CARD = 3
 const SOCIAL_KINDS_FOR_MOVES = new Set(['prompt', 'skill', 'workflow'])
+export const TASK_ID = /^[a-z0-9-]{1,40}$/
 
 /* ------------------------------------------------------------------ days and time zones */
 
@@ -91,171 +96,211 @@ function daySeed(day: string): number {
   return Math.abs(hash)
 }
 
-function inDays(target: Date, now: Date): string {
-  const days = Math.round((target.getTime() - now.getTime()) / DAY)
-  if (days <= 0) return 'today'
-  if (days === 1) return 'tomorrow'
-  return `in ${days} days`
+/* ------------------------------------------------------------------ getting started */
+
+const task = (id: string, title: string, href: string): FileTask => ({ id, title, href, done: false })
+
+/** The first file(s) a new creator sees: a tour of the app, one area per card. */
+const START_CARDS: FileCard[] = [
+  {
+    id: 'ai',
+    icon: 'brain',
+    title: 'Teach your AI',
+    tasks: [
+      task('about', 'Tell your AI about your business', '/ai-agents/brain'),
+      task('sell', 'Add what you sell and its prices', '/ai-agents/brain?open=sales'),
+      task('contact', 'Add your phone or email', '/ai-agents/brain?open=support'),
+      task('hours', 'Add your opening hours', '/ai-agents/brain?open=ops'),
+    ],
+  },
+  {
+    id: 'website',
+    icon: 'website',
+    title: 'Your website',
+    tasks: [
+      task('chat', 'Set up website chat', '/services/chat'),
+      task('voice', 'Set up the voice assistant', '/services/speak'),
+      task('form', 'Set up your lead form', '/services/form'),
+      task('tour', 'Make a tour of your website', '/services/wizard'),
+      task('install', 'Add them to your website', '/services/connection'),
+    ],
+  },
+  {
+    id: 'connect',
+    icon: 'channels',
+    title: 'Connect',
+    tasks: [
+      task('whatsapp', 'Connect WhatsApp', '/integrations/whatsapp'),
+      task('email', 'Connect your email', '/integrations/email'),
+      task('google', 'Connect Google', '/integrations/google'),
+      task('social', 'Link your social accounts', '/ai-agents/brain?open=marketing'),
+    ],
+  },
+  {
+    id: 'grow',
+    icon: 'grow',
+    title: 'Get customers',
+    tasks: [
+      task('project', 'Create your first project', '/projects'),
+      task('leads', 'Find your first leads', '/lead/intel'),
+      task('post', 'Pick a post idea in Social', '/social/all'),
+      task('assistants', 'Meet your AI assistants', '/ai-agents/assistants'),
+    ],
+  },
+]
+
+/** The start steps not ticked in any earlier start file; empty once the creator has done them all. */
+function remainingStart(earlier: StoredFile[]): FileCard[] {
+  const done = new Set(
+    earlier.filter((file) => file.kind === 'start').flatMap((file) => file.cards.flatMap((card) => card.tasks.filter((t) => t.done).map((t) => `${card.id}/${t.id}`))),
+  )
+  return START_CARDS.map((card) => ({ ...card, tasks: card.tasks.filter((t) => !done.has(`${card.id}/${t.id}`)) })).filter((card) => card.tasks.length > 0)
 }
 
-/* ------------------------------------------------------------------ picking the moves */
+/* ------------------------------------------------------------------ the daily file */
 
-async function leadMove(userId: string, now: Date, timeZone: string): Promise<TodaysMove> {
-  const open = { userId, outboundStatus: { not: 'DONE' as const } }
-  const due = await prismaClient.callIntelLead.findFirst({
-    where: { ...open, nextFollowUpAt: { lte: endOfLocalDay(now, timeZone) } },
+async function leadCard(userId: string, now: Date, timeZone: string): Promise<FileCard> {
+  const tasks: FileTask[] = []
+  const seen = new Set<string>()
+  const add = (id: string, title: string) => {
+    if (seen.has(id) || tasks.length >= PER_CARD) return
+    seen.add(id)
+    tasks.push(task(`lead-${tasks.length + 1}`, title, `/lead/${id}`))
+  }
+  const name = (lead: { name: string; company: string | null }) => lead.company || lead.name
+
+  const due = await prismaClient.callIntelLead.findMany({
+    where: { userId, outboundStatus: { not: 'DONE' }, nextFollowUpAt: { lte: endOfLocalDay(now, timeZone) } },
     orderBy: { nextFollowUpAt: 'asc' },
-    select: { id: true, name: true, company: true, nextFollowUpAt: true },
+    take: PER_CARD,
+    select: { id: true, name: true, company: true },
   })
-  if (due) {
-    const late = due.nextFollowUpAt ? Math.floor((now.getTime() - due.nextFollowUpAt.getTime()) / DAY) : 0
-    return {
-      id: 'lead',
-      area: 'lead',
-      title: `Follow up with ${due.name}`,
-      detail: [due.company, late > 0 ? `${late} day${late === 1 ? '' : 's'} late` : 'Due today'].filter(Boolean).join(' · '),
-      href: `/lead/${due.id}`,
-      image: null,
-      done: false,
-    }
+  for (const lead of due) add(lead.id, `Follow up with ${name(lead)}`)
+
+  if (tasks.length < PER_CARD) {
+    const stale = await prismaClient.callIntelLead.findMany({
+      where: { userId, outboundStatus: 'ON_PROCESS', updatedAt: { lte: new Date(now.getTime() - 3 * DAY) } },
+      orderBy: { updatedAt: 'asc' },
+      take: PER_CARD,
+      select: { id: true, name: true, company: true },
+    })
+    for (const lead of stale) add(lead.id, `Check in with ${name(lead)}`)
   }
 
-  const stale = await prismaClient.callIntelLead.findFirst({
-    where: { userId, outboundStatus: 'ON_PROCESS', updatedAt: { lte: new Date(now.getTime() - 3 * DAY) } },
-    orderBy: { updatedAt: 'asc' },
-    select: { id: true, name: true, company: true, updatedAt: true },
-  })
-  if (stale) {
-    const quiet = Math.floor((now.getTime() - stale.updatedAt.getTime()) / DAY)
-    return {
-      id: 'lead',
-      area: 'lead',
-      title: `Check in with ${stale.name}`,
-      detail: [stale.company, `Quiet for ${quiet} days`].filter(Boolean).join(' · '),
-      href: `/lead/${stale.id}`,
-      image: null,
-      done: false,
-    }
+  if (tasks.length < PER_CARD) {
+    const fresh = await prismaClient.callIntelLead.findMany({
+      where: { userId, outboundStatus: 'NEW' },
+      orderBy: [{ mapsRating: { sort: 'desc', nulls: 'last' } }, { mapsReviewCount: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+      take: PER_CARD,
+      select: { id: true, name: true, company: true },
+    })
+    for (const lead of fresh) add(lead.id, `Reach out to ${name(lead)}`)
   }
 
-  const fresh = await prismaClient.callIntelLead.findFirst({
-    where: { userId, outboundStatus: 'NEW' },
-    orderBy: [{ mapsRating: { sort: 'desc', nulls: 'last' } }, { mapsReviewCount: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
-    select: { id: true, name: true, company: true, mapsRating: true, mapsReviewCount: true, mapsCategory: true },
-  })
-  if (fresh) {
-    const rating = fresh.mapsRating ? `${fresh.mapsRating.toFixed(1)}★${fresh.mapsReviewCount ? ` (${fresh.mapsReviewCount})` : ''}` : null
-    return {
-      id: 'lead',
-      area: 'lead',
-      title: `Reach out to ${fresh.company || fresh.name}`,
-      detail: [fresh.mapsCategory, rating].filter(Boolean).join(' · ') || 'Your best new lead',
-      href: `/lead/${fresh.id}`,
-      image: null,
-      done: false,
-    }
-  }
-
-  return { id: 'lead', area: 'lead', title: 'Find 10 new leads', detail: 'Your lead list is empty', href: '/lead/intel', image: null, done: false }
+  if (tasks.length === 0) tasks.push(task('lead-find', 'Find 10 new leads', '/lead/intel'))
+  return { id: 'lead', icon: 'lead', title: 'Leads', tasks }
 }
 
-async function projectMove(userId: string, now: Date): Promise<TodaysMove> {
-  const next = await prismaClient.webinar.findFirst({
+async function projectCard(userId: string, now: Date): Promise<FileCard> {
+  const upcoming = await prismaClient.webinar.findMany({
     where: { presenterId: userId, deletedAt: null, kind: 'PROJECT', startTime: { gte: now }, webinarStatus: { in: ['SCHEDULED', 'WAITING_ROOM'] } },
     orderBy: { startTime: 'asc' },
-    select: { id: true, title: true, startTime: true, thumbnail: true, _count: { select: { attendances: true } } },
+    take: PER_CARD - 1,
+    select: { id: true, title: true },
   })
-  if (next) {
-    const joined = next._count.attendances
-    return {
-      id: 'project',
-      area: 'project',
-      title: `Share “${next.title}”`,
-      detail: `Starts ${inDays(next.startTime, now)} · ${joined === 0 ? 'nobody signed up yet' : `${joined} signed up`}`,
-      href: `/projects/${next.id}`,
-      image: next.thumbnail || null,
-      done: false,
-    }
-  }
-  return { id: 'project', area: 'project', title: 'Plan your next live session', detail: 'Nothing is coming up', href: '/projects', image: null, done: false }
+  const tasks = upcoming.map((project, index) => task(`project-${index + 1}`, `Share “${project.title}”`, `/projects/${project.id}`))
+  if (tasks.length === 0) tasks.push(task('project-plan', 'Plan your next live session', '/projects'))
+  tasks.push(task('project-questions', 'Answer questions from your rooms', '/projects/questions'))
+  return { id: 'project', icon: 'project', title: 'Projects', tasks }
 }
 
-function contentMove(day: string, platforms: string[], recentIds: Set<string>): TodaysMove {
+function contentCard(day: string, platforms: string[], recentIds: Set<string>): FileCard {
   const linked = new Set(platforms.map((platform) => platform.toLowerCase()))
   const usable = SOCIAL_LIBRARY.filter((item) => SOCIAL_KINDS_FOR_MOVES.has(item.kind))
   const onYourChannels = usable.filter((item) => item.channels.some((channel: SocialChannel) => linked.has(channel)))
   const pool = (onYourChannels.length > 0 ? onYourChannels : usable).filter((item) => !recentIds.has(item.id))
-  const candidates = pool.length > 0 ? pool : usable
-  if (candidates.length === 0) {
-    return { id: 'content', area: 'content', title: 'Post something today', detail: 'Pick an idea in Social', href: '/social/all', image: null, done: false }
+  const candidates = pool.length >= PER_CARD ? pool : usable
+  const tasks: FileTask[] = []
+  if (candidates.length > 0) {
+    const start = daySeed(day) % candidates.length
+    for (let index = 0; index < Math.min(PER_CARD, candidates.length); index += 1) {
+      const item = candidates[(start + index) % candidates.length]
+      tasks.push(task(`content-${index + 1}`, item.title, `/social/${KIND_SEGMENT[item.kind]}?item=${encodeURIComponent(item.id)}`))
+    }
   }
-  const item = candidates[daySeed(day) % candidates.length]
-  return {
-    id: 'content',
-    area: 'content',
-    title: item.title,
-    detail: item.summary,
-    href: `/social/${KIND_SEGMENT[item.kind]}?item=${encodeURIComponent(item.id)}`,
-    image: null,
-    done: false,
-  }
+  if (tasks.length === 0) tasks.push(task('content-post', 'Post something today', '/social/all'))
+  return { id: 'content', icon: 'content', title: 'Content', tasks }
 }
 
-/** The first gap in the Brain, in the order a customer would hit it. Unanswered questions stay in Notifications. */
-function brainMove(summary: BrainSummary | null): TodaysMove {
-  const move = (title: string, detail: string, open: string): TodaysMove => ({
-    id: 'brain',
-    area: 'brain',
-    title,
-    detail,
-    href: `/ai-agents/brain?open=${open}`,
-    image: null,
-    done: false,
-  })
-  if (!summary) return { id: 'brain', area: 'brain', title: 'Set up your business', detail: 'Your AI knows nothing about it yet', href: '/onboarding', image: null, done: false }
-  if (summary.menu.items === 0) return move('Add what you sell', 'Your AI can’t recommend anything yet', 'sales')
-  if (summary.finance.priced === 0) return move('Add your prices', 'Your AI quotes no prices yet', 'sales')
-  if (!summary.contact.ready) return move('Add your phone or email', 'Customers can’t reach you through the AI', 'support')
-  if (!summary.ops.hours.trim()) return move('Add your opening hours', 'Your AI can’t say when you’re open', 'ops')
-  if (summary.links.platforms.length === 0) return move('Link your social accounts', 'Your AI can’t point people to them', 'marketing')
-  if (summary.finance.keyDates === 0) return move('Add a deadline or promo', 'Give people a reason to buy now', 'finance')
-  if (summary.reviews.approved === 0) return move('Ask a happy customer for a review', 'Your AI has none to quote', 'marketing')
-  if (summary.docs.count === 0) return move('Add a form customers need', 'Your AI has none to share', 'support')
-  return move('Teach your AI one new thing', 'A rule, a story, how you work', 'memory')
+/** The first gaps in the Brain, in the order a customer would hit them. Unanswered questions stay in Notifications. */
+function brainCard(summary: BrainSummary | null): FileCard {
+  const card = (tasks: FileTask[]): FileCard => ({ id: 'brain', icon: 'brain', title: 'Your AI', tasks })
+  if (!summary) return card([task('brain-setup', 'Set up your business', '/onboarding')])
+  const gaps: [boolean, string, string, string][] = [
+    [summary.menu.items === 0, 'brain-sell', 'Add what you sell', 'sales'],
+    [summary.finance.priced === 0, 'brain-prices', 'Add your prices', 'sales'],
+    [!summary.contact.ready, 'brain-contact', 'Add your phone or email', 'support'],
+    [!summary.ops.hours.trim(), 'brain-hours', 'Add your opening hours', 'ops'],
+    [summary.links.platforms.length === 0, 'brain-social', 'Link your social accounts', 'marketing'],
+    [summary.finance.keyDates === 0, 'brain-dates', 'Add a deadline or promo', 'finance'],
+    [summary.reviews.approved === 0, 'brain-review', 'Ask a happy customer for a review', 'marketing'],
+    [summary.docs.count === 0, 'brain-docs', 'Add a form customers need', 'support'],
+  ]
+  const tasks = gaps
+    .filter(([missing]) => missing)
+    .slice(0, PER_CARD)
+    .map(([, id, title, open]) => task(id, title, `/ai-agents/brain?open=${open}`))
+  if (tasks.length < PER_CARD) tasks.push(task('brain-teach', 'Teach your AI one new thing', '/ai-agents/brain?open=memory'))
+  return card(tasks)
 }
 
-async function pickMoves(userId: string, day: string, now: Date, timeZone: string, recentContent: Set<string>): Promise<TodaysMove[]> {
+async function dailyCards(userId: string, day: string, now: Date, timeZone: string, recentContent: Set<string>): Promise<FileCard[]> {
   const business = await getCreatorBusiness(userId)
   // loadBrainSummary redirects without a business, so only call it when there is one
   const summary = business ? await loadBrainSummary().catch(() => null) : null
-  const [lead, project] = await Promise.all([leadMove(userId, now, timeZone), projectMove(userId, now)])
-  return [lead, project, contentMove(day, summary?.links.platforms ?? [], recentContent), brainMove(summary)]
+  const [lead, project] = await Promise.all([leadCard(userId, now, timeZone), projectCard(userId, now)])
+  return [lead, project, contentCard(day, summary?.links.platforms ?? [], recentContent), brainCard(summary)]
 }
 
 /* ------------------------------------------------------------------ storage */
 
-function parseMoves(value: Prisma.JsonValue): TodaysMove[] {
-  if (!Array.isArray(value)) return []
-  return value.flatMap((raw) => {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return []
-    const move = raw as Record<string, unknown>
-    if (typeof move.id !== 'string' || typeof move.title !== 'string') return []
-    const area = MOVE_AREAS.includes(move.area as MoveArea) ? (move.area as MoveArea) : 'own'
-    return [
-      {
-        id: move.id,
-        area,
-        title: move.title,
-        detail: typeof move.detail === 'string' ? move.detail : '',
-        href: typeof move.href === 'string' && move.href.startsWith('/') ? move.href : null,
-        image: typeof move.image === 'string' ? move.image : null,
-        done: move.done === true,
-      },
-    ]
-  })
+/** What DailyFile.moves holds: `{ kind, cards }`. Files from before the lists were one move per card. */
+type StoredFile = { kind: FileKind; cards: FileCard[] }
+
+const LEGACY_ICON: Record<string, CardIcon> = { lead: 'lead', project: 'project', content: 'content', brain: 'brain' }
+const LEGACY_TITLE: Record<string, string> = { lead: 'Leads', project: 'Projects', content: 'Content', brain: 'Your AI' }
+
+function parseTask(raw: unknown): FileTask[] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return []
+  const t = raw as Record<string, unknown>
+  if (typeof t.id !== 'string' || typeof t.title !== 'string') return []
+  return [{ id: t.id, title: t.title, href: typeof t.href === 'string' && t.href.startsWith('/') ? t.href : null, done: t.done === true }]
 }
 
-const allDone = (moves: TodaysMove[]) => moves.length > 0 && moves.every((move) => move.done)
+function parseFile(value: Prisma.JsonValue): StoredFile {
+  if (Array.isArray(value)) {
+    // one move per card, from before the lists
+    const cards = value.flatMap((raw): FileCard[] => {
+      const [move] = parseTask(raw)
+      if (!move) return []
+      const area = String((raw as Record<string, unknown>).area ?? '')
+      return [{ id: move.id, icon: LEGACY_ICON[area] ?? 'grow', title: LEGACY_TITLE[area] ?? 'Yours', tasks: [move] }]
+    })
+    return { kind: 'daily', cards }
+  }
+  if (!value || typeof value !== 'object') return { kind: 'daily', cards: [] }
+  const file = value as Record<string, unknown>
+  const cards = (Array.isArray(file.cards) ? file.cards : []).flatMap((raw): FileCard[] => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return []
+    const card = raw as Record<string, unknown>
+    if (typeof card.id !== 'string' || typeof card.title !== 'string') return []
+    const icon = CARD_ICONS.includes(card.icon as CardIcon) ? (card.icon as CardIcon) : 'grow'
+    return [{ id: card.id, icon, title: card.title, tasks: (Array.isArray(card.tasks) ? card.tasks : []).flatMap(parseTask) }]
+  })
+  return { kind: file.kind === 'start' ? 'start' : 'daily', cards }
+}
+
+const allDone = (file: StoredFile) => file.cards.length > 0 && file.cards.every((card) => card.tasks.every((t) => t.done))
 
 async function streakFor(userId: string, day: string, todayDone: boolean): Promise<number> {
   const earlier = await prismaClient.dailyFile.findMany({
@@ -267,37 +312,57 @@ async function streakFor(userId: string, day: string, todayDone: boolean): Promi
   let streak = todayDone ? 1 : 0
   let expected = previousDay(day)
   for (const file of earlier) {
-    if (file.day !== expected || !allDone(parseMoves(file.moves))) break
+    if (file.day !== expected || !allDone(parseFile(file.moves))) break
     streak += 1
     expected = previousDay(expected)
   }
   return streak
 }
 
-async function toView(userId: string, file: { day: string; number: number; moves: Prisma.JsonValue }): Promise<TodaysFileView> {
-  const moves = parseMoves(file.moves)
-  return { day: file.day, number: file.number, dateLabel: dateLabel(file.day), moves, streak: await streakFor(userId, file.day, allDone(moves)) }
+async function toView(userId: string, row: { day: string; number: number; moves: Prisma.JsonValue }): Promise<TodaysFileView> {
+  const file = parseFile(row.moves)
+  return { day: row.day, number: row.number, dateLabel: dateLabel(row.day), kind: file.kind, cards: file.cards, streak: await streakFor(userId, row.day, allDone(file)) }
 }
 
-/** Today's file for the creator, picking the moves on the first open of their local day. */
+/** Today's file for the creator, made on the first open of their local day. */
 export async function getTodaysFile(userId: string, timeZone: string): Promise<TodaysFileView> {
   const zone = isTimeZone(timeZone) ? timeZone : 'UTC'
   const now = new Date()
   const day = localDay(now, zone)
 
   const existing = await prismaClient.dailyFile.findUnique({ where: { userId_day: { userId, day } }, select: { day: true, number: true, moves: true } })
-  if (existing) return toView(userId, existing)
+  // A file from before the lists (one move per card) is made again as lists, under the same number.
+  if (existing && !Array.isArray(existing.moves)) return toView(userId, existing)
 
-  const recent = await prismaClient.dailyFile.findMany({ where: { userId }, orderBy: { day: 'desc' }, take: 7, select: { moves: true } })
-  const recentContent = new Set(
-    recent.flatMap((file) => parseMoves(file.moves).filter((move) => move.area === 'content' && move.href).map((move) => new URL(move.href!, 'http://x').searchParams.get('item') ?? '')),
-  )
-  const moves = await pickMoves(userId, day, now, zone, recentContent)
+  const earlier = (
+    await prismaClient.dailyFile.findMany({ where: { userId, day: { not: day } }, orderBy: { day: 'desc' }, take: 120, select: { moves: true } })
+  ).map((row) => parseFile(row.moves))
+  // Getting started until every step is done; a creator who already had a daily file is past it.
+  const start = earlier.some((file) => file.kind === 'daily') ? [] : remainingStart(earlier)
+  let stored: StoredFile
+  if (start.length > 0) stored = { kind: 'start', cards: start }
+  else {
+    const recentContent = new Set(
+      earlier
+        .slice(0, 7)
+        .flatMap((file) => file.cards.filter((card) => card.icon === 'content').flatMap((card) => card.tasks))
+        .flatMap((t) => (t.href ? [new URL(t.href, 'http://x').searchParams.get('item') ?? ''] : [])),
+    )
+    stored = { kind: 'daily', cards: await dailyCards(userId, day, now, zone, recentContent) }
+  }
+  if (existing) {
+    const upgraded = await prismaClient.dailyFile.update({
+      where: { userId_day: { userId, day } },
+      data: { moves: stored as unknown as Prisma.InputJsonValue },
+      select: { day: true, number: true, moves: true },
+    })
+    return toView(userId, upgraded)
+  }
   const number = (await prismaClient.dailyFile.count({ where: { userId } })) + 1
 
   try {
     const created = await prismaClient.dailyFile.create({
-      data: { userId, day, number, moves: moves as unknown as Prisma.InputJsonValue },
+      data: { userId, day, number, moves: stored as unknown as Prisma.InputJsonValue },
       select: { day: true, number: true, moves: true },
     })
     return toView(userId, created)
@@ -311,29 +376,22 @@ export async function getTodaysFile(userId: string, timeZone: string): Promise<T
   }
 }
 
-async function updateMove(userId: string, day: string, moveId: string, change: (move: TodaysMove) => TodaysMove): Promise<TodaysFileView> {
+export async function setTaskDone(userId: string, day: string, cardId: string, taskId: string, done: boolean): Promise<TodaysFileView> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new TodaysFileInputError('Unknown day.')
-  const file = await prismaClient.dailyFile.findUnique({ where: { userId_day: { userId, day } }, select: { id: true, moves: true } })
-  if (!file) throw new TodaysFileInputError('That file is gone. Reload the page.')
-  const moves = parseMoves(file.moves)
-  if (!moves.some((move) => move.id === moveId)) throw new TodaysFileInputError('That move is gone. Reload the page.')
-  const next = moves.map((move) => (move.id === moveId ? change(move) : move))
+  const row = await prismaClient.dailyFile.findUnique({ where: { userId_day: { userId, day } }, select: { id: true, moves: true } })
+  if (!row) throw new TodaysFileInputError('That file is gone. Reload the page.')
+  const file = parseFile(row.moves)
+  const card = file.cards.find((c) => c.id === cardId)
+  if (!card?.tasks.some((t) => t.id === taskId)) throw new TodaysFileInputError('That task is gone. Reload the page.')
+  // Legacy files are saved back in the new shape.
+  const next: StoredFile = {
+    kind: file.kind,
+    cards: file.cards.map((c) => (c.id === cardId ? { ...c, tasks: c.tasks.map((t) => (t.id === taskId ? { ...t, done } : t)) } : c)),
+  }
   const saved = await prismaClient.dailyFile.update({
-    where: { id: file.id },
+    where: { id: row.id },
     data: { moves: next as unknown as Prisma.InputJsonValue },
     select: { day: true, number: true, moves: true },
   })
   return toView(userId, saved)
-}
-
-export function setMoveDone(userId: string, day: string, moveId: string, done: boolean): Promise<TodaysFileView> {
-  return updateMove(userId, day, moveId, (move) => ({ ...move, done }))
-}
-
-/** The creator swaps a picked move for their own, written in their words (Bangla kept as typed). */
-export function writeOwnMove(userId: string, day: string, moveId: string, text: string): Promise<TodaysFileView> {
-  const title = text.replace(/\s+/g, ' ').trim()
-  if (!title) throw new TodaysFileInputError('Write what you want to do.')
-  if (title.length > TITLE_MAX) throw new TodaysFileInputError(`Keep it under ${TITLE_MAX} characters.`)
-  return updateMove(userId, day, moveId, (move) => ({ ...move, area: 'own', title, detail: 'Your own move', href: null, image: null, done: false }))
 }

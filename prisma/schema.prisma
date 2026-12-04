@@ -637,6 +637,8 @@ model Workspace {
   voiceWizards      VoiceWizard[]
   serviceConfigs    ServiceConfig[]
   formSubmissions   FormSubmission[]
+  serviceActivity   ServiceActivity[]
+  websitePages      WebsitePage[]
   messageChannels   MessageChannel[]
   partnerConnectors WorkspacePartnerConnector[]
   webinars          Webinar[]
@@ -1242,6 +1244,9 @@ model VoiceWizard {
   webinarId   String?   @unique @db.Uuid
   slug        String    @unique @db.VarChar(80)
   name        String    @db.VarChar(255)
+  /// Website tours only: the page of the creator's website it plays on (`/`, `/pricing`, or a
+  /// pattern like `/blog/*`). Null for a product's tour (it plays in the project room).
+  pagePath    String?   @db.VarChar(255)
   guideName   String    @default("Nova") @db.VarChar(60)
   /// en | bn
   language    String    @default("en") @db.VarChar(8)
@@ -1315,6 +1320,44 @@ model FormSubmission {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, createdAt])
+}
+
+/// What website visitors do with the services (Support → Results): visits, panels opened, calls
+/// started, tour steps and button clicks. One row per event; read for the last days only.
+/// `visitorId` is the visitor's conversation key (`sdk-<sid>` or the hosted chat session), so a
+/// call or a form can join the same Messages thread as their chat.
+model ServiceActivity {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String   @db.Uuid
+  /// site | chat | voice | form | wizard
+  service     String   @db.VarChar(16)
+  /// visit | open | start | step | finish | click
+  kind        String   @db.VarChar(16)
+  /// sdk | hosted
+  via         String   @db.VarChar(16)
+  visitorId   String?  @db.VarChar(160)
+  /// The call room, the tour slug, or `<tour slug>:<step id>`.
+  ref         String?  @db.VarChar(255)
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@index([ref])
+}
+
+/// A page of the creator's website as the SDK saw it: its path and the tour spots on it
+/// (`data-sts-step` names), so Support → Tour can offer real pages and section names.
+model WebsitePage {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String   @db.Uuid
+  path        String   @db.VarChar(255)
+  sections    String[] @default([])
+  seenAt      DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, path])
 }
 
 /// Settings for the whole platform, not one creator, edited by platform owners (OWNER_EMAILS) in

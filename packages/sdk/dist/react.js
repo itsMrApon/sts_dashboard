@@ -258,7 +258,12 @@ export function useStsForm() {
  * Voice tour across your own page. Tag sections with `data-sts-step="…"`; style `[data-sts-active]`.
  * Each business has one wizard, so `slug` is optional.
  */
-export function useStsWizard(slug) {
+/**
+ * The tour for the page the visitor is on (each page of your website has its own, set in
+ * Support → Tour). In Next.js pass `usePathname()` so it follows client-side navigation; pass a
+ * `slug` to play one tour anywhere. `wizard` stays null on a page with no tour.
+ */
+export function useStsWizard(slug, pathname) {
     const client = useSts();
     const [wizard, setWizard] = useState(null);
     const [error, setError] = useState(null);
@@ -270,23 +275,17 @@ export function useStsWizard(slug) {
     const playerRef = useRef(null);
     useEffect(() => {
         let active = true;
-        const resolveSlug = slug
-            ? Promise.resolve(slug)
-            : client.info().then((info) => {
-                const first = info.services.wizards[0]?.slug;
-                if (!first)
-                    throw new Error('No published wizard for this business');
-                return first;
-            });
-        resolveSlug
-            .then((wizardSlug) => client.wizard.load(wizardSlug))
+        // Each page of your website has its own tour: the one for this page, unless you name one.
+        client.wizard.reportPage(pathname);
+        setWizard(null);
+        (slug ? client.wizard.load(slug) : client.wizard.forPage(pathname))
             .then((value) => active && setWizard(value))
             .catch((err) => active && setError(errorMessage(err)));
         return () => {
             active = false;
             playerRef.current?.stop();
         };
-    }, [client, slug]);
+    }, [client, slug, pathname]);
     const makePlayer = useCallback(() => {
         if (!wizard)
             return null;
@@ -295,15 +294,19 @@ export function useStsWizard(slug) {
             onStep: (current, index) => {
                 setStep(current);
                 setStepIndex(index);
+                client.wizard.report(wizard.slug, 'step', current.id);
             },
             onSpeakingChange: setSpeaking,
-            onEnd: () => setPlaying(false),
+            onEnd: () => {
+                setPlaying(false);
+                client.wizard.report(wizard.slug, 'finish');
+            },
         });
         player.setMuted(muted);
         playerRef.current = player;
         setPlaying(true);
         return player;
-    }, [muted, wizard]);
+    }, [client, muted, wizard]);
     /** The tour leads: scrolls to each section and narrates it. Call from a click handler. */
     const start = useCallback(() => {
         makePlayer()?.start();
@@ -360,9 +363,15 @@ export function useStsWizard(slug) {
         setMutedState(value);
         playerRef.current?.setMuted(value);
     }, []);
+    /** Call from a step's button (ctaLabel / ctaUrl): counts the click in your dashboard. */
+    const clicked = useCallback((clickedStep) => {
+        if (wizard)
+            client.wizard.report(wizard.slug, 'click', clickedStep.id);
+    }, [client, wizard]);
     return {
         wizard,
         ready: Boolean(wizard),
+        clicked,
         start,
         follow,
         savedSound,

@@ -6,7 +6,14 @@ import STS2 from '@/icons/sts-2'
 import { cn } from '@/lib/utils'
 import { MessagesButton } from '@/components/messages/MessagesButton'
 import { NotificationCenter } from '@/components/notifications/NotificationCenter'
+import { sidebarData } from '@/lib/data'
 
+
+/** The pill names the area by what it does (Sales, Support…), not by its route. */
+function areaName(pathname: string): string {
+  const segment = `/${pathname.split('/')[1] ?? ''}`
+  return sidebarData.find((item) => item.link === segment)?.title ?? segment.slice(1)
+}
 
 type Props = {
   user: User
@@ -27,7 +34,7 @@ const Header = ({ user }: Props) => {
       )}
     >
         <div className="px-4 py-2 flex justify-center text-bold items-center rounded-xl bg-background border border-border text-primary capitalize">
-          {pathname.split('/')[1]}
+          {areaName(pathname)}
         </div>
         {/* create todo and create a booking button */}
         <div className="flex gap-3 md:gap-6 items-center">

@@ -62,7 +62,6 @@ async function write(userId: string, input: { kind: ComposeKind; channel: string
     `You write messages for the business "${brain.name}", as the business, to send from ${input.channel}.`,
     brain.description ? `About the business: ${brain.description}` : null,
     `Offers:\n${offers}`,
-    brain.businessPageUrl ? `Business page: ${brain.businessPageUrl}` : null,
     `Business knowledge:\n${brain.knowledge.slice(0, 4000)}`,
     'Rules: reply in the language the customer used (Bangla stays in Bangla script, never transliterated); short and human, no buzzwords; never invent prices, discounts, dates or promises that are not in the business knowledge or the creator’s note; no placeholders like [Name].',
     input.asEmail

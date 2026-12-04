@@ -2,17 +2,14 @@
 
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
-import { AudioLines, Gauge, Palette, PhoneCall, Settings2, Sparkles, Timer } from 'lucide-react'
+import { AudioLines, Gauge, PhoneCall, Settings2, Sparkles, Timer } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { saveAssistantBehaviour, type AssistantSummary } from '@/actions/assistants'
 import { saveServiceLook } from '@/actions/services'
-import { PublicServiceShell } from '@/app/(publicRoutes)/_components/PublicServiceShell'
-import { SpeakRoom } from '@/app/(publicRoutes)/speak/[roomName]/_components/SpeakRoom'
-import type { SocialAccountInput } from '@/app/(publicRoutes)/speak/[roomName]/_lib/humanContacts'
+import type { SocialAccountInput } from '@/lib/services/humanContacts'
 import { ServiceAssistantPicker } from '@/components/services/studio/ServiceAssistantPicker'
 import { ServiceStudio } from '@/components/services/studio/ServiceStudio'
 import { ChoiceCards, Field, Segmented, StudioSection, ToggleRow } from '@/components/services/studio/StudioPrimitives'
-import { WizardGem } from '@/components/wizard/WizardGem'
 import { Input } from '@/components/ui/input'
 import {
   END_WARNINGS,
@@ -23,7 +20,6 @@ import {
   type ServiceState,
   type SpeakServiceConfig,
 } from '@/lib/services/types'
-import { WIZARD_SHAPES, WIZARD_THEMES, type WizardThemeId } from '@/lib/wizard/types'
 import { guardAction } from '@/lib/clientActionErrors'
 
 /** The voice assistant's own first line and language (edited in its Prompt card). */
@@ -65,7 +61,6 @@ const label = <T extends string | number>(options: readonly { id: T; label: stri
   options.find((option) => option.id === id)?.label ?? String(id)
 
 export function SpeakConfigurator(props: Props) {
-  const { roomName } = props
   const isAssistant = props.mode === 'assistant'
   const initial = props.mode === 'service' ? props.initial : { enabled: props.live, config: props.initialConfig }
   const voice = {
@@ -93,8 +88,8 @@ export function SpeakConfigurator(props: Props) {
         toast.success('Call behaviour saved. New calls use it.')
         return
       }
-      const { orbTheme, orbShape, callButtonLabel } = config
-      const result = await saveServiceLook({ service: 'voice', enabled, look: { orbTheme, orbShape, callButtonLabel } })
+      const { callButtonLabel } = config
+      const result = await saveServiceLook({ service: 'voice', enabled, look: { callButtonLabel } })
       if (!result.ok) {
         toast.error(result.error)
         return
@@ -116,27 +111,17 @@ export function SpeakConfigurator(props: Props) {
   const live =
     props.mode === 'service'
       ? {
-          href: `/business/${encodeURIComponent(roomName)}#talk`,
-          content: (
-            <PublicServiceShell businessName={props.businessName} service="speak" links={{}} embedded>
-              <SpeakRoom
-                roomName={roomName}
-                agentName={props.assistant?.name ?? 'Assistant'}
-                businessName={props.businessName}
-                firstMessage={voice.firstMessage || `Hi! I'm ${props.assistant?.name ?? 'your assistant'}. How can I help you today?`}
-                config={config}
-                socialAccounts={props.socialAccounts}
-              />
-            </PublicServiceShell>
-          ),
+          image: '/services/previews/speak.webp',
+          imageAlt: 'Voice AI as a Talk to us call on a website',
         }
       : undefined
 
   return (
     <ServiceStudio
+      results="speak"
       name={isAssistant ? `${props.assistant?.name} · Voice` : 'Voice AI'}
       icon={AudioLines}
-      tagline={isAssistant ? 'How this assistant handles calls: pace, persona, call length. The orb lives in Services → Voice AI.' : undefined}
+      tagline={isAssistant ? 'How this assistant handles calls: pace, persona, call length. The call button label lives in Services → Voice AI.' : undefined}
       status={
         isAssistant
           ? { live: initial.enabled, label: initial.enabled ? 'Running Voice AI' : 'Not in use' }
@@ -281,41 +266,11 @@ export function SpeakConfigurator(props: Props) {
 
       {!isAssistant ? (
       <StudioSection
-        id="look"
-        icon={Palette}
-        accent="rose"
-        title="Look"
+        id="button"
+        icon={PhoneCall}
+        accent="amber"
+        title="Call button"
       >
-        <Field label="Orb colours">
-          <div role="radiogroup" aria-label="Orb colours" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {(Object.keys(WIZARD_THEMES) as WizardThemeId[]).map((themeId) => {
-              const theme = WIZARD_THEMES[themeId]
-              const selected = config.orbTheme === themeId
-              return (
-                <button
-                  key={themeId}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => patch({ orbTheme: themeId })}
-                  className={
-                    selected
-                      ? 'flex items-center gap-2 rounded-xl border border-primary bg-primary/10 p-2 text-left text-sm'
-                      : 'flex items-center gap-2 rounded-xl border border-border p-2 text-left text-sm hover:bg-muted/50'
-                  }
-                >
-                  <span className="h-7 w-7 shrink-0 rounded-full border border-border" style={{ background: theme.colorBack }}>
-                    <WizardGem theme={themeId} shape="circle" size={28} />
-                  </span>
-                  {theme.label}
-                </button>
-              )
-            })}
-          </div>
-        </Field>
-        <Field label="Orb shape">
-          <Segmented ariaLabel="Orb shape" value={config.orbShape} options={WIZARD_SHAPES} onChange={(orbShape) => patch({ orbShape })} />
-        </Field>
         <Field label="Call button label" htmlFor="speak-button" counter={`${config.callButtonLabel.length}/${SERVICE_LIMITS.buttonLabel}`}>
           <Input
             id="speak-button"

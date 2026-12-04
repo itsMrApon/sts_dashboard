@@ -5,7 +5,8 @@ import { LandingHero } from '@/components/landing/landing-hero'
 
 const Pages = () => {
   return (
-    <div className="w-full mx-auto h-full">
+    // -mt: /home starts right under the header, without the layout's top padding
+    <div className="w-full mx-auto h-full -mt-6 md:-mt-10">
       <LandingHero
         signedIn
         fullBleed

@@ -11,7 +11,6 @@ import { buildAgentContext } from '@/lib/messages/buildAgentContext'
 export type BusinessBrain = {
   name: string
   description: string | null
-  businessPageUrl: string | null
   offers: { name: string; url: string; buyUrl?: string }[]
   socialAccounts: { platform: string; label: string; url?: string }[]
   aiAgentLinks: { name: string; url: string }[]
@@ -28,11 +27,9 @@ export async function loadBusinessBrain(userId: string): Promise<BusinessBrain |
   const business = await getCreatorBusiness(userId)
   if (!business) return null
   const context = await buildAgentContext(business.roomName)
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || ''
   return {
     name: context.businessName || business.name,
     description: business.description,
-    businessPageUrl: appUrl ? `${appUrl}/business/${business.roomName}` : null,
     offers: context.productLinks,
     socialAccounts: context.socialAccounts,
     aiAgentLinks: context.voiceAgentLinks,
@@ -60,8 +57,7 @@ export async function loadApprovedReviews(userId: string, limit: number): Promis
 export function brainToMarkdown(brain: BusinessBrain, reviews: BrainReview[]): string {
   const lines: string[] = [`# ${brain.name}`]
   if (brain.description) lines.push('', brain.description)
-  if (brain.businessPageUrl) lines.push('', `Business page: ${brain.businessPageUrl}`)
-  if (brain.primaryOfferUrl) lines.push(`Main offer page: ${brain.primaryOfferUrl}`)
+  if (brain.primaryOfferUrl) lines.push('', `Main offer page: ${brain.primaryOfferUrl}`)
 
   if (brain.offers.length) {
     lines.push('', '## Offers')

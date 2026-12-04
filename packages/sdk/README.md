@@ -110,6 +110,12 @@ about ten times a second: use it to animate an orb or bars.
 
 ### Tour that follows the visitor's scroll
 
+Each page of your website has its own tour (set in Support → Tour: Home, `/pricing`, or a pattern
+like `/blog/*` for pages that share a layout). `useStsWizard()` plays the one for the page the
+visitor is on, and is `null` on a page with none. In Next.js pass the path so it follows
+client-side navigation: `useStsWizard(undefined, usePathname())`. It also tells your dashboard
+which `data-sts-step` spots the page has, so steps can pick them by name.
+
 `start()` lets the tour lead: it scrolls to each section and narrates it. `follow()` lets the
 visitor lead: nothing scrolls, and each `[data-sts-step]` section speaks once when it reaches the
 middle of the screen. Browsers need one click before sound, so call `follow()` from your
@@ -168,7 +174,7 @@ Play one step whenever your page wants, by its id or its `data-sts-step` name:
 ```ts
 const tour = useStsWizard()               // React or Vue
 button.addEventListener('click', () => tour.unlock())   // one click first: browsers need it for sound
-window.addEventListener('pricing-open', () => tour.play('pricing'))
+window.addEventListener('pricing-open', () => tour?.play('pricing'))
 ```
 
 ## Without a framework
@@ -186,8 +192,9 @@ const voice = createVoice(sts)
 voice.subscribe((state) => orb.style.setProperty('--level', String(state.agentLevel)))
 orbButton.addEventListener('click', () => voice.start())
 
-const { services } = await sts.info()
-const tour = createWizardPlayer(await sts.wizard.load(services.wizards[0].slug))
+const pageTour = await sts.wizard.forPage()   // this page's tour, or null
+sts.wizard.reportPage()                        // lists this page's tour spots in your dashboard
+const tour = pageTour && createWizardPlayer(pageTour)
 document.addEventListener('scroll-into-pricing', () => tour.play('pricing'))
 ```
 

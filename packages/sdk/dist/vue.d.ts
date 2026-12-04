@@ -62,7 +62,7 @@ export declare function useStsForm(): {
     submit: () => Promise<void>;
 };
 /**
- * The voice tour on your own page. Tag sections with `data-sts-step="…"` and style
+ * The voice tour for this page of your website (one tour per page, set in Support → Tour). Tag sections with `data-sts-step="…"` and style
  * `[data-sts-active]`. `follow()` speaks each section as the visitor scrolls to it; `play('pricing')`
  * speaks one step from your own event.
  */
@@ -84,6 +84,8 @@ export declare function useStsWizard(slug?: string): {
     unlock: () => void | undefined;
     stop: () => void;
     setMuted: (value: boolean) => void | undefined;
+    /** Call from a step's button (ctaLabel / ctaUrl): counts the click in your dashboard. */
+    clicked: (clickedStep: StsWizardStep) => void;
 };
 /** Business details (name, description, profile) for your own about or footer block. */
 export declare function useStsBusiness(): {

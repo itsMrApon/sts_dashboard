@@ -85,7 +85,8 @@ export type StsSessionInfo = {
     chat: StsChatConfig | null
     speak: StsSpeakConfig | null
     form: StsForm | null
-    wizards: { slug: string; name: string; language: string }[]
+    /** Published website tours, one per page (`pagePath`: `/pricing`, or a pattern like `/blog/*`). */
+    wizards: { slug: string; name: string; language: string; pagePath: string | null }[]
   }
 }
 

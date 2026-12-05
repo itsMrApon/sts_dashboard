@@ -350,3 +350,11 @@ sakuga-toast { --sk-toast-max: min(380px, calc(100vw - 32px)); }
   --dd-accent-tint: rgba(240, 138, 89, 0.12);
   --dd-on-accent: #2d3142;
 }
+
+/* A2UI surfaces the AI draws in a Messages chat: line up with the chat column, not A2UI's own insets. */
+.a2ui-chat .a2ui-list {
+  padding-inline: 0;
+}
+.a2ui-chat .a2ui-button {
+  margin-inline: 0;
+}

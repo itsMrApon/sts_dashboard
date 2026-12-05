@@ -63,7 +63,18 @@ export async function runSchedule(scheduleId: string, opts: { userId?: string; m
   const now = new Date()
   const reply = result.ok ? result.reply : `I couldn’t run “${schedule.title}”: ${result.error}`
 
-  await appendToConversationById(threadId, [{ role: 'assistant', content: reply, timestamp: now.toISOString() }])
+  // The chat shows the answer with its tool cards (approvals included) and any UI it drew.
+  await appendToConversationById(threadId, [
+    result.ok
+      ? {
+          role: 'assistant',
+          content: result.text,
+          timestamp: now.toISOString(),
+          ...(result.tools.length ? { tools: result.tools } : {}),
+          ...(result.ui.length ? { ui: result.ui } : {}),
+        }
+      : { role: 'assistant', content: reply, timestamp: now.toISOString() },
+  ])
   // A new message brings an archived chat back to the list (see setThreadState).
   await prismaClient.messageConversation.update({ where: { id: threadId }, data: { archivedAt: null } })
   await prismaClient.aiSchedule.update({

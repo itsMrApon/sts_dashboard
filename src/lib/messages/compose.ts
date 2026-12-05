@@ -109,10 +109,8 @@ export async function composeThreadDraft(userId: string, threadId: string, kind:
     ? (target.conversationId ??
       (target.source === 'email' && target.to
         ? await ensureConversation(userId, `email:${target.to}`)
-        : target.threadId?.startsWith('ig:')
-          ? await ensureConversation(userId, `instagram:${target.threadId.slice(3)}`)
-          : null))
-    : (thread.conversationId ?? (await ensureConversation(userId, `instagram:${threadId.slice(3)}`)))
+        : null))
+    : thread.conversationId
   if (!conversationId) throw new Error('There is no way to reach them on this channel.')
   // One draft per person: a new one replaces any other waiting in their other conversations.
   if (target) {

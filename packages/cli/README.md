@@ -27,7 +27,7 @@ What it can do from there:
   answers and update your business description.
 - **Social**: search the library and get any card's full brief.
 - **Integrations**: see your connections and use your partner apps (n8n, Medusa, ERPNext, OpenSEO,
-  custom MCP). New connections and n8n imports wait for your OK in **Lead → Approval**.
+  OpenReply, custom MCP). New connections and n8n imports wait for your OK in **Lead → Approval**.
 - **Services**: see your website services and turn Chat AI, Voice AI or the Form on or off.
 - **Leads and Messages**: list leads, read conversations and write drafts. You always click Send.
 
@@ -46,6 +46,35 @@ In a Next.js, Nuxt or Vite + React project, `init`:
 
 Then your designer builds your own chat box, voice orb, form or scroll tour with the SDK; which
 services are on is switched in **sts-ai → Services**.
+
+## Instagram comment-to-DM (OpenReply)
+
+[OpenReply](https://github.com/diwennee/openreply) is open-source comment-to-DM for Instagram
+(someone comments `PRICE`, they get a DM with your link). It runs on your own Docker:
+
+```bash
+npx @sts-ai/cli openreply
+```
+
+It checks Docker, downloads OpenReply into `./openreply` (or reuses it there), serves it on port
+3040, writes its `.env` (your public https address, the one email allowed to sign in, how it emails
+sign-in links, and new secrets only where none are set, so a re-run never breaks saved Instagram
+logins), connects your AI agent to your business brain, and starts it with Docker Compose.
+
+Then:
+
+1. Point your public https address (a Cloudflare Tunnel or a domain) at `http://localhost:3040`
+   and sign in.
+2. In OpenReply → Settings, connect Instagram (Zernio, or your own Meta app).
+3. In OpenReply → API & MCP, make a service key and paste the MCP address
+   (`https://<your address>/api/mcp`) and the key in sts-ai → Integrations → Partner apps →
+   OpenReply. `/openreply` in chat then shows your campaigns and their stats.
+4. Ask your agent to write a campaign for each offer from your business brain. OpenReply's API is
+   read-only, so the campaigns are made in its dashboard.
+
+Without questions: `npx --yes @sts-ai/cli@1 openreply --public-url https://openreply.you.com
+--email you@you.com --write`, with `OPENREPLY_RESEND_API_KEY` (or `OPENREPLY_EMAIL_SERVER`) and
+`OPENREPLY_EMAIL_FROM` set in the environment.
 
 ## Without questions
 

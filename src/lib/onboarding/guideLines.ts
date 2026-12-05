@@ -13,7 +13,7 @@ export const GUIDE_LINES = {
   language: 'Which language should it speak?',
   ready: '{agent} is ready.',
   tools: 'These are the tools your agents can use. Connect them whenever you like.',
-  channels: 'Customers can reach you on Instagram, WhatsApp, Telegram, phone and email. Connect them in Integrations, and plan your posts in Social.',
+  channels: 'Customers can reach you on WhatsApp, Telegram, phone and email. Connect them in Integrations, and plan your posts in Social.',
   leads: 'Leads come from Google Maps, your calls and your calendar. Connect them whenever you like.',
   finish: "That's it. You can add more providers any time in Config.",
 } as const

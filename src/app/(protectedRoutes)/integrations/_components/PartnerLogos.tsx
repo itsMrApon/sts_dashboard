@@ -138,6 +138,16 @@ export function InstagramLogo() {
   )
 }
 
+/** OpenReply: a reply bubble (comment in, DM out), in Instagram's pink. */
+export function OpenReplyLogo() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className="text-pink-500" aria-hidden>
+      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5v-8z" fill="currentColor" />
+      <path d="M13.5 7 10 9.5l3.5 2.5M10.2 9.5h4.3a2 2 0 0 1 2 2V13" stroke="white" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 export function EmailLogo() {
   return (
     <svg viewBox="0 0 24 24" fill="none" className="text-indigo-500" aria-hidden>
@@ -180,6 +190,7 @@ const PARTNER_LOGOS: Record<string, ComponentType> = {
   instagram: InstagramLogo,
   whatsapp: WhatsAppLogo,
   openseo: OpenSeoLogo,
+  openreply: OpenReplyLogo,
   fathom: FathomLogo,
   google: GoogleCalendarLogo,
   serper: SerperLogo,

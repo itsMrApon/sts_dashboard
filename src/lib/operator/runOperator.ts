@@ -7,6 +7,8 @@ import { MEMORY_AREAS, MEMORY_AREA_LABEL } from '@/lib/brain/memory/memoryTypes'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { resolveUserGeminiApiKey } from '@/lib/leads/resolveUserLlmKey'
 import { GEMINI_KEY_MISSING_MESSAGE, runToolLoop, type ToolDeclaration } from '@/lib/messages/geminiText'
+import { clipOutput, toolTitle, type ToolPart, type UiSurface } from '@/lib/messages/toolParts'
+import { SHOW_UI_TOOL, runShowUi } from '@/lib/a2ui/showUiTool'
 import {
   WEEKDAY_NAMES,
   ScheduleInputError,
@@ -23,8 +25,9 @@ import {
 /**
  * The /ai operator: one job from the owner, done with the same tools their own AI agents use over
  * MCP (lib/agentBridge). Reads run at once. Writes go through the same gate as an agent's:
- * customer messages become drafts the owner sends from Messages; other changes wait in
- * Notifications. Nothing reaches a customer from here.
+ * customer messages become drafts the owner sends from Messages; other changes wait for the
+ * owner's Allow in the chat (the same request shows in Notifications). Nothing reaches a customer
+ * from here. Every call is returned as a tool part, so the chat shows it as a card.
  */
 
 export type OperatorAction = {
@@ -35,7 +38,18 @@ export type OperatorAction = {
   where: 'Messages' | 'Notifications' | 'done' | 'Scheduled'
 }
 
-export type OperatorResult = { ok: true; reply: string; actions: OperatorAction[] } | { ok: false; error: string }
+export type OperatorResult =
+  | {
+      ok: true
+      /** The answer with the list of actions under it (for places with no cards: Telegram, old clients). */
+      reply: string
+      /** The answer alone; the chat shows `tools` and `ui` as cards under it. */
+      text: string
+      actions: OperatorAction[]
+      tools: ToolPart[]
+      ui: UiSurface[]
+    }
+  | { ok: false; error: string }
 
 type HistoryMessage = { role: 'user' | 'assistant'; content: string }
 
@@ -106,7 +120,7 @@ function declare(tool: AgentTool): ToolDeclaration {
       ? ' Saved as a draft in Messages; the owner sends it.'
       : tool.policy === 'direct'
         ? ''
-        : ' Waits for the owner’s approval in Notifications.'
+        : ' Waits for the owner to Allow it in the chat.'
   return {
     name: tool.name,
     description: `${tool.description}${after}`,
@@ -186,11 +200,12 @@ async function systemPrompt(userId: string, opts: { timezone: string; scheduled?
     '- Customer messages are drafts: use draft_reply (in an existing conversation) or draft_email_to_lead. The owner reads and sends them from Messages. Never say a message was sent.',
     '- For jobs about many people ("everyone who asked about the price this week"): list_conversations, read the ones that fit, then draft one reply each. At most 10 drafts per job; if more fit, say how many are left.',
     '- Write each draft in the customer’s own language and script (Bangla stays Bangla), short, warm, with one clear next step.',
-    '- Other changes (services, assistants, connections) wait for the owner’s approval in Notifications. Say so.',
+    '- Other changes (services, assistants, connections) wait for the owner to Allow them in the chat, right under your answer. Say so; do not call the same change again.',
+    `- ${SHOW_UI_TOOL.description}`,
     '- On every write tool pass `task` (a short title for this job) and `why` (one sentence).',
     '- If nothing fits the job, say so plainly. If the job is unclear, ask one short question instead of guessing.',
     '',
-    'Your answer: short. What you found, then what needs the owner. Do not list the drafts one by one: the app lists every draft and request under your answer.',
+    'Your answer: short. What you found, then what needs the owner. Do not list the drafts one by one: the app shows every tool call, draft and request as a card under your answer.',
     '',
     departments.length ? `What the business remembers, by department:\n${departments.join('\n\n')}` : 'The business has no kept memories yet.',
   ].join('\n')
@@ -212,9 +227,34 @@ export async function runOperator(input: {
   const timezone = input.scheduled?.timezone ?? (isTimeZone(input.timezone) ? input.timezone : 'UTC')
   const ctx: AgentContext = { userId: input.userId, tokenId: '', client: CTX_CLIENT }
   const actions: OperatorAction[] = []
+  const tools: ToolPart[] = []
+  const ui: UiSurface[] = []
   let writes = 0
 
   const execute = async (call: { name: string; args: Record<string, unknown> }): Promise<Record<string, unknown>> => {
+    const started = Date.now()
+    const output = await run(call)
+    // show_ui is drawn, not listed; every other call becomes a card.
+    if (call.name !== SHOW_UI_TOOL.name && !tools.some((t) => t.id === lastPartId)) {
+      tools.push({
+        id: crypto.randomUUID(),
+        name: call.name,
+        title: toolTitle(call.name),
+        app: 'STS',
+        state: 'error' in output ? 'output-error' : 'output-available',
+        input: publicArgs(call.args),
+        ...('error' in output ? { errorText: String(output.error) } : { output: clipOutput(output.result ?? output) }),
+        durationMs: Date.now() - started,
+      })
+    }
+    lastPartId = ''
+    return output
+  }
+  // Set by a write that already added its own card (an approval or a draft).
+  let lastPartId = ''
+
+  const run = async (call: { name: string; args: Record<string, unknown> }): Promise<Record<string, unknown>> => {
+    if (call.name === SHOW_UI_TOOL.name) return runShowUi(call.args, ui)
     if (SCHEDULE_TOOL_NAMES.has(call.name)) {
       if (input.scheduled) return { error: 'A scheduled run cannot change scheduled jobs.' }
       try {
@@ -244,7 +284,21 @@ export async function runOperator(input: {
         status: outcome.status,
         where: outcome.status === 'PENDING' ? 'Notifications' : isDraft ? 'Messages' : 'done',
       })
-      if (outcome.status === 'PENDING') return { result: 'Waiting for the owner’s approval in Notifications. Nothing changed yet.' }
+      if (outcome.status === 'PENDING') {
+        // The card in the chat is where the owner answers (Notifications shows the same request).
+        lastPartId = crypto.randomUUID()
+        tools.push({
+          id: lastPartId,
+          name: tool.name,
+          title: request.detail ? `${request.title} ${request.detail}` : request.title,
+          app: 'STS',
+          state: 'approval-requested',
+          input: request.display ?? publicArgs(args),
+          ...(request.reason ? { reason: request.reason } : {}),
+          approval: { kind: 'agent', requestId: outcome.requestId },
+        })
+        return { result: 'Waiting for the owner to Allow it in the chat. Nothing changed yet. Do not ask for it again.' }
+      }
       if (outcome.status === 'FAILED') return { error: outcome.error ?? 'It failed.' }
       return { result: isDraft ? 'Draft saved in Messages. The owner sends it.' : 'Done.' }
     } catch (error) {
@@ -264,7 +318,7 @@ export async function runOperator(input: {
     userMessage: input.message,
     history,
     systemPrompt: await systemPrompt(input.userId, { timezone, scheduled: input.scheduled }),
-    tools: input.scheduled ? TOOL_DECLARATIONS : [...TOOL_DECLARATIONS, ...SCHEDULE_TOOLS],
+    tools: input.scheduled ? [...TOOL_DECLARATIONS, SHOW_UI_TOOL] : [...TOOL_DECLARATIONS, ...SCHEDULE_TOOLS, SHOW_UI_TOOL],
     execute,
     maxSteps: MAX_STEPS,
     apiKey,
@@ -273,11 +327,11 @@ export async function runOperator(input: {
   })
   if (!result.ok) {
     // Work already done stays done: report it with the error.
-    if (actions.length) return { ok: true, reply: `${result.error}\n\nBefore it stopped:${listActions(actions)}`, actions }
+    if (actions.length) return { ok: true, reply: `${result.error}\n\nBefore it stopped:${listActions(actions)}`, text: result.error, actions, tools, ui }
     return { ok: false, error: result.error }
   }
-  const text = result.text || (actions.length ? 'Done.' : 'I could not finish that. Try saying it another way.')
-  return { ok: true, reply: actions.length ? `${text}\n${listActions(actions)}` : text, actions }
+  const text = result.text || (actions.length || ui.length ? 'Done.' : 'I could not finish that. Try saying it another way.')
+  return { ok: true, reply: actions.length ? `${text}\n${listActions(actions)}` : text, text, actions, tools, ui }
 }
 
 const WHERE: Record<OperatorAction['where'], string> = {
@@ -293,10 +347,23 @@ function listActions(actions: OperatorAction[]): string {
     .join('\n')}`
 }
 
-async function describeRequest(userId: string, requestId: string): Promise<{ title: string; detail: string | null }> {
+async function describeRequest(
+  userId: string,
+  requestId: string,
+): Promise<{ title: string; detail: string | null; reason: string | null; display: unknown }> {
   const { prismaClient } = await import('@/lib/prismaClient')
-  const row = await prismaClient.agentRequest.findFirst({ where: { id: requestId, userId }, select: { title: true, detail: true } })
-  return { title: row?.title ?? 'Change', detail: row?.detail ?? null }
+  const row = await prismaClient.agentRequest.findFirst({ where: { id: requestId, userId }, select: { title: true, detail: true, reason: true, input: true } })
+  // `display` is what Notifications shows for the request; secrets are never in it.
+  const display = (row?.input as { display?: unknown } | null)?.display
+  return { title: row?.title ?? 'Change', detail: row?.detail ?? null, reason: row?.reason ?? null, display: display ?? null }
+}
+
+/** What the card shows as the call's input: the arguments without the grouping fields. */
+function publicArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const { task: _task, why: _why, ...rest } = args
+  void _task
+  void _why
+  return rest
 }
 
 /** schedule_job, list_scheduled_jobs and change_scheduled_job. */

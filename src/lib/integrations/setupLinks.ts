@@ -17,21 +17,7 @@ export const SETUP_LINKS: Record<string, { links: IntegrationSetupLink[]; note?:
     ],
     note: 'Kapso handles Meta’s WhatsApp setup for you. Your keys stay in your own Kapso project.',
   },
-  instagram: {
-    links: [
-      { label: 'Switch to a Business or Creator account', href: 'https://help.instagram.com/502981923235522', detail: 'in the Instagram app, free' },
-    ],
-    note: 'Then press Connect Instagram and log in. No keys to copy.',
-  },
-  /** For the platform owner: the one Meta app every creator logs in through. */
-  instagramPlatform: {
-    links: [
-      { label: 'Make a Meta app (type Business)', href: 'https://developers.facebook.com/apps' },
-      { label: 'Add Instagram → API setup with Instagram login', href: 'https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login' },
-      { label: 'Verify your business', href: 'https://business.facebook.com/settings/security', detail: 'needed before App Review' },
-    ],
-    note: 'Set the redirect and webhook addresses shown below in the app, add yourself as a tester, then send it to App Review for instagram_business_manage_comments and instagram_business_manage_messages.',
-  },
+
   fathom: {
     links: [
       { label: 'Open Fathom', href: 'https://fathom.video' },
@@ -108,6 +94,14 @@ export const SETUP_LINKS: Record<string, { links: IntegrationSetupLink[]; note?:
       { label: 'Install OpenSEO', href: 'https://github.com/every-app/open-seo' },
       { label: 'Give it a public address (Cloudflare Tunnel)', href: 'https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/' },
     ],
+  },
+  openreply: {
+    links: [
+      { label: 'Install OpenReply', href: 'https://github.com/diwennee/openreply', detail: 'free, self-hosted with Docker' },
+      { label: 'Connect Instagram (Zernio or your own Meta app)', href: 'https://github.com/diwennee/openreply/blob/main/docs/setup.md' },
+      { label: 'Give it a public address (Cloudflare Tunnel)', href: 'https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/' },
+    ],
+    note: 'Then make a service key under API & MCP in OpenReply and paste it below.',
   },
   custom: {
     links: [{ label: 'What an MCP server is', href: 'https://modelcontextprotocol.io' }],

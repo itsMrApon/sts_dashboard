@@ -1,6 +1,7 @@
 import 'server-only'
 import { ChannelStatus, Platform } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
+import type { ToolPart, UiSurface } from './toolParts'
 
 /**
  * Conversations live in MessageConversation on the business room's WEB channel, one per person
@@ -25,6 +26,9 @@ export type StoredMessage = {
   call?: StoredCall
   /** A website form they sent: `subject` is the form's title, `content` the answers as text. */
   form?: { submissionId: string | null; answers: { label: string; value: string }[] }
+  /** The owner's AI chats: the tools this answer called (with approvals) and the UI it drew. */
+  tools?: ToolPart[]
+  ui?: UiSurface[]
 }
 
 export type StoredCall = {

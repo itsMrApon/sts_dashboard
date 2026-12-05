@@ -21,6 +21,8 @@ function resolveKind(kind?: string) {
     workflow: 'n8n',
     erp: 'erpnext',
     seo: 'openseo',
+    'open-reply': 'openreply',
+    instagram: 'openreply',
     mcp: 'custom',
   }
   const mapped = aliases[normalized] ?? normalized

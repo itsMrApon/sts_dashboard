@@ -40,9 +40,8 @@ const page = async () => {
     loadLeadConnectionSettings(auth.user.id),
     loadLeadAppUrls(auth.user.id),
   ])
-  const [whatsAppRow, instagramRow, emailRow] = await Promise.all([
+  const [whatsAppRow, emailRow] = await Promise.all([
     prismaClient.whatsAppConnection.findUnique({ where: { userId: auth.user.id }, select: { displayPhone: true } }),
-    prismaClient.instagramConnection.findUnique({ where: { userId: auth.user.id }, select: { username: true } }),
     prismaClient.emailConnection.findUnique({ where: { userId: auth.user.id }, select: { fromEmail: true } }),
   ])
   // Every creator sees which runner is up; only platform owners can change it (the page and actions check).
@@ -67,7 +66,6 @@ const page = async () => {
       leadApps={leadApps}
       cronJobs={cronJobs}
       whatsApp={whatsAppRow ? whatsAppRow.displayPhone || 'Connected' : null}
-      instagram={instagramRow ? instagramRow.username || 'your account' : null}
       email={emailRow?.fromEmail ?? null}
     />
   )

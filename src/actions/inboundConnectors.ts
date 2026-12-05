@@ -75,6 +75,10 @@ export async function createPartnerConnector(input: InboundConnectorInput) {
   const mcpUrl = input.mcpUrl.trim()
   if (!label) return { success: false as const, error: 'Label is required' }
   if (!mcpUrl) return { success: false as const, error: 'MCP URL is required' }
+  // A key never has spaces; text with spaces is usually a whole help block pasted by mistake.
+  if (/\s/.test(input.authSecret?.trim() ?? '')) {
+    return { success: false as const, error: 'The API token has spaces in it. Paste only the key itself (OpenReply keys start with orp_).' }
+  }
 
   const kind = input.kind.trim().toLowerCase() || 'custom'
   const existing = await prismaClient.workspacePartnerConnector.findFirst({

@@ -29,7 +29,6 @@ type Props = {
   cronJobs?: { status: string | null } | null
   /** The creator's WhatsApp number when connected ("Connected" when Kapso gave no number). */
   whatsApp?: string | null
-  instagram?: string | null
   email?: string | null
 }
 
@@ -58,7 +57,6 @@ export function IntegrationsFolders({
   leadApps,
   cronJobs = null,
   whatsApp = null,
-  instagram = null,
   email = null,
 }: Props) {
   const [pulled, setPulled] = useState<string | null>(null)
@@ -79,7 +77,6 @@ export function IntegrationsFolders({
         { title: 'Telegram', description: 'Buyer chats on your phone or in a team group, answered from Telegram', href: '/integrations/telegram', status: telegramLinked ? 'Connected' : null, logo: <PartnerLogo kind="telegram" /> },
         { title: 'Phone', description: phoneNumber ? `Your Voice AI answers ${phoneNumber}` : 'Your Voice AI answers calls to your own Twilio number', href: '/integrations/phone', status: phoneNumber ? 'Connected' : null, logo: <PartnerLogo kind="twilio" /> },
         { title: 'WhatsApp', description: whatsApp ? `Your Chat AI answers ${whatsApp}` : 'Your Chat AI answers your own WhatsApp number (Kapso)', href: '/integrations/whatsapp', status: whatsApp ? 'Connected' : null, logo: <PartnerLogo kind="whatsapp" /> },
-        { title: 'Instagram', description: instagram ? `Comment keywords on @${instagram} send a DM and make a lead` : 'Comment a keyword, get a DM: commenters become leads', href: '/integrations/instagram', status: instagram ? 'Connected' : null, logo: <PartnerLogo kind="instagram" /> },
         { title: 'Email', description: email ? `Form answers, reviews and reminders send from ${email}` : 'Send form answers, review requests and reminders from your own address', href: '/integrations/email', status: email ? 'Connected' : null, logo: <PartnerLogo kind="email" /> },
       ],
     },

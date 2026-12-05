@@ -11,6 +11,7 @@ import {
   runErpnextAdapterTool,
 } from './adapters/erpnext'
 import { n8nAdapterTools, probeN8nAdapter, runN8nAdapterTool } from './adapters/n8n'
+import { BUILTIN_PARTNER_KINDS } from './partnerPresets'
 import { mcpCallTool, mcpListTools, openMcpSession, type McpSession } from './mcpHttpClient'
 import type {
   PartnerConnectionStatus,
@@ -21,12 +22,18 @@ import type {
 } from './types'
 
 const REST_ADAPTER_KINDS = new Set(['medusa', 'erpnext', 'n8n'])
-const BUILTIN_PARTNER_KINDS = ['medusa', 'erpnext', 'n8n', 'openseo'] as const
 
 const WRITE_NAME_HINT =
   /(create|update|delete|remove|trigger|execute|invoice|print|write|post|submit|cancel|refund|pay|send|reply)/i
 
-function inferSideEffect(name: string, description?: string): PartnerToolSideEffect {
+/**
+ * Whether a partner tool changes anything. The server's own MCP hint wins (readOnlyHint); without
+ * one, a tool whose name or description reads like a change counts as a write, so it waits for the
+ * owner's Allow rather than running unasked.
+ */
+function inferSideEffect(name: string, description?: string, annotations?: { readOnlyHint?: boolean }): PartnerToolSideEffect {
+  if (annotations?.readOnlyHint === true) return 'read'
+  if (annotations?.readOnlyHint === false) return 'write'
   const hay = `${name} ${description || ''}`
   return WRITE_NAME_HINT.test(hay) ? 'write' : 'read'
 }
@@ -123,7 +130,7 @@ async function resolveConnector(connector: PartnerConnectorRuntime): Promise<Res
       const mappedMcp: PartnerToolDefinition[] = mcpTools.map((t) => ({
         name: t.name,
         description: t.description || t.name,
-        sideEffect: inferSideEffect(t.name, t.description),
+        sideEffect: inferSideEffect(t.name, t.description, t.annotations),
         parameters: t.inputSchema || { type: 'object', properties: {} },
         connectorId: connector.id,
         connectorKind: connector.kind,
@@ -233,7 +240,7 @@ export async function buildPartnerToolBundle(
 
   for (const kind of kinds) {
     if (kind.startsWith('custom:')) continue
-    if (!(BUILTIN_PARTNER_KINDS as readonly string[]).includes(kind)) continue
+    if (!BUILTIN_PARTNER_KINDS.includes(kind)) continue
     if (!statuses.some((s) => s.kind === kind)) {
       statuses.push({
         kind,

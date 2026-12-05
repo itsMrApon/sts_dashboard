@@ -14,6 +14,7 @@ import {
   toggleInboundConnector,
 } from '@/actions/inboundConnectors'
 import { getPartnerIntegrationGuide } from '@/lib/partners/integrationGuides'
+import { PARTNER_SLASH_COMMANDS } from '@/lib/partners/slashCommands'
 import {
   buildIntegrationAiPrompts,
   type IntegrationPromptStage,
@@ -225,17 +226,10 @@ export function PartnerIntegrationPage({
         label: 'Chat commands',
         lines: [
           { text: `/${guide.kind}`, dim: false },
-          {
-            text:
-              guide.kind === 'medusa'
-                ? '/ecommerce'
-                : guide.kind === 'n8n'
-                  ? '/automate'
-                  : guide.kind === 'erpnext'
-                    ? '/erp'
-                    : `/${guide.kind}`,
-            dim: true,
-          },
+          // Its alias from the slash command list (e.g. /erp, /seo, /instagram), when it has one.
+          ...PARTNER_SLASH_COMMANDS.filter((command) => command.serviceKind === guide.kind && command.prefix !== `/${guide.kind}`)
+            .slice(0, 1)
+            .map((command) => ({ text: command.prefix, dim: true })),
           { text: workspaceId ? `workspace: ${workspaceName}` : 'workspace: set up Services first', dim: true },
         ],
       },

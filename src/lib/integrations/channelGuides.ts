@@ -3,11 +3,11 @@ import type { PromptTabId } from '@/components/ui/dev-tool-landing-page'
 /**
  * Words for the channel pages (Integrations → Channels) in the same shape as the partner and lead
  * source pages: a three-step walkthrough, and for each step the steps to copy. Channels are hosted
- * accounts (Telegram, Twilio, Kapso, Instagram, an email service), so there is nothing to install
+ * accounts (Telegram, Twilio, Kapso, an email service), so there is nothing to install
  * and each step is one "Steps" text. The step text names the cards on the page, so it stays in sync.
  */
 
-export type ChannelKind = 'telegram' | 'phone' | 'whatsapp' | 'instagram' | 'email'
+export type ChannelKind = 'telegram' | 'phone' | 'whatsapp' | 'email'
 
 type ChannelStep = {
   title: string
@@ -129,42 +129,6 @@ export const CHANNEL_GUIDES: Record<ChannelKind, ChannelGuide> = {
           'Copy the address under Webhook address.',
           'In Kapso → Webhooks, add it with the event whatsapp.message.received and the same secret key.',
           'Send your number a WhatsApp message: your Chat AI answers, and the chat shows in Messages.',
-        ],
-      },
-    ],
-  },
-  instagram: {
-    label: 'Instagram',
-    heroDescription:
-      'Click a walkthrough step, then copy the steps. Step 1 makes your account a Business or Creator account. Step 2 connects it. Step 3 adds a keyword campaign and tries it with a comment.',
-    featuresDescription:
-      'When someone comments a keyword on your post, they get a DM from you and become a lead. One DM per comment, only on your own posts, within 7 days of the comment.',
-    steps: [
-      {
-        title: 'Switch your account',
-        walkthrough: 'Switch to a Business or Creator account in the Instagram app.',
-        steps: [
-          'In the Instagram app: Settings → Account type and tools → Switch to professional account.',
-          'Pick Creator or Business. It’s free.',
-          'If you used ManyChat on this account, disconnect it there first, or DMs fail.',
-        ],
-      },
-      {
-        title: 'Connect',
-        walkthrough: 'Connect Instagram and allow comments and messages.',
-        steps: [
-          'Under Account, press Connect Instagram.',
-          'Sign in to Instagram and allow comments and messages.',
-          'You come back here with the account connected.',
-        ],
-      },
-      {
-        title: 'Add a campaign',
-        walkthrough: 'Add a keyword campaign, then comment its keyword from another account.',
-        steps: [
-          'Under Campaigns, press New campaign.',
-          'Pick a post (or Any post), add keywords such as PRICE or দাম, and write the DM.',
-          'Comment the keyword from another account: the DM arrives and the commenter shows in Lead → List.',
         ],
       },
     ],

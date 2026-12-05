@@ -2,16 +2,16 @@ import 'server-only'
 import { prismaClient } from '@/lib/prismaClient'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { loadLeadConnectionSettings } from '@/lib/leads/leadConnectionSettings'
+import { PARTNER_KINDS } from '@/lib/partners/partnerPresets'
 import { buildPartnerToolBundle, executePartnerTool, loadPartnerConnectorsWithSecrets } from '@/lib/partners/toolRegistry'
 import { AgentInputError, str, type AgentContext, type AgentTool } from '../types'
 
 /**
- * Integrations: what is connected, the tools those connections offer (n8n, OpenSEO, Medusa,
- * ERPNext, OpenSEO, custom MCP servers…), and changes to them. Reading is instant; adding a
+ * Integrations: what is connected, the tools those connections offer (n8n, OpenSEO, OpenReply, Medusa,
+ * ERPNext, custom MCP servers…), and changes to them. Reading is instant; adding a
  * connection or running a tool that changes something waits for the creator's approval.
  */
 
-const PARTNER_KINDS = ['n8n', 'openseo', 'medusa', 'erpnext', 'custom'] as const
 const AUTH_TYPES = ['none', 'bearer', 'token', 'api_key', 'basic'] as const
 const WORKFLOW_MAX_BYTES = 2_000_000
 /** Where workflow JSON may be downloaded from (the server fetches it, so no free-form hosts). */
@@ -83,11 +83,11 @@ export const INTEGRATION_TOOLS: AgentTool[] = [
     area: 'integrations',
     title: 'Connections',
     description:
-      'What the creator has connected in sts-ai → Integrations: partner tools (n8n, OpenSEO, Medusa, ERPNext, custom MCP…), Telegram, phone line, WhatsApp, Instagram, email, Fathom, Google Calendar and Serper. No secrets.',
+      'What the creator has connected in sts-ai → Integrations: partner tools (n8n, OpenSEO, OpenReply, Medusa, ERPNext, custom MCP…), Telegram, phone line, WhatsApp, email, Fathom, Google Calendar and Serper. No secrets.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     async run(ctx) {
       const workspaceId = await workspaceIdOf(ctx)
-      const [partners, telegram, phone, whatsapp, instagram, email, lead] = await Promise.all([
+      const [partners, telegram, phone, whatsapp, email, lead] = await Promise.all([
         prismaClient.workspacePartnerConnector.findMany({
           where: { workspaceId, userId: ctx.userId },
           select: { id: true, kind: true, label: true, enabled: true, mcpUrl: true },
@@ -95,7 +95,6 @@ export const INTEGRATION_TOOLS: AgentTool[] = [
         prismaClient.telegramConnection.findFirst({ where: { workspaceId, userId: ctx.userId }, select: { botUsername: true, chatId: true } }),
         prismaClient.phoneLine.findFirst({ where: { workspaceId, userId: ctx.userId }, select: { phoneNumber: true } }),
         prismaClient.whatsAppConnection.findUnique({ where: { userId: ctx.userId }, select: { displayPhone: true } }),
-        prismaClient.instagramConnection.findUnique({ where: { userId: ctx.userId }, select: { username: true } }),
         prismaClient.emailConnection.findUnique({ where: { userId: ctx.userId }, select: { fromEmail: true } }),
         loadLeadConnectionSettings(ctx.userId),
       ])
@@ -104,7 +103,6 @@ export const INTEGRATION_TOOLS: AgentTool[] = [
         telegram: telegram ? { bot: `@${telegram.botUsername}`, alertsLinked: Boolean(telegram.chatId) } : null,
         phoneLine: phone?.phoneNumber ?? null,
         whatsapp: whatsapp ? whatsapp.displayPhone || 'connected' : null,
-        instagram: instagram ? `@${instagram.username ?? 'connected'}` : null,
         email: email?.fromEmail ?? null,
         fathom: lead.fathomOk,
         googleCalendar: lead.gcalOk,
@@ -205,7 +203,7 @@ export const INTEGRATION_TOOLS: AgentTool[] = [
     area: 'integrations',
     title: 'Add or update a connection',
     description:
-      'Connect a partner tool for the creator: n8n (url = the n8n base URL, auth_type api_key is sent as X-N8N-API-KEY by the n8n adapter), OpenSEO, Medusa, ERPNext, or any MCP server (kind custom). Put the key in secret: it is stored encrypted until approved and never shown. Replaces an existing connection of the same kind (except custom).',
+      'Connect a partner tool for the creator: n8n (url = the n8n base URL, auth_type api_key is sent as X-N8N-API-KEY by the n8n adapter), OpenSEO, OpenReply (url ends in /api/mcp, bearer service key), Medusa, ERPNext, or any MCP server (kind custom). Put the key in secret: it is stored encrypted until approved and never shown. Replaces an existing connection of the same kind (except custom).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -220,7 +218,7 @@ export const INTEGRATION_TOOLS: AgentTool[] = [
     },
     async propose(ctx, input) {
       const kind = str(input, 'kind', { max: 20, required: true }).toLowerCase()
-      if (!(PARTNER_KINDS as readonly string[]).includes(kind)) throw new AgentInputError(`kind must be one of ${PARTNER_KINDS.join(', ')}.`)
+      if (!PARTNER_KINDS.includes(kind)) throw new AgentInputError(`kind must be one of ${PARTNER_KINDS.join(', ')}.`)
       const url = str(input, 'url', { max: 500, required: true })
       let parsed: URL
       try {

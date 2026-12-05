@@ -2,7 +2,7 @@ import 'server-only'
 import { prismaClient } from '@/lib/prismaClient'
 import { isDeliverableEmail } from '@/lib/email/sendEmail'
 import { listInbox, loadThread } from '@/lib/messages/inbox'
-import { draftLeadEmail, ensureConversation, saveDraft } from '@/lib/messages/drafts'
+import { draftLeadEmail, saveDraft } from '@/lib/messages/drafts'
 import { AgentInputError, int, str, type AgentTool } from '../types'
 
 /**
@@ -17,7 +17,7 @@ export const MESSAGE_TOOLS: AgentTool[] = [
     area: 'messages',
     title: 'Conversations',
     description:
-      'The business’s conversations from WhatsApp, the website chat, offer chats, email and Instagram comment-to-DM, newest first, with the lead each belongs to and whether the customer is waiting for an answer.',
+      'The business’s conversations from WhatsApp, the website chat, offer chats and email, newest first, with the lead each belongs to and whether the customer is waiting for an answer.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -86,7 +86,8 @@ export const MESSAGE_TOOLS: AgentTool[] = [
       const id = String(payload.id)
       const thread = await loadThread(ctx.userId, id)
       if (!thread) throw new Error('That conversation is gone.')
-      const conversationId = thread.conversationId ?? (await ensureConversation(ctx.userId, `instagram:${id.slice(3)}`))
+      const conversationId = thread.conversationId
+      if (!conversationId) throw new Error('That conversation has nothing to reply to.')
       await saveDraft({ userId: ctx.userId, conversationId, kind: 'reply', source: 'agent', body: String(payload.text) })
       return { draft: 'saved in Messages; the creator sends it', canSendNow: thread.canReply }
     },

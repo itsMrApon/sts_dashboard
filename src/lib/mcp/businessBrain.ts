@@ -53,6 +53,53 @@ export async function loadApprovedReviews(userId: string, limit: number): Promis
   }))
 }
 
+export type BrainProject = {
+  title: string
+  description: string | null
+  startsAt: string
+  createdAt: string
+  /** The project's public page, when it has one. */
+  url: string | null
+}
+
+/** The creator's newest projects first, so "my latest project" means the newest one here. */
+export async function loadLatestProjects(userId: string, limit: number, brain: BusinessBrain | null): Promise<BrainProject[]> {
+  const rows = await prismaClient.webinar.findMany({
+    where: { presenterId: userId },
+    orderBy: { createdAt: 'desc' },
+    take: Math.min(Math.max(limit, 1), 20),
+    select: { title: true, description: true, startTime: true, createdAt: true, slug: true },
+  })
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/$/, '')
+  return rows.map((row) => ({
+    title: row.title,
+    description: row.description?.slice(0, 600) ?? null,
+    startsAt: row.startTime.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    url:
+      brain?.offers.find((offer) => offer.name === row.title)?.url ??
+      (row.slug && appUrl ? `${appUrl}/o/${row.slug}` : null),
+  }))
+}
+
+/**
+ * The Brain as context for writing campaigns (OpenReply): the business document and the newest
+ * projects. Never throws: a chat turn should still answer if the Brain cannot be read.
+ */
+export async function loadBrainForCampaigns(userId: string): Promise<{ businessBrain: string; latestProjects: BrainProject[] }> {
+  try {
+    const [brain, reviews] = await Promise.all([loadBusinessBrain(userId), loadApprovedReviews(userId, 3)])
+    const latestProjects = await loadLatestProjects(userId, 5, brain)
+    return {
+      businessBrain: brain ? brainToMarkdown(brain, reviews) : 'No business set up yet (onboarding not finished).',
+      latestProjects,
+    }
+  } catch (error) {
+    console.error('loadBrainForCampaigns', error)
+    return { businessBrain: 'The Business Brain could not be read right now.', latestProjects: [] }
+  }
+}
+
 /** The brain as one markdown document, for agents that prefer reading over JSON. */
 export function brainToMarkdown(brain: BusinessBrain, reviews: BrainReview[]): string {
   const lines: string[] = [`# ${brain.name}`]

@@ -1,22 +1,15 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
-import { createInterface } from 'node:readline/promises'
 import { pollLogin, readBrainHeadline, revokeToken, setupSite, startLogin, type Client } from './api.js'
 import { CLIENT_LABEL, configureClient, describeChanges } from './clients.js'
 import { detectSite, exampleFor, FRAMEWORK_LABEL, installSdk, pointsAtSite, SDK_PACKAGE, wireSdk, type SiteProject } from './site.js'
 import { credentialsPath, forgetLogin, loadLogin, saveLogin } from './store.js'
+import { installOpenReply, OPENREPLY_PORT } from './openreply.js'
+import { bold, cyan, dim, green, prompter, red, tty, type Ask } from './ui.js'
 import { VERSION } from './version.js'
 
 const DEFAULT_URL = 'https://sudotechserve.com'
 const CLIENTS: Client[] = ['claude', 'codex', 'cursor']
-
-const tty = process.stdout.isTTY
-const paint = (code: number) => (s: string) => (tty ? `\x1b[${code}m${s}\x1b[0m` : s)
-const bold = paint(1)
-const dim = paint(2)
-const green = paint(32)
-const red = paint(31)
-const cyan = paint(36)
 
 const HELP = `
 ${bold('sts-ai')} ${dim(`v${VERSION}`)}: connect your AI agent and your website to sts-ai
@@ -25,6 +18,7 @@ ${bold('Usage')}
   npx @sts-ai/cli init                 asks what to connect (run it inside your website's folder)
   npx --yes @sts-ai/cli@1 init --client claude --write                     AI agent only
   npx --yes @sts-ai/cli@1 init --client claude --site https://you.com --write   agent + website
+  npx @sts-ai/cli openreply            Instagram comment-to-DM (OpenReply) on your own Docker
   npx @sts-ai/cli whoami
   npx @sts-ai/cli logout
 
@@ -37,6 +31,17 @@ ${bold('init options')}
   --relogin         ask for a new approval even if this computer is already connected
   --no-browser      print the approval link instead of opening it
   --url <url>       sts-ai server (default ${DEFAULT_URL}, or $STS_AI_URL)
+
+${bold('openreply')}: installs OpenReply (open-source Instagram comment-to-DM) with Docker, connects
+your AI agent to your sts-ai Brain so it can write the campaigns, and tells you how to link the two.
+  --dir <path>          where to put it (default ./openreply; an existing OpenReply folder is reused)
+  --port <port>         local web port (default ${OPENREPLY_PORT})
+  --public-url <url>    its public https address (Meta and sts-ai reach it there)
+  --email <address>     the only email allowed to sign in
+  --client <name>       the AI agent that reads your Brain: claude (default), codex or cursor
+  --no-brain            skip connecting your AI agent
+  --write               do it without questions (sign-in email: set OPENREPLY_RESEND_API_KEY or
+                        OPENREPLY_EMAIL_SERVER, and OPENREPLY_EMAIL_FROM, in the environment)
 `
 
 type Flags = {
@@ -51,6 +56,10 @@ type Flags = {
   relogin: boolean
   browser: boolean
   help: boolean
+  dir?: string
+  port?: string
+  publicUrl?: string
+  email?: string
 }
 
 function parse(argv: string[]): Flags {
@@ -67,6 +76,11 @@ function parse(argv: string[]): Flags {
     else if (key === 'write') flags.write = true
     else if (key === 'relogin') flags.relogin = true
     else if (key === 'no-browser') flags.browser = false
+    else if (key === 'dir') flags.dir = value()
+    else if (key === 'port') flags.port = value()
+    else if (key === 'public-url') flags.publicUrl = value()
+    else if (key === 'email') flags.email = value()
+    else if (key === 'no-brain') flags.agent = false
     else if (key === 'help' || arg === '-h') flags.help = true
     else if (key === 'version' || arg === '-v') {
       console.log(VERSION)
@@ -139,30 +153,6 @@ async function login(baseUrl: string, client: Client, browser: boolean) {
   throw new Error('The login code expired (10 minutes). Run the command again.')
 }
 
-/** Asks in the terminal; `null` when there is no terminal to ask in. */
-function prompter() {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) return null
-  const rl = createInterface({ input: process.stdin, output: process.stdout })
-  return {
-    async text(question: string, fallback = '') {
-      const answer = (await rl.question(`  ${question}${fallback ? dim(` (${fallback})`) : ''}: `)).trim()
-      return answer || fallback
-    },
-    async choose<T extends string>(question: string, options: { value: T; label: string }[], fallback: T): Promise<T> {
-      console.log(`\n  ${bold(question)}`)
-      options.forEach((option, i) => console.log(`    ${cyan(String(i + 1))}. ${option.label}${option.value === fallback ? dim('  (default)') : ''}`))
-      const answer = (await rl.question('  › ')).trim()
-      const picked = options[Number(answer) - 1]
-      return picked ? picked.value : fallback
-    },
-    async yes(question: string, fallback: boolean) {
-      const answer = (await rl.question(`  ${question} ${dim(fallback ? '[Y/n]' : '[y/N]')} `)).trim().toLowerCase()
-      return answer ? answer.startsWith('y') : fallback
-    },
-    close: () => rl.close(),
-  }
-}
-
 /** The website's address as an origin, or null when it isn't one. */
 function siteOrigin(value: string): string | null {
   const raw = value.trim()
@@ -186,7 +176,7 @@ function isLocalhost(origin: string): boolean {
 
 type Plan = { agent: Client | null; site: SiteProject | null; siteUrl: string | null }
 
-async function plan(flags: Flags, ask: ReturnType<typeof prompter>): Promise<Plan> {
+async function plan(flags: Flags, ask: Ask | null): Promise<Plan> {
   const detected = detectSite()
   const flagClient = flags.client as Client | undefined
   if (flagClient && !CLIENTS.includes(flagClient)) throw new Error(`--client must be one of: ${CLIENTS.join(', ')}`)
@@ -346,7 +336,7 @@ async function connectSite(
   site: SiteProject,
   siteUrl: string | null,
   flags: Flags,
-  ask: ReturnType<typeof prompter>,
+  ask: Ask | null,
 ): Promise<string[]> {
   const origins = [siteUrl, `http://localhost:${site.devPort}`].filter((o): o is string => Boolean(o))
   let result = await setupSite(baseUrl, token, { origins, replace: flags.replaceKey })
@@ -383,6 +373,57 @@ async function connectSite(
   }
   // Everything the key works on now (sts-ai merges these with what was already allowed).
   return result.allowedOrigins
+}
+
+/** `openreply`: OpenReply on Docker, plus the AI agent on the Brain so it can write the campaigns. */
+async function openreply(flags: Flags) {
+  const baseUrl = baseUrlFrom(flags)
+  const ask = flags.write ? null : prompter()
+  try {
+    const flagClient = flags.client as Client | undefined
+    if (flagClient && !CLIENTS.includes(flagClient)) throw new Error(`--client must be one of: ${CLIENTS.join(', ')}`)
+    const port = flags.port ? Number(flags.port) : OPENREPLY_PORT
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`--port must be a port number: ${flags.port}`)
+
+    let client: Client | null = null
+    if (flags.agent) {
+      const saved = loadLogin(baseUrl)
+      client =
+        flagClient ??
+        (ask
+          ? await ask.choose(
+              saved ? 'Which AI agent writes your campaigns from the Brain?' : 'Which AI agent should read your sts-ai Brain and write the campaigns?',
+              CLIENTS.map((value) => ({ value, label: CLIENT_LABEL[value] })),
+              'claude',
+            )
+          : 'claude')
+    }
+
+    await installOpenReply(
+      {
+        dir: flags.dir || 'openreply',
+        port,
+        publicUrl: flags.publicUrl,
+        email: flags.email,
+        brain: Boolean(client),
+        write: flags.write,
+        stsBaseUrl: baseUrl,
+        brainPlan: client ? ['log this computer in to sts-ai if needed (you approve it in the browser)', ...describeChanges(client)] : null,
+        connectBrain: async () => {
+          if (!client) return
+          const saved = await ensureLogin(baseUrl, client, flags)
+          const headline = await readBrainHeadline(saved.mcpUrl, saved.token)
+          const result = configureClient(client, saved.mcpUrl, saved.token)
+          console.log(`  ${green('✓')} ${result.done}`)
+          if (headline) console.log(`  ${green('✓')} Business brain reachable: ${bold(headline)}`)
+          if (result.note) console.log(`\n  ${result.note}`)
+        },
+      },
+      ask,
+    )
+  } finally {
+    ask?.close()
+  }
 }
 
 async function whoami(flags: Flags) {
@@ -429,7 +470,8 @@ async function main() {
   if (command === 'init') return init(flags)
   if (command === 'whoami') return whoami(flags)
   if (command === 'logout') return logout(flags)
-  throw new Error(`Unknown command "${command}". Try: init, whoami, logout`)
+  if (command === 'openreply') return openreply(flags)
+  throw new Error(`Unknown command "${command}". Try: init, openreply, whoami, logout`)
 }
 
 main().catch((error: unknown) => {

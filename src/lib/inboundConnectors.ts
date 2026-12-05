@@ -3,6 +3,7 @@ export const INBOUND_CONNECTOR_KINDS = [
   'erpnext',
   'n8n',
   'openseo',
+  'openreply',
   'custom',
 ] as const
 

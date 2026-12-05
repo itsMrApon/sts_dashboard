@@ -142,6 +142,32 @@ const GUIDES: Record<string, Omit<PartnerIntegrationGuide, 'kind' | 'label' | 'd
       },
     ],
   },
+  openreply: {
+    tagline: 'Instagram comment-to-DM on your own OpenReply, with every campaign written from your Brain.',
+    zeroConfigTitle: 'Zero-config previews',
+    zeroConfigBody:
+      'Click a walkthrough step, then copy Cursor, Claude, CLI, or Universal. Step 1 runs npx @sts-ai/cli openreply: it starts OpenReply with Docker and gives your AI agent the Brain. Step 2 connects Instagram in OpenReply and pastes its MCP URL and service key here. Step 3 writes campaigns from your offers.',
+    constraintsTitle: 'Engineered for constraints',
+    constraintsBody:
+      'Paste the OpenReply MCP URL (ending in /api/mcp) and a service key from API & MCP, with auth type Bearer. OpenReply needs a public https address for Meta anyway, so use that. Chat uses /openreply to read campaigns and stats; with a key made with Can create campaigns it can also create them, after you press Allow on the card in the chat.',
+    authHint: 'OpenReply service key',
+    walkthrough: {
+      install:
+        'Run npx @sts-ai/cli openreply: it starts OpenReply with Docker on port 3040 and connects your AI agent to the Brain.',
+      connect:
+        'Connect Instagram in OpenReply, make a service key under API & MCP, then paste the MCP URL and key below with Bearer and Connect.',
+      test: 'Ask your AI agent to write campaigns from your offers, then run /openreply in chat to see them and their stats.',
+    },
+    cliOptions: [
+      { id: 'npm', label: 'npx', command: 'npx @sts-ai/cli openreply' },
+      {
+        id: 'docker',
+        label: 'Docker',
+        command:
+          'git clone https://github.com/diwennee/openreply && cd openreply && cp .env.example .env && sed -i.bak \'s/"3000:3000"/"3040:3000"/\' docker-compose.app.yml && docker compose -f docker-compose.yml -f docker-compose.app.yml up -d --build',
+      },
+    ],
+  },
   custom: {
     tagline: 'Any MCP server this workspace should chat with.',
     zeroConfigTitle: 'Zero-config previews',

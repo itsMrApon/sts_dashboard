@@ -95,6 +95,21 @@ export const PARTNER_SLASH_COMMANDS: PartnerSlashCommand[] = [
     serviceKind: 'openseo',
   },
   {
+    id: 'openreply',
+    label: 'OpenReply',
+    description: 'Instagram comment-to-DM campaigns and stats',
+    prefix: '/openreply',
+    serviceKind: 'openreply',
+    showInBar: true,
+  },
+  {
+    id: 'instagram',
+    label: 'OpenReply',
+    description: 'Alias for /openreply',
+    prefix: '/instagram',
+    serviceKind: 'openreply',
+  },
+  {
     id: 'mcp',
     label: 'MCP',
     description: 'Custom MCP server tools',
@@ -141,7 +156,7 @@ const KNOWN_PREFIX_PATTERN = new RegExp(
 )
 
 const ACTIVE_PARTNER_PATTERN =
-  /active partner:\s*(n8n|medusa|madusa|erpnext|openseo|seo|custom|ecommerce|automate)/i
+  /active partner:\s*(n8n|medusa|madusa|erpnext|openseo|seo|openreply|custom|ecommerce|automate)/i
 
 /**
  * Find partner slash commands anywhere in typed input or a pasted pipeline prompt.

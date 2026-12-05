@@ -46,11 +46,12 @@ export default async function AiAgentsPage({ searchParams }: Props) {
 
   const newService: AssistantService | 'pick' | null = isAssistantService(params.new)
     ? params.new
-    : params.new !== undefined || assistants.length === 0
+    : params.new !== undefined || (assistants.length === 0 && params.list === undefined)
       ? 'pick'
       : null
-  // ?list (phones: Back) shows the list instead of opening the first assistant.
-  const selected = newService || params.list !== undefined ? null : (assistants.find((assistant) => assistant.id === params.assistant) ?? assistants[0] ?? null)
+  // ?list (phones: Back) shows the list instead of opening the first assistant. The new-assistant
+  // steps open over whichever assistant is open.
+  const selected = params.list !== undefined ? null : (assistants.find((assistant) => assistant.id === params.assistant) ?? assistants[0] ?? null)
 
   // The selected assistant's behaviour for each service it can run. It starts from what the live
   // service uses (so a new assistant isn't blank) and its own saved settings win.
@@ -71,12 +72,17 @@ export default async function AiAgentsPage({ searchParams }: Props) {
   const building = firstBuild?.status === 'building' ? firstBuild.services.map((id) => ASSISTANT_SERVICE_META[id].noun) : null
 
   return (
-    // Pull the workspace up into the layout's top padding and keep a small bottom gap: the list
-    // and editor scroll inside it, so the extra page padding was just empty bands.
-    <PageViewport bottomPad={16} className="flex min-h-0 w-full flex-col overflow-hidden md:-mt-6">
+    // Edge to edge: the workspace (list + canvas) starts right under the header and fills the rest
+    // of the screen. Phones undo the page's px-4. md+ is fixed from the sidebar (w-28) to the right
+    // edge, so the centred container (which clips sideways overflow) can't leave a gap; top stays
+    // auto, so it sits where the page puts it, right under the header.
+    <PageViewport
+      bottomPad={0}
+      className="-mx-4 -mt-6 flex min-h-0 flex-col overflow-hidden md:fixed md:left-28 md:right-0 md:mx-0 md:-mt-10"
+    >
       {building ? <FirstAgentsBuilding labels={building} /> : null}
       <AssistantWorkspace
-        key={selected?.id ?? `new-${newService}`}
+        key={selected?.id ?? 'none'}
         roomName={business.roomName}
         businessName={business.name}
         assistants={assistants}

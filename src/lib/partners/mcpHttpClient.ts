@@ -16,6 +16,8 @@ export type McpToolDescriptor = {
   name: string
   description?: string
   inputSchema?: Record<string, unknown>
+  /** MCP tool hints; readOnlyHint says whether the tool changes anything. */
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean }
 }
 
 export type McpSession = {

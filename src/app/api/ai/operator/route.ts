@@ -2,11 +2,13 @@ import { NextResponse } from 'next/server'
 import { onAuthenticateUser } from '@/actions/auth'
 import { readJsonObject, withRouteErrors } from '@/lib/http/routeErrors'
 import { runOperator } from '@/lib/operator/runOperator'
+import { loadThread, saveAssistantTurn } from '@/lib/messages/inbox'
 
 /** A job can read several conversations and write several drafts. */
 export const maxDuration = 120
 
-type Body = { message?: unknown; history?: unknown; timezone?: unknown }
+/** `threadId` + `ask`: the Messages chat this turn belongs to; the turn is saved there with its tool cards. */
+type Body = { message?: unknown; history?: unknown; timezone?: unknown; threadId?: unknown; ask?: unknown }
 
 const MESSAGE_MAX = 4000
 
@@ -32,6 +34,18 @@ export const POST = withRouteErrors('api/ai/operator', async function POST(req: 
   // The browser's zone, for "every day at 8"; runOperator falls back to UTC when it is not a real one.
   const timezone = typeof body?.timezone === 'string' ? body.timezone.slice(0, 64) : undefined
   const result = await runOperator({ userId: auth.user.id, message, history, timezone })
+  const threadId = typeof body?.threadId === 'string' ? body.threadId : ''
+  if (threadId) {
+    // Saved here, not by the browser: an Allow later runs exactly the request saved with the turn.
+    const ask = typeof body?.ask === 'string' ? body.ask : message
+    await saveAssistantTurn(
+      auth.user.id,
+      threadId,
+      result.ok ? { ask, reply: result.text, tools: result.tools, ui: result.ui } : { ask, reply: result.error },
+    )
+    const thread = await loadThread(auth.user.id, threadId)
+    return NextResponse.json({ thread, ok: result.ok })
+  }
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: 502 })
   return NextResponse.json({ reply: result.reply, actions: result.actions })
 })

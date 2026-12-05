@@ -15,19 +15,19 @@ import {
   type NewAssistantInput,
 } from '@/lib/agents/assistantWrites'
 import { SERVICE_KIND, linkedAgentId } from '@/lib/services/serviceConfig'
-import { sanitizeChatConfig } from '@/lib/services/types'
+import { TONES, sanitizeChatConfig } from '@/lib/services/types'
+import {
+  isAssistantGoal,
+  isAssistantLanguage,
+  personaFirstMessage,
+  personaPrompt,
+  type AssistantLanguage,
+} from '@/lib/agents/personaPrompt'
 import { chatStyleInstruction } from '@/lib/services/persona'
 import { buildAgentContext } from '@/lib/messages/buildAgentContext'
 import { generateReply } from '@/lib/messages/geminiText'
 import { decryptToken } from '@/lib/messages/encrypt'
 import { getUserVoiceCredentialByUserId } from '@/lib/voiceCredentialsRepo'
-import {
-  draftAssistant,
-  readBusinessLinks,
-  type AssistantDraft,
-  type AssistantLanguageChoice,
-  type LinkSource,
-} from '@/lib/agents/assistantDraft'
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
@@ -134,45 +134,37 @@ export async function createAssistant(input: NewAssistantInput): Promise<Result<
   return createAssistantForOwner({ userId: me.userId, workspaceId: me.business.workspaceId }, input)
 }
 
-/** New assistant, step 2: what the creator's links say (via the website reader). */
-export async function researchAssistantLinks(links: string[]): Promise<Result<{ sources: LinkSource[]; reader: boolean }>> {
-  const me = await signedInBusiness()
-  if (!me) return { ok: false, error: 'UNAUTHENTICATED' }
-  const clean = (Array.isArray(links) ? links : []).filter((link) => typeof link === 'string').slice(0, 10)
-  return { ok: true, ...(await readBusinessLinks(me.userId, clean)) }
-}
-
-/** New assistant, step 3: the AI writes its name, prompt, first line and service behaviour. Not saved. */
-export async function draftNewAssistant(input: {
+/**
+ * New assistant in steps (service, name & voice, what it does): the prompt is a short persona;
+ * the Brain gives it the business facts at reply time. `useNow` makes it run the service.
+ */
+export async function createAssistantFromSteps(input: {
   service: AssistantService
-  goals: string[]
-  goalNote: string
+  name: string
   tone: string
-  language: AssistantLanguageChoice
-  sources: LinkSource[]
-}): Promise<Result<{ draft: AssistantDraft }>> {
+  language: AssistantLanguage
+  goals: string[]
+  note: string
+  useNow: boolean
+}): Promise<Result<{ id: string; linked: boolean }>> {
   const me = await signedInBusiness()
   if (!me) return { ok: false, error: 'UNAUTHENTICATED' }
-  if (!isAssistantService(input.service)) return { ok: false, error: 'Pick a service' }
-  const language: AssistantLanguageChoice = input.language === 'bn' || input.language === 'both' ? input.language : 'en'
-  const result = await draftAssistant({
-    userId: me.userId,
-    workspaceId: me.business.workspaceId,
-    businessName: me.business.name,
-    businessDescription: me.business.description,
-    service: input.service,
-    goals: (Array.isArray(input.goals) ? input.goals : []).filter((goal) => typeof goal === 'string').slice(0, 6),
-    goalNote: typeof input.goalNote === 'string' ? input.goalNote : '',
-    tone: typeof input.tone === 'string' ? input.tone.slice(0, 40) : 'friendly',
-    language,
-    // Link facts from step 2, carried back by the creator's browser. They are the creator's own
-    // input to their own assistant, so they get the same trust as typed notes.
-    sources: (Array.isArray(input.sources) ? input.sources : [])
-      .filter((source) => source && typeof source.url === 'string' && typeof source.summary === 'string')
-      .slice(0, 3)
-      .map((source) => ({ url: source.url.slice(0, 500), ok: Boolean(source.ok), summary: source.summary.slice(0, 3000) })),
-  })
-  return result.ok ? { ok: true, draft: result.draft } : result
+  if (!isAssistantService(input?.service)) return { ok: false, error: 'Pick a service' }
+  const language: AssistantLanguage = isAssistantLanguage(input.language) ? input.language : 'both'
+  const tone = TONES.some((item) => item.id === input.tone) ? input.tone : 'friendly'
+  const goals = (Array.isArray(input.goals) ? input.goals : []).filter(isAssistantGoal)
+  const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) : ''
+  return createAssistantForOwner(
+    { userId: me.userId, workspaceId: me.business.workspaceId },
+    {
+      name: typeof input.name === 'string' ? input.name : '',
+      service: input.service,
+      systemPrompt: personaPrompt({ businessName: me.business.name, service: input.service, tone, goals, note, language }),
+      firstMessage: personaFirstMessage(me.business.name, input.service, language),
+      language: language === 'bn' ? 'bn' : 'en',
+      link: input.useNow ? true : 'if-free',
+    },
+  )
 }
 
 /** Renames an assistant. (Prompt, first message and language: updateLiveKitAgent.) */

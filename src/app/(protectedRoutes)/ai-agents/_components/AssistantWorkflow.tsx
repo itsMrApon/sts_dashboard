@@ -11,7 +11,7 @@ import { estimateTokens } from '@/lib/agents/promptLint'
 // React Flow is ~100 kB: load it on the client only, after the page shell.
 const WorkflowBlueprint = dynamic(() => import('@/components/ui/interactive-workflow-blueprint'), {
   ssr: false,
-  loading: () => <div className="h-full animate-pulse rounded-2xl border border-border bg-muted/30" />,
+  loading: () => <div className="h-full animate-pulse bg-muted/30" />,
 })
 
 export type EngineSummary = { llm: string; llmProvider: string; voice: string; voiceProvider: string; stt: string } | null
@@ -27,6 +27,8 @@ type Props = {
   emailReady: boolean
   /** Shown in place of the title text (the page passes its rename control). */
   titleSlot?: ReactNode
+  /** Header buttons beside "+ Add agent" (the page passes "+ Add assistant"). */
+  headerActions?: ReactNode
   onConfigure: (configKey: string) => void
   stackTop: ReactNode
   stackMarks: BlueprintProps['stackMarks']
@@ -256,7 +258,7 @@ function writeJson(key: string, value: unknown) {
  * The assistant's map: the full stack as a canvas, with the config stack (prompt, behaviour) in its
  * side panel and the editor drawer over the canvas. Canvas edits are a draft kept in this browser.
  */
-export function AssistantWorkflow({ assistant, assistants, businessName, engine, emailReady, titleSlot, onConfigure, stackTop, stackMarks, overlay }: Props) {
+export function AssistantWorkflow({ assistant, assistants, businessName, engine, emailReady, titleSlot, headerActions, onConfigure, stackTop, stackMarks, overlay }: Props) {
   const starting = useMemo(
     () => graphFor(assistant, assistants, businessName, engine, emailReady),
     [assistant, assistants, businessName, engine, emailReady],
@@ -270,7 +272,7 @@ export function AssistantWorkflow({ assistant, assistants, businessName, engine,
     setLoaded({ graph, stackOpen: readJson<boolean>(STACK_KEY) ?? true })
   }, [storageKey, starting])
 
-  if (!loaded) return <div className="h-full animate-pulse rounded-2xl border border-border bg-muted/30" />
+  if (!loaded) return <div className="h-full animate-pulse bg-muted/30" />
 
   return (
     <WorkflowBlueprint
@@ -279,6 +281,7 @@ export function AssistantWorkflow({ assistant, assistants, businessName, engine,
       nodeSize="compact"
       title={`How ${assistant.name} works`}
       titleSlot={titleSlot}
+      headerActions={headerActions}
       eyebrow="Full stack · draft canvas"
       initialGraph={loaded.graph}
       apps={APPS}
@@ -297,8 +300,9 @@ export function AssistantWorkflow({ assistant, assistants, businessName, engine,
           edges: graph.edges.map(({ id, source, target, className }) => ({ id, source, target, className })),
         })
       }
-      style={BRAND_STYLE}
-      className="rounded-2xl"
+      // One frame around the rail and the canvas: the page draws it, so the canvas has none.
+      style={{ ...BRAND_STYLE, border: 0, borderRadius: 0, height: '100%' }}
+      className="wb-flat"
     />
   )
 }

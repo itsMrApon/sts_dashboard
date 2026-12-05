@@ -5,6 +5,7 @@ import { getPartnerConnectorsForWorkspace } from '@/actions/inboundConnectors'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { COMPOSE_KINDS, composeThreadDraft, type ComposeKind } from '@/lib/messages/compose'
 import { deleteDraft } from '@/lib/messages/drafts'
+import { decideToolPart } from '@/lib/messages/toolApprovals'
 import { emailSourceFor } from '@/lib/email/sendEmail'
 import { whatsAppTemplatesFor } from '@/lib/whatsapp/templates'
 import type { WhatsAppTemplate } from '@/lib/whatsapp/kapso'
@@ -186,6 +187,39 @@ export async function saveAssistantTurnAction(input: { id: string; ask?: string;
   return thread ? { ok: true, data: thread } : { ok: false, error: 'Saved, but the conversation could not be reloaded.' }
 }
 
+/**
+ * Allow (once or always) or Deny a tool card in one of your AI chats. Sends the chat back with the
+ * card's result.
+ */
+export async function decideToolCallAction(input: {
+  threadId: string
+  toolId: string
+  approve: boolean
+  scope?: 'once' | 'always'
+  reason?: string
+}): Promise<Result<ThreadDetail>> {
+  const userId = await currentUserId()
+  if (!userId) return { ok: false, error: 'Sign in again.' }
+  if (typeof input?.threadId !== 'string' || typeof input.toolId !== 'string' || typeof input.approve !== 'boolean') {
+    return { ok: false, error: 'That request is gone.' }
+  }
+  if (input.reason !== undefined && typeof input.reason !== 'string') return { ok: false, error: 'Say why in words.' }
+  try {
+    const decided = await decideToolPart(userId, {
+      threadId: input.threadId,
+      toolId: input.toolId.slice(0, 64),
+      approve: input.approve,
+      scope: input.scope === 'always' ? 'always' : 'once',
+      reason: input.reason,
+    })
+    const thread = await loadThread(userId, input.threadId)
+    if (!decided.ok) return thread ? { ok: false, error: decided.error } : { ok: false, error: decided.error }
+    return thread ? { ok: true, data: thread } : { ok: false, error: 'Done, but the conversation could not be reloaded.' }
+  } catch (error) {
+    return { ok: false, error: message(error) }
+  }
+}
+
 /** Pin, archive (or unarchive) a conversation, or rename one of your own AI chats. */
 export async function setThreadStateAction(input: {
   id: string
@@ -209,7 +243,7 @@ export async function setThreadStateAction(input: {
   }
 }
 
-/** Deletes a conversation's history from STS for good (nothing is unsent). Instagram threads archive instead. */
+/** Deletes a conversation's history from STS for good (nothing is unsent). */
 export async function deleteThreadAction(input: { id: string }): Promise<Result<null>> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }

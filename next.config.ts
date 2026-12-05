@@ -41,6 +41,8 @@ const nextConfig: NextConfig = {
       // Old webinar list links (home card, bookmarks) → Projects, filtered to webinars.
       { source: '/webinars', destination: '/projects?filter=webinars', permanent: false },
       { source: '/wizard/:slug/configure', destination: '/services/wizard', permanent: false },
+      // Instagram comment-to-DM moved to the creator's own OpenReply (a partner app).
+      { source: '/integrations/instagram', destination: '/integrations/partners?kind=openreply', permanent: false },
     ]
   },
   compiler: {

@@ -53,7 +53,7 @@ const RING_FOOTERS: Record<CardId, string> = {
   tone: 'Pick one',
   language: 'Pick one',
   tools: 'Connect any time',
-  channels: 'Instagram, WhatsApp, more',
+  channels: 'WhatsApp, phone, more',
   leads: 'Maps, calls, calendar',
   finish: 'Ready',
 }
@@ -110,13 +110,12 @@ const LANGUAGES = [
 const BUILT_IN_TOOLS = ['Capture leads', 'Email you', 'Read websites', 'Hand off to you']
 /** Where customers reach the creator (Integrations → Channels) and what Social does with them. */
 const CHANNELS: { kind: string; label: string }[] = [
-  { kind: 'instagram', label: 'Instagram' },
   { kind: 'whatsapp', label: 'WhatsApp' },
   { kind: 'telegram', label: 'Telegram' },
   { kind: 'twilio', label: 'Phone' },
   { kind: 'email', label: 'Email' },
 ]
-const CHANNEL_FEATURES = ['Comment to DM', 'AI replies', 'One inbox', 'Social library']
+const CHANNEL_FEATURES = ['AI replies', 'Phone calls', 'One inbox', 'Social library']
 const LEAD_FEATURES = ['Find on Maps', 'Score calls', 'Sync calendar', 'Enrich websites']
 /** Where leads come from: Serper (Maps search), Fathom (call recordings), Google Calendar, website scraping. */
 const LEAD_SOURCES: { label: string; Icon: LucideIcon; color: string }[] = [

@@ -8,6 +8,7 @@ export type TenantServiceId =
   | 'messages'
   | 'n8n'
   | 'openseo'
+  | 'openreply'
 
 export type McpKind = 'tenant' | 'medusa' | 'nextjs' | 'n8n' | 'external'
 
@@ -21,6 +22,7 @@ export function normalizePartnerKind(kind: string): string {
   if (raw === 'automate' || raw === 'workflow') return 'n8n'
   if (raw === 'erp' || raw === 'ury') return 'erpnext'
   if (raw === 'seo' || raw === 'open-seo') return 'openseo'
+  if (raw === 'open-reply') return 'openreply'
   return raw
 }
 
@@ -73,6 +75,12 @@ export const TENANT_SERVICE_CATALOG: TenantServiceDefinition[] = [
     mcpKind: 'external',
   },
   {
+    id: 'openreply',
+    label: 'OpenReply',
+    description: 'Instagram comment-to-DM campaigns and their stats via the creator’s OpenReply MCP; creates campaigns after confirmation when its key allows',
+    mcpKind: 'external',
+  },
+  {
     id: 'nextjs',
     label: 'Next.js',
     description: 'Next.js site routes and embed MCP handshake',
@@ -107,6 +115,7 @@ export const INBOUND_CONNECTOR_IDS: TenantServiceId[] = [
   'erpnext',
   'n8n',
   'openseo',
+  'openreply',
 ]
 
 const INBOUND_CONNECTOR_ID_SET = new Set<string>(INBOUND_CONNECTOR_IDS)
@@ -185,6 +194,9 @@ export function promptSuggestionsForServices(serviceIds: string[]): string[] {
   }
   if (hasPartner(serviceIds, 'openseo')) {
     suggestions.push('What do people search for around my business, and how hard is each to rank for?')
+  }
+  if (hasPartner(serviceIds, 'openreply')) {
+    suggestions.push('Which Instagram campaign sent the most DMs and clicks this week?')
   }
   if (serviceIds.includes('business-profile')) {
     suggestions.push('Summarize publishable profile for this workspace.')

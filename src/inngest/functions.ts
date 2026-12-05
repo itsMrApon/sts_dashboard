@@ -12,10 +12,8 @@ import { listMemoryCreators, runMemoryForCreator } from '@/lib/brain/memory/lear
 import { cleanupOldRows, expirePaymentRequests, sendMorningSummaries, sendWebinarReminders } from '@/lib/jobs/maintenance'
 import { sendDueEmailReplies } from '@/lib/email/inboundEmail'
 import { runReviewRequests } from '@/lib/reviews/reviewRequests'
-import { processInstagramQueue } from '@/lib/instagram/campaigns'
 import { claimDueSchedules } from '@/lib/operator/schedules'
 import { runSchedule } from '@/lib/operator/scheduleRunner'
-import { refreshExpiringInstagramTokens } from '@/lib/instagram/tokenRefresh'
 
 /**
  * The same jobs as src/trigger, for Inngest. Schedules are identical (UTC). Each scheduled job
@@ -177,16 +175,6 @@ const dailyCleanup = inngest.createFunction(
   async () => (await skippedUnlessInngest()) ?? { ...(await expirePaymentRequests()), ...(await cleanupOldRows()) },
 )
 
-const instagramQueue = inngest.createFunction(
-  { id: 'instagram-queue', retries: 0, concurrency: 1, triggers: [{ cron: '*/5 * * * *' }] },
-  async () => (await skippedUnlessInngest()) ?? processInstagramQueue(100),
-)
-
-const instagramTokenRefresh = inngest.createFunction(
-  { id: 'instagram-token-refresh', retries: 1, triggers: [{ cron: '0 4 * * *' }] },
-  async () => (await skippedUnlessInngest()) ?? refreshExpiringInstagramTokens(),
-)
-
 /** "Test worker" in Integrations: proves the worker is connected and can reach the database. */
 const jobsPing = inngest.createFunction(
   { id: 'jobs-ping', retries: 0, triggers: [{ event: JOB_EVENTS.ping }] },
@@ -208,7 +196,5 @@ export const jobFunctions = [
   morningSummary,
   reviewRequestsDaily,
   dailyCleanup,
-  instagramQueue,
-  instagramTokenRefresh,
   jobsPing,
 ]

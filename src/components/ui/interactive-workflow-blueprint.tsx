@@ -39,6 +39,8 @@ export interface WorkflowBlueprintProps {
   eyebrow?: string;
   /** Replaces the plain title text (e.g. an inline rename control). Keep it one line. */
   titleSlot?: ReactNode;
+  /** Host buttons shown beside "+ Add agent" in the header. */
+  headerActions?: ReactNode;
   className?: string;
   style?: CSSProperties;
   animated?: boolean;
@@ -160,7 +162,7 @@ function normalizeGraph(graph: WorkflowGraph): WorkflowGraph {
   };
 }
 
-export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflow editor", eyebrow = "Build canvas", titleSlot, className = "", style, animated = true, fill = false, defaultStackOpen = true, onStackOpenChange, agentTemplate, onChange, nodeSize = "full", onNodeConfigure, stackTitle = "Connection stack", stackTop, stackMarks = [], stackWidth, overlay }: WorkflowBlueprintProps) {
+export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflow editor", eyebrow = "Build canvas", titleSlot, headerActions, className = "", style, animated = true, fill = false, defaultStackOpen = true, onStackOpenChange, agentTemplate, onChange, nodeSize = "full", onNodeConfigure, stackTitle = "Connection stack", stackTop, stackMarks = [], stackWidth, overlay }: WorkflowBlueprintProps) {
   const [graph, setGraph] = useState(() => normalizeGraph(initialGraph));
   const [selected, setSelected] = useState(initialGraph.nodes[0]?.id ?? "");
   const [source, setSource] = useState("");
@@ -325,6 +327,7 @@ export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflo
       <div className="wb-heading">{titleSlot ? <div className="wb-title-slot">{titleSlot}</div> : <h2>{title}</h2>}<span>{eyebrow}</span></div>
       <div className="wb-header-actions">
         <button type="button" onClick={() => add({ ...agentTemplate, label: agentTemplate?.label ?? "New AI agent", detail: agentTemplate?.detail ?? "Describe what this agent does.", kind: "agent" }, true)} disabled={graph.nodes.length >= 20}>+ Add agent</button>
+        {headerActions}
         <button type="button" onClick={() => { const previous = history.at(-1); if (previous) { changed.current = true; setGraph(previous); setHistory(h => h.slice(0, -1)); setSelected(""); setEditing(null); setMessage("Last edit undone."); } }} disabled={!history.length}>Undo</button>
         <button type="button" className="wb-primary" onClick={download}>Export JSON <span aria-hidden="true">↗</span></button>
       </div>
@@ -430,5 +433,6 @@ const styles = String.raw`
 
 .wb-app{border:1px solid var(--wb-border);border-radius:11px;background:var(--wb-card);margin-top:8px;overflow:hidden}.wb-app summary{list-style:none;display:flex;gap:9px;align-items:center;padding:10px 12px;cursor:pointer}.wb-app summary::-webkit-details-marker{display:none}.wb-app summary:after{content:'+';margin-left:auto;color:var(--wb-muted)}.wb-app[open] summary:after{content:'−'}.wb-app summary strong{font-size:12px;font-weight:600}.wb-app summary small{font:10px ui-monospace,monospace;color:var(--wb-muted)}.wb-app-mark{display:grid;place-items:center;width:26px;height:26px;border-radius:7px;border:1px solid var(--wb-border);color:var(--wb-primary);font-size:12px;font-weight:700;flex:none}.wb-app-mark img{width:16px;height:16px;object-fit:contain}.wb-actions{border-top:1px solid var(--wb-border);padding:5px}.wb-root .wb-actions button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;font-size:12px;border:0;border-radius:6px;padding:8px 9px;background:none}.wb-actions button>span{flex:1}.wb-actions small{display:block;font:9px/1.7 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.09em;color:var(--wb-muted);margin-top:2px}.wb-actions b{font-size:16px;font-weight:400;color:var(--wb-primary)}
 @container(max-width:640px){.wb-workspace{position:static}.wb-overlay{inset:0;right:0;z-index:30}.wb-workspace{grid-template-columns:1fr}.wb-root[data-fill=true] .wb-workspace{display:flex;flex-direction:column;overflow-y:auto}.wb-root[data-fill=true] :is(.wb-canvas-column,.wb-stack){flex:none}.wb-root[data-fill=true] .wb-canvas{flex:none;height:380px}.wb-stack{border-left:0;border-top:1px solid var(--wb-border)}.wb-stack-inner{width:auto}.wb-stack-rail{flex-direction:row;padding:8px 12px;height:auto}.wb-rail-label{writing-mode:horizontal-tb;transform:none}.wb-header{flex-wrap:wrap}.wb-header-actions{width:100%}.wb-canvas{height:360px}.wb-message{display:none}.wb-status{flex-wrap:wrap;gap:4px}.wb-edit-row{display:grid;grid-template-columns:1fr}.wb-connect{flex-wrap:wrap}.wb-connect label{flex:1 1 40%}.wb-connect>span{display:none}.wb-connect button{width:100%}}
+.wb-root.wb-flat{border-radius:0}.wb-flat :not(.wb-overlay,.wb-overlay *,.react-flow__handle,.wb-live,.wb-dot,.wb-port,.wb-status i){border-radius:0!important}.wb-flat .wb-stack-inner{padding:0}.wb-flat .wb-stack-heading{min-height:52px;padding:8px 10px 8px 14px;border-bottom:1px solid var(--wb-border)}.wb-flat .wb-stack-inner>p{padding:0 14px}.wb-flat .wb-stack-label,.wb-flat .wb-stack-inner>.wb-stack-label:first-of-type{margin:0;padding:14px 14px 8px;border-bottom:1px solid var(--wb-border)}.wb-flat .wb-app{margin-top:0;border-width:0 0 1px}.wb-flat .wb-app summary{padding:12px 14px}.wb-flat .wb-actions{padding:0}.wb-root.wb-flat .wb-actions button{padding:10px 14px}.wb-flat .wb-subs{padding:0 14px 10px 32px}
 @media(prefers-reduced-motion:reduce){.wb-root .wb-edge-pulse{animation:none}.wb-editor-body{animation:none}.wb-overlay{transition:none}.wb-workspace{transition:none}.wb-stack-inner,.wb-stack-rail{animation:none}}
 `;

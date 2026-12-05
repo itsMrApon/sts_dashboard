@@ -34,7 +34,7 @@ export const JOBS_GUIDE = {
   heroDescription:
     'Click a walkthrough step, then copy the steps. Inngest is the primary runner and trigger.dev the backup. Step 1 picks which one runs the jobs. Step 2 sets it up. Step 3 runs the jobs once to check. Only platform owners see this page.',
   featuresDescription:
-    'Reminders, review requests, the morning summary, cleanup, Instagram DMs, lead intel, Questions and scheduled /ai jobs all run on the job runner you pick. The other stays ready as a backup, and a job never runs on both.',
+    'Reminders, review requests, the morning summary, cleanup, lead intel, Questions and scheduled /ai jobs all run on the job runner you pick. The other stays ready as a backup, and a job never runs on both.',
   steps: [
     {
       title: 'Pick a runner',

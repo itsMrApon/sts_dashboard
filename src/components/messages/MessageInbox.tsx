@@ -53,6 +53,9 @@ import type { PartnerAssistantInfo } from '@/actions/messages'
 import { extractPartnerPrefixes, PARTNER_SLASH_COMMANDS, resolvePartnerServices } from '@/lib/partners/slashCommands'
 import { AI_COMMAND, AI_SUGGESTIONS, isAiAsk } from '@/lib/operator/aiCommand'
 import { normalizePartnerKind } from '@/lib/tenants/tenantServices'
+import { toolPartsAsText } from '@/lib/messages/toolParts'
+import { AiSurfaces, ToolCards } from './AiChatParts'
+import type { A2uiChatAction } from './a2ui/A2uiView'
 
 const SOURCE_LABEL: Record<InboxSource, string> = {
   whatsapp: 'WhatsApp',
@@ -63,8 +66,6 @@ const SOURCE_LABEL: Record<InboxSource, string> = {
   assistant: 'AI chat',
 }
 
-/** The proposal the partner assistant waits on before it changes anything in an app. */
-type PartnerProposal = { id: string; summary: string; tools: { name: string; connectorKind: string; connectorLabel: string; description: string }[] }
 
 /** Channels where the business's AI answers on its own (and you can take over). */
 const AI_SOURCES = new Set<InboxSource>(['whatsapp', 'website', 'offer'])
@@ -212,7 +213,7 @@ export function MessageInbox({
     title: t.title,
     updatedAt: t.lastAt ?? 0,
     pinned: t.pinned,
-    // Only your own AI chats rename; every thread deletes except Instagram (rebuilt from campaigns).
+    // Only your own AI chats rename; every thread can be deleted.
     renamable: t.mine,
     deletable: t.deletable,
     // Hand: they are waiting for you. Dot: a draft is ready to send.
@@ -712,7 +713,7 @@ function ThreadView({
   }
   const [asking, setAsking] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [proposal, setProposal] = useState<PartnerProposal | null>(null)
+  const router = useRouter()
 
   // A new draft (AI, agent, lead match) replaces what is in the box, on the channel it was written for.
   const draftStamp = thread.draft?.updatedAt ?? null
@@ -751,65 +752,57 @@ function ThreadView({
     end.current?.scrollIntoView({ block: 'end' })
   }, [thread.messages.length, asking])
 
-  /** Asks the partner assistant (same API as the old Integrations chat) and saves the turn here. */
-  async function askPartner(body: Record<string, unknown>, ask?: string) {
+  /**
+   * Asks /ai or a partner app. The server runs the turn (reads, approvals, UI), saves it in this chat
+   * with its tool cards, and sends the chat back. Only a failure before that is saved from here.
+   */
+  async function askPartner(ask: string) {
     if (!partner) {
       toast.error('Create your business room in Services first.')
       return
     }
+    // The model reads the chat as text, with a line for what each earlier tool card did.
     const history = thread.messages
       .filter((m) => m.who === 'you' || m.who === 'ai')
-      .map((m) => ({ role: m.who === 'you' ? ('user' as const) : ('assistant' as const), content: m.text }))
+      .map((m) => ({ role: m.who === 'you' ? ('user' as const) : ('assistant' as const), content: `${m.text}${toolPartsAsText(m.tools)}` }))
     // The app this turn is for: the /command in it, or else the last one used in this chat.
     const fromText = (value: string) =>
       resolvePartnerServices({ prefixes: extractPartnerPrefixes(value), connectedPartners: partner.connectedPartners })
     const earlier = [...thread.messages].reverse().filter((m) => m.who === 'you').map((m) => fromText(m.text)).find((s) => s.length > 0)
-    const services = (ask ? fromText(ask) : []).length ? fromText(ask!) : (earlier ?? [])
-    let reply = ''
-    let next: PartnerProposal | null = null
+    const services = fromText(ask).length ? fromText(ask) : (earlier ?? [])
     // /ai: a job for the business itself. A follow-up with no command stays with /ai when the last
     // command in this chat was /ai.
     const lastCommand = [...thread.messages].reverse().find((m) => m.who === 'you' && (isAiAsk(m.text) || fromText(m.text).length > 0))
-    const operator = Boolean(ask) && (isAiAsk(ask!) || (fromText(ask!).length === 0 && Boolean(lastCommand && isAiAsk(lastCommand.text))))
-    if (operator) {
-      try {
-        const res = await fetch('/api/ai/operator', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: ask!.replace(/^\s*\/ai\b\s*/i, '') || ask,
-            history,
-            // "Every day at 8" means 8 where the creator is.
-            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          }),
-        })
-        const data = (await res.json().catch(() => ({}))) as { reply?: string; error?: string }
-        reply = res.ok ? data.reply || 'Done.' : data.error || 'Your AI could not do that. Try again.'
-      } catch {
-        reply = 'Could not reach your AI. Check your connection and try again.'
-      }
-      const saved = await saveAssistantTurnAction({ id: thread.id, ask, reply })
-      if (!saved.ok) toast.error(saved.error)
-      else onChange(saved.data)
-      setProposal(null)
-      return
-    }
+    const operator = isAiAsk(ask) || (fromText(ask).length === 0 && Boolean(lastCommand && isAiAsk(lastCommand.text)))
+    const request = operator
+      ? {
+          url: '/api/ai/operator',
+          // "Every day at 8" means 8 where the creator is.
+          body: { message: ask.replace(/^\s*\/ai\b\s*/i, '') || ask, history, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, threadId: thread.id, ask },
+        }
+      : { url: '/api/tenants/assistant', body: { tenantId: partner.tenantId, services, sessionId: thread.id, history, message: ask, threadId: thread.id, ask } }
+    let failure: string
     try {
-      const res = await fetch('/api/tenants/assistant', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tenantId: partner.tenantId, services, sessionId: thread.id, history, ...body }),
-      })
-      const data = (await res.json().catch(() => ({}))) as { reply?: string; error?: string; pendingProposal?: PartnerProposal | null }
-      reply = res.ok ? data.reply || 'Done.' : data.error || 'The assistant could not answer. Try again.'
-      next = res.ok ? (data.pendingProposal ?? null) : null
+      const res = await fetch(request.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request.body) })
+      const data = (await res.json().catch(() => ({}))) as { thread?: ThreadDetail | null; error?: string }
+      if (data.thread) {
+        onChange(data.thread)
+        return
+      }
+      failure = data.error || (operator ? 'Your AI could not do that. Try again.' : 'The assistant could not answer. Try again.')
     } catch {
-      reply = 'Could not reach the assistant. Check your connection and try again.'
+      failure = operator ? 'Could not reach your AI. Check your connection and try again.' : 'Could not reach the assistant. Check your connection and try again.'
     }
-    const saved = await saveAssistantTurnAction({ id: thread.id, ask, reply })
+    const saved = await saveAssistantTurnAction({ id: thread.id, ask, reply: failure })
     if (!saved.ok) toast.error(saved.error)
     else onChange(saved.data)
-    setProposal(next)
+  }
+
+  /** A button in a UI the AI drew: send its message, or open its page. */
+  function onUiAction(action: A2uiChatAction) {
+    if (action.kind === 'ask') return sendToPartner(action.text)
+    if (action.url.startsWith('/') && !action.url.startsWith('//')) return router.push(action.url)
+    if (/^https?:\/\//i.test(action.url)) window.open(action.url, '_blank', 'noopener,noreferrer')
   }
 
   function sendToPartner(value = text) {
@@ -817,11 +810,10 @@ function ThreadView({
     if (!ask || asking) return
     if (value === text) setText('')
     setAsking(ask)
-    setProposal(null)
     startTransition(
       guardAction(async () => {
         try {
-          await askPartner({ message: ask }, ask)
+          await askPartner(ask)
         } finally {
           setAsking(null)
         }
@@ -838,16 +830,6 @@ function ThreadView({
     onFirstAskSent?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the chat opens
   }, [])
-
-  function resolveProposal(action: 'confirm' | 'cancel') {
-    if (!proposal) return
-    const id = proposal.id
-    startTransition(
-      guardAction(async () => {
-        await askPartner(action === 'confirm' ? { confirmProposalId: id } : { cancelProposalId: id })
-      }),
-    )
-  }
 
   function send() {
     if (isPartner) return sendToPartner()
@@ -994,7 +976,7 @@ function ThreadView({
               {isPartner
                 ? 'The chat and its answers are removed for good. If it is a scheduled job, the job stops too.'
                 : isPerson
-                  ? `Every conversation with ${thread.title} is removed from STS for good (Instagram ones are archived). Nothing is unsent, and the lead stays in Lead → List.`
+                  ? `Every conversation with ${thread.title} is removed from STS for good. Nothing is unsent, and the lead stays in Lead → List.`
                   : `Its history is removed from STS for good. Nothing is unsent, and if ${thread.title} writes again, a new conversation starts.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1021,13 +1003,23 @@ function ThreadView({
           m.who === 'call' ? (
             <CallCard key={m.id} message={m} />
           ) : isPartner ? (
-            // Partner chat, like Claude Code: your ask full width on a soft background (no border), the answer as plain text.
+            // AI chat (chatcn): your ask as a bubble on the right; the answer as plain text, then the
+            // tools it called as cards (changes wait for Allow / Deny), then any UI it drew.
             m.who === 'you' ? (
-              <div key={m.id} className="bg-muted/60 w-full rounded-xl px-3.5 py-2.5 text-sm whitespace-pre-wrap">
+              <div
+                key={m.id}
+                className="bg-(color:--chatcn-fill) text-(color:--chatcn-fg) ml-auto w-fit max-w-[85%] rounded-(--chatcn-radius-xl) px-3.5 py-2 text-sm tracking-[-0.003em] text-pretty whitespace-pre-wrap"
+              >
                 {m.text}
               </div>
             ) : (
-              <PartnerAnswer key={m.id} text={m.text} />
+              <div key={m.id} className="flex flex-col gap-2.5">
+                {m.text ? <PartnerAnswer text={m.text} /> : null}
+                {m.tools?.length ? (
+                  <ToolCards threadId={thread.id} tools={m.tools} onChange={onChange} onDeniedWithReason={(reason) => sendToPartner(reason)} />
+                ) : null}
+                {m.ui?.length ? <AiSurfaces ui={m.ui} onAction={onUiAction} /> : null}
+              </div>
             )
           ) : (
             // People (the customer and you) get a bubble; what an AI wrote is plain text, like the AI chat.
@@ -1056,9 +1048,15 @@ function ThreadView({
         )}
         {asking ? (
           <>
-            <div className="bg-muted/60 w-full rounded-xl px-3.5 py-2.5 text-sm whitespace-pre-wrap">{asking}</div>
-            <p className="text-muted-foreground flex items-center gap-1.5 text-sm">
-              <span aria-hidden className="animate-pulse text-[#d97757]">✻</span> Working…
+            <div className="bg-(color:--chatcn-fill) text-(color:--chatcn-fg) ml-auto w-fit max-w-[85%] rounded-(--chatcn-radius-xl) px-3.5 py-2 text-sm whitespace-pre-wrap">
+              {asking}
+            </div>
+            <p className="text-(color:--chatcn-fg-subtle) flex items-center gap-2 text-sm" role="status">
+              <span
+                aria-hidden
+                className="bg-(color:--chatcn-accent) inline-block size-[0.55em] rounded-[0.12em] animate-[chatcn-caret-blink_1.2s_steps(1,end)_infinite] motion-reduce:animate-none"
+              />
+              Working: reading your apps
             </p>
           </>
         ) : null}
@@ -1075,26 +1073,6 @@ function ThreadView({
             <button type="button" onClick={discard} disabled={pending} className="text-muted-foreground hover:text-foreground shrink-0 underline-offset-2 hover:underline">
               Discard
             </button>
-          </div>
-        ) : null}
-        {proposal ? (
-          <div className="space-y-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs">
-            <p className="font-medium">Confirm before it runs</p>
-            <ul className="text-muted-foreground space-y-0.5">
-              {proposal.tools.map((tool) => (
-                <li key={`${tool.name}-${tool.connectorKind}`}>
-                  <span className="text-foreground font-medium">{tool.connectorLabel}</span>: {tool.description}
-                </li>
-              ))}
-            </ul>
-            <div className="flex gap-2">
-              <Button size="sm" disabled={pending} onClick={() => resolveProposal('confirm')}>
-                Confirm & run
-              </Button>
-              <Button size="sm" variant="outline" disabled={pending} onClick={() => resolveProposal('cancel')}>
-                Cancel
-              </Button>
-            </div>
           </div>
         ) : null}
         {/* Only when it explains why you can't reply (the 24-hour window, a channel to connect). */}

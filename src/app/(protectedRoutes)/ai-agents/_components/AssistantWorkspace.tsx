@@ -30,7 +30,7 @@ import { AssistantPromptCard } from './AssistantPromptCard'
 import { AssistantRail } from './AssistantRail'
 import { ConfigDrawer, ConfigStack, parseConfigKey, type ConfigTarget } from './AssistantConfig'
 import { AssistantWorkflow, servicesFor, type EngineSummary } from './AssistantWorkflow'
-import { NewAssistantFlow } from './NewAssistantFlow'
+import { NewAssistantWizard } from './NewAssistantWizard'
 
 export type AssistantBehaviour = { chat: ChatServiceConfig; voice: SpeakServiceConfig; form: FormServiceConfig }
 type BusinessTour = Awaited<ReturnType<typeof getOrCreateBusinessWizard>>
@@ -43,7 +43,7 @@ type Props = {
   behaviour: AssistantBehaviour | null
   tour: BusinessTour | null
   tourAssistantId: string | null
-  /** Create flow is open: for this service, or 'pick' to choose one first. */
+  /** The new-assistant steps are open: for this service, or 'pick' to choose one first. */
   newService: AssistantService | 'pick' | null
   /** The shared AI engine (model + voice), shown in the header. */
   engine: EngineSummary
@@ -72,6 +72,9 @@ export function AssistantWorkspace(props: Props) {
     if (promptDirty && !window.confirm('You have unsaved changes to this prompt. Leave without saving?')) return
     router.push(href)
   }
+  // The steps open over the page; closing them keeps the assistant that was open.
+  const here = selected ? `/ai-agents/assistants?assistant=${selected.id}` : '/ai-agents/assistants?list'
+  const openCreate = () => go(selected ? `${here}&new` : '/ai-agents/assistants?new')
 
   const confirmDelete = (assistant: AssistantSummary) =>
     startDeleting(
@@ -90,26 +93,24 @@ export function AssistantWorkspace(props: Props) {
     )
 
   // On phones, a default pick keeps the list in front; md+ shows both side by side anyway.
-  const detailOpen = Boolean(newService || (selected && !props.autoSelected))
-  const detailShown = Boolean(selected || newService)
+  const detailOpen = Boolean(selected && !props.autoSelected)
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-se-xl border border-border bg-background md:flex-row">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden border-t border-border bg-background md:flex-row">
       {/* Phones: the list, or the open assistant with a Back button. md+: the rail beside it. */}
       <aside className={cn('min-h-0 w-full flex-1 md:w-auto md:flex-none', detailOpen ? 'hidden md:flex' : 'flex')}>
         <AssistantRail
           assistants={assistants}
-          activeId={newService ? null : (selected?.id ?? null)}
+          activeId={selected?.id ?? null}
           initialCollapsed={props.railCollapsed}
-          creating={Boolean(newService)}
           onOpen={(assistant) => go(`/ai-agents/assistants?assistant=${assistant.id}`)}
-          onCreate={() => go('/ai-agents/assistants?new')}
+          onCreate={openCreate}
           onDelete={setToDelete}
         />
       </aside>
 
       <section className={cn('min-h-0 min-w-0 flex-1 flex-col', detailOpen ? 'flex' : 'hidden md:flex')}>
-        {detailShown ? (
+        {selected ? (
           <button
             type="button"
             onClick={() => go('/ai-agents/assistants?list')}
@@ -119,16 +120,29 @@ export function AssistantWorkspace(props: Props) {
           </button>
         ) : null}
 
-        {newService ? (
-          <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-            <NewAssistantFlow initialService={newService === 'pick' ? null : newService} businessName={props.businessName} />
-          </div>
-        ) : selected && props.behaviour ? (
-          <AssistantDetail {...props} assistant={selected} behaviour={props.behaviour} onDirtyChange={onDirtyChange} />
+        {selected && props.behaviour ? (
+          <AssistantDetail {...props} assistant={selected} behaviour={props.behaviour} onDirtyChange={onDirtyChange} onCreate={openCreate} />
         ) : (
-          <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Pick an assistant on the left.</div>
+          <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+            {assistants.length ? 'Pick an assistant on the left.' : 'No assistants yet.'}
+            <Button size="sm" onClick={openCreate}>
+              + Add assistant
+            </Button>
+          </div>
         )}
       </section>
+
+      <NewAssistantWizard
+        key={newService ?? 'closed'}
+        open={Boolean(newService)}
+        initialService={newService && newService !== 'pick' ? newService : null}
+        businessName={props.businessName}
+        onClose={() => router.replace(here)}
+        onCreated={(id) => {
+          router.push(`/ai-agents/assistants?assistant=${id}`)
+          router.refresh()
+        }}
+      />
 
       <AlertDialog open={Boolean(toDelete)} onOpenChange={(open) => !open && !deleting && setToDelete(null)}>
         <AlertDialogContent>
@@ -175,7 +189,8 @@ function AssistantDetail({
   ownerEmail,
   emailReady,
   onDirtyChange,
-}: Props & { assistant: AssistantSummary; behaviour: AssistantBehaviour; onDirtyChange: (dirty: boolean) => void }) {
+  onCreate,
+}: Props & { assistant: AssistantSummary; behaviour: AssistantBehaviour; onDirtyChange: (dirty: boolean) => void; onCreate: () => void }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [renaming, setRenaming] = useState(false)
@@ -320,7 +335,7 @@ function AssistantDetail({
     )
 
   return (
-    <div className="min-h-0 flex-1 p-3 sm:p-4">
+    <div className="min-h-0 flex-1">
       <AssistantWorkflow
         assistant={assistant}
         assistants={assistants}
@@ -328,6 +343,11 @@ function AssistantDetail({
         engine={engine}
         emailReady={emailReady}
         titleSlot={titleSlot}
+        headerActions={
+          <button type="button" onClick={onCreate}>
+            + Add assistant
+          </button>
+        }
         onConfigure={onConfigure}
         stackTop={
           <ConfigStack

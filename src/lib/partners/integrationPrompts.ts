@@ -137,6 +137,33 @@ const RECIPES: Record<string, PartnerRecipe> = {
     inbound: 'Inbound: keyword, ranking, local SEO and audit results flow from OpenSEO into STS chat.',
     outbound: 'Outbound: STS chat can create projects, save keywords and start rank trackers in OpenSEO after confirmation.',
   },
+  openreply: {
+    product: 'OpenReply',
+    runtimes: ['Docker Desktop or Docker Engine + Compose', 'A public HTTPS address (Cloudflare Tunnel or a domain): Meta and sts-ai both need to reach it'],
+    defaultUrl: 'http://localhost:3040/api/mcp',
+    defaultPort: '3040',
+    dockerCommand: 'npx @sts-ai/cli openreply',
+    npmCommand:
+      '# The same by hand (still Docker; fill .env first): git clone https://github.com/diwennee/openreply && cd openreply && cp .env.example .env && sed -i.bak \'s/"3000:3000"/"3040:3000"/\' docker-compose.app.yml && docker compose -f docker-compose.yml -f docker-compose.app.yml up -d --build',
+    detectHint:
+      'Check http://localhost:3040/api/health (the web port in docker-compose.app.yml, moved from 3000 to 3040 so it does not clash with sts-ai or another app). If OpenReply answers, do not reinstall. In .env set NEXTAUTH_URL to the public https address, NEXTAUTH_SECRET, ENCRYPTION_KEY and CRON_SECRET to random strings, and ALLOWED_EMAILS to the creator’s sign-in email. `npx @sts-ai/cli openreply` also connects you to the Brain (get_business_brain). Run from an agent there is no terminal to ask in, so ask the creator for the public address and their email, then run `npx --yes @sts-ai/cli@1 openreply --write --public-url <https address> --email <email>`; the sign-in mail key goes in OPENREPLY_RESEND_API_KEY or OPENREPLY_EMAIL_SERVER (from the creator, never invented).',
+    healthCheck: 'GET /api/health answers with database, redis and worker healthy. The web container runs its migrations on start.',
+    credentialHow:
+      'Sign in to OpenReply. Settings → connect Instagram (Zernio, or your own Meta app with the webhook at /api/webhook and the redirect at /api/instagram/callback). Then API & MCP (/integrations) → create a service key (30, 60 or 90 days) and copy it once.',
+    authPasteFormat: 'OpenReply service key, auth type Bearer',
+    authHeader: 'Authorization: Bearer <service_key>',
+    chatCommands: ['/openreply', '/instagram'],
+    testInChat:
+      'In STS workspace chat, run `/openreply` and ask for the campaigns and their stats (`list_campaigns`, `get_campaign_stats`). With a key that can create campaigns, ask it to make one: it writes it from the Brain and waits for your Allow on its card (`create_campaign`). OpenReply sends the DMs; STS never does.',
+    presetSync: [
+      'Write the campaigns from the Brain. Call the sts-ai tools get_business_brain and list_offers (run `npx @sts-ai/cli init` if they are missing).',
+      'For each offer worth promoting, draft one OpenReply campaign: a one-word keyword in capitals (e.g. PRICE, MENU), the DM text greeting {username} and using only facts, prices and links from the Brain, the offer link as the tracked link, and a short public comment reply.',
+      'If the OpenReply MCP offers create_campaign (a key made with Can create campaigns), create each one with it, on the next reel unless the creator names a post. Otherwise create them in the OpenReply dashboard (Campaigns → New), or print the drafts for the creator to paste.',
+      'Never invent prices, offers or claims, and keep Bangla text exactly as written.',
+    ].join(' '),
+    inbound: 'Inbound: campaign settings, tracked links and send/click stats flow from OpenReply into STS chat.',
+    outbound: 'Outbound: the Brain is the source for every campaign’s DM text and links. OpenReply sends the DMs; STS never does.',
+  },
   custom: {
     product: 'custom MCP server',
     runtimes: ['Docker or Node, depending on the server'],
@@ -178,11 +205,11 @@ function workspaceBlock(ctx: PartnerCliPromptContext) {
     `- Workspace ID: ${ctx.workspaceId || '(missing)'}`,
     `- Publish profile ID: ${ctx.publishProfileId || '(none linked yet)'}`,
     `- Connector status: ${ctx.connected ? 'ALREADY CONNECTED in STS Partners' : 'NOT CONNECTED yet'}`,
-    `- Integration page: ${base}/tenants/partners${tenantQs}`,
-    `- Partners catalog: ${base}/tenants`,
+    `- Integration page: ${base}/integrations/partners${tenantQs}`,
+    `- Partners catalog: ${base}/integrations`,
     `- MCP handshake: POST ${base}/api/mcp/handshake`,
     `- MCP JSON-RPC: POST ${base}/api/mcp/jsonrpc`,
-    `- Workspace chat: ${base}/tenants/chat`,
+    `- Workspace chat: ${base}/integrations/chat`,
   ].join('\n')
 }
 

@@ -40,7 +40,7 @@ const Header = ({ user }: Props) => {
         <div className="flex gap-3 md:gap-6 items-center">
           {/* The STS logo is every creator's notification centre (and Subscribe on the free plan). */}
           <NotificationCenter logo={<STS2 className="w-8 h-8" />} subscribed={Boolean(user.subscription)} />
-          {/* Every conversation (WhatsApp, Instagram, website, projects, email) opens from here. */}
+          {/* Every conversation (WhatsApp, website, projects, email) opens from here. */}
           <MessagesButton />
 
         </div>

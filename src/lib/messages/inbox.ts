@@ -4,26 +4,26 @@ import { Platform } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { emailSourceFor, isDeliverableEmail, sendPlainEmail } from '@/lib/email/sendEmail'
-import { instagramTokenFor } from '@/lib/instagram/connection'
-import { sendDirectMessage } from '@/lib/instagram/graph'
 import { decryptedApiKey } from '@/lib/whatsapp/connection'
 import { fillTemplate, KapsoError, sendTemplate, sendText } from '@/lib/whatsapp/kapso'
 import { whatsAppTemplatesFor } from '@/lib/whatsapp/templates'
 import { appendToConversation, appendToConversationById, readStoredMessages, type StoredMessage } from './conversationStore'
 import { deleteDraft, toDraftView, type DraftView } from './drafts'
+import { clipOutput, type ToolPart, type UiSurface } from './toolParts'
 
 /**
  * Messages: one inbox for every conversation the business has, whatever the channel,
- * each linked to its lead (Lead → List) when the phone, email or Instagram campaign matches.
- * Replies follow each channel's rules: WhatsApp and Instagram only within 24 hours of the
- * customer's last message, email from the creator's own mailbox.
+ * each linked to its lead (Lead → List) when the phone or email matches. Replies follow each
+ * channel's rules: WhatsApp only within 24 hours of the customer's last message, email from the
+ * creator's own mailbox. Instagram comment-to-DM runs in the creator's OpenReply (a partner app);
+ * Instagram chats stored before that stay readable here, with no reply box.
  *
  * Storage: MessageConversation on the business room's WEB channel, keyed `whatsapp:<phone>`,
  * `instagram:<sender id>`, `email:<address>`, `offer:<slug>:<contact>`, a website session, or
  * `assistant:<id>` for a partner chat (the creator asking their connected apps, no customer).
  *
  * People, not channels: every conversation linked to the same lead shows as one thread,
- * `lead:<lead id>`, with all their emails, WhatsApp, Instagram, website and project chats and calls
+ * `lead:<lead id>`, with all their emails, WhatsApp, website and project chats and calls
  * in one timeline. A reply goes out on the channel picked in the reply box (where they last wrote,
  * by default). Conversations with no lead stay one thread per channel.
  */
@@ -38,7 +38,7 @@ export type InboxThread = {
   title: string
   preview: string
   lastAt: string | null
-  /** The stored conversation (null for an Instagram thread with only comments). */
+  /** The stored conversation (null only for a lead thread whose rows are gone). */
   conversationId: string | null
   /** A draft (by you, the AI, an agent or a lead match) is waiting to be sent. */
   hasDraft: boolean
@@ -54,7 +54,7 @@ export type InboxThread = {
   archived: boolean
   /** The creator's own AI chat (a partner chat): they can rename it. */
   mine: boolean
-  /** Its stored history can be deleted (not Instagram, whose thread is rebuilt from comment-to-DM campaigns). */
+  /** Its stored history can be deleted. */
   deletable: boolean
   /** The channels in it: one for a channel thread, every channel the person used for a lead thread. */
   channels: InboxSource[]
@@ -70,6 +70,9 @@ export type InboxMessage = {
   call?: { durationSec: number | null; outcome: string | null; lines: { role: 'user' | 'agent'; text: string }[] }
   /** Lead threads: the channel it came or went on. */
   channel?: InboxSource
+  /** The owner's AI chats: tools the answer called and UI it drew. */
+  tools?: ToolPart[]
+  ui?: UiSurface[]
 }
 
 /** A way to answer a person (lead threads): one per channel they can be reached on. */
@@ -189,6 +192,8 @@ function toInboxMessages(stored: StoredMessage[], prefix = '', mine = false): In
     at: m.timestamp ?? null,
     // A project chat message that went by email or WhatsApp.
     ...(m.via ? { channel: m.via } : {}),
+    ...(m.tools?.length ? { tools: m.tools } : {}),
+    ...(m.ui?.length ? { ui: m.ui } : {}),
   }))
 }
 
@@ -314,92 +319,13 @@ function transcriptLines(transcript: unknown): { role: 'user' | 'agent'; text: s
     .map(({ role, text }) => ({ role, text }))
 }
 
-/* -------------------------------------------------------------- instagram */
-
-/**
- * One Instagram thread per person: their comments and the campaign DM (comment-to-DM jobs), plus
- * the DMs they sent back and the creator's replies (stored as `instagram:<sender id>`).
- */
-async function instagramThreads(userId: string, index: LeadIndex, conversations: Conversation[], only?: string) {
-  const jobs = await prismaClient.instagramDmJob.findMany({
-    where: { userId, ...(only ? { commenterId: only } : {}) },
-    orderBy: { createdAt: 'desc' },
-    take: only ? 50 : 300,
-    select: {
-      id: true,
-      commenterId: true,
-      commenterUsername: true,
-      commentText: true,
-      status: true,
-      error: true,
-      leadId: true,
-      createdAt: true,
-      updatedAt: true,
-      campaign: { select: { dmText: true, linkUrl: true } },
-    },
-  })
-  const people = new Map<string, { jobs: typeof jobs; conversation?: Conversation }>()
-  for (const job of jobs) {
-    const entry = people.get(job.commenterId) ?? { jobs: [] }
-    entry.jobs.push(job)
-    people.set(job.commenterId, entry)
-  }
-  for (const c of conversations) {
-    if (!c.externalId.startsWith('instagram:')) continue
-    const id = c.externalId.slice('instagram:'.length)
-    if (only && id !== only) continue
-    people.set(id, { jobs: people.get(id)?.jobs ?? [], conversation: c })
-  }
-
-  return [...people.entries()].map(([senderId, entry]) => {
-    const messages: InboxMessage[] = []
-    for (const job of [...entry.jobs].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())) {
-      messages.push({ id: `${job.id}:c`, who: 'them', text: `Commented: ${job.commentText}`, at: job.createdAt.toISOString() })
-      if (job.status === 'SENT') {
-        const dm = [job.campaign.dmText.replace('{username}', job.commenterUsername ?? ''), job.campaign.linkUrl].filter(Boolean).join('\n')
-        messages.push({ id: `${job.id}:dm`, who: 'ai', text: dm, at: job.updatedAt.toISOString() })
-      } else if (job.status === 'FAILED') {
-        messages.push({ id: `${job.id}:f`, who: 'ai', text: `DM not sent: ${job.error ?? 'failed'}`, at: job.updatedAt.toISOString() })
-      }
-    }
-    if (entry.conversation) messages.push(...toInboxMessages(readStoredMessages(entry.conversation.messages), 'dm'))
-    messages.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
-
-    const leadId = entry.jobs.find((j) => j.leadId)?.leadId
-    const lead = leadId ? (index.byId.get(leadId) ?? null) : null
-    const username = entry.jobs.find((j) => j.commenterUsername)?.commenterUsername
-    const summary = summarize(messages)
-    const thread: InboxThread = {
-      id: `ig:${senderId}`,
-      conversationId: entry.conversation?.id ?? null,
-      hasDraft: false,
-      source: 'instagram',
-      title: lead?.name ?? (username ? `@${username}` : 'Instagram user'),
-      ...summary,
-      // Only a DM they sent waits for an answer (a comment was already answered by the campaign).
-      needsReply: summary.needsReply && !messages[messages.length - 1]?.text.startsWith('Commented: '),
-      aiPaused: false,
-      lead,
-      context: null,
-      pinned: Boolean(entry.conversation?.pinnedAt),
-      archived: isArchived(entry.conversation?.archivedAt, summary.lastAt),
-      mine: false,
-      deletable: false,
-      channels: ['instagram'],
-    }
-    return { thread, messages }
-  })
-}
-
 /* ------------------------------------------------------------------- read */
 
 /** Every conversation as its own thread (one per channel), drafts not yet applied. */
 async function channelThreads(userId: string, index: LeadIndex): Promise<InboxThread[]> {
   const conversations = await ownedConversations(userId)
   const contacts = await contactsFor(userId, conversations)
-  const threads = conversations.filter((c) => !c.externalId.startsWith('instagram:')).map((c) => describeConversation(c, index, contacts))
-  const ig = await instagramThreads(userId, index, conversations)
-  return [...threads, ...ig.map((i) => i.thread)]
+  return conversations.map((c) => describeConversation(c, index, contacts))
 }
 
 /** The channel threads that belong to one lead (their person thread). */
@@ -690,32 +616,22 @@ async function loadLeadThread(userId: string, leadId: string): Promise<ThreadDet
 async function loadThreadWithoutDraft(userId: string, threadId: string, known?: LeadIndex): Promise<Omit<ThreadDetail, 'draft'> | null> {
   const index = known ?? (await leadIndex(userId))
 
-  if (threadId.startsWith('ig:')) {
-    const senderId = threadId.slice(3)
-    if (!/^[0-9A-Za-z_-]{1,64}$/.test(senderId)) return null
-    const conversations = await ownedConversations(userId, { externalIds: [`instagram:${senderId}`] })
-    const [found] = await instagramThreads(userId, index, conversations, senderId)
-    if (!found) return null
-    if (!(await instagramTokenFor(userId))) {
-      return { ...found.thread, messages: found.messages, canReply: false, replyNote: 'Connect Instagram in Integrations to reply.' }
-    }
-    const window = windowNote(found.messages, 'Instagram')
-    return { ...found.thread, messages: found.messages, canReply: window.open, replyNote: window.note }
-  }
-
   // Projects → Pipeline links to a buyer's chat by its key.
   const [conversation] = threadId.startsWith('offer:')
     ? await ownedConversations(userId, { externalIds: [threadId.slice(0, 128)] })
     : isUuid(threadId)
       ? await ownedConversations(userId, { id: threadId })
       : []
-  if (!conversation || conversation.externalId.startsWith('instagram:')) return null
+  if (!conversation) return null
   const contacts = await contactsFor(userId, [conversation])
   const thread = describeConversation(conversation, index, contacts)
   const stored = readStoredMessages(conversation.messages)
   const messages = toInboxMessages(stored, '', thread.source === 'assistant')
   if (thread.source === 'assistant') {
-    return { ...thread, messages, canReply: true, replyNote: 'Type / to pick an app. Changes wait for you to confirm.' }
+    return { ...thread, messages: await withAgentRequestStates(userId, messages), canReply: true, replyNote: 'Type / to pick an app. Changes wait for you to allow them.' }
+  }
+  if (thread.source === 'instagram') {
+    return { ...thread, messages, canReply: false, replyNote: 'Instagram replies now run in your OpenReply (Integrations → Partner apps).' }
   }
   if (thread.source === 'offer') {
     messages.push(...(await offerCalls(userId, conversation.externalId)))
@@ -779,7 +695,7 @@ export async function sendInboxReply(
     return
   }
   await sendInboxReplyNow(userId, threadId, input)
-  // Sent: the draft it came from is done. (An Instagram thread's conversation may be new.)
+  // Sent: the draft it came from is done.
   const thread = await loadThreadWithoutDraft(userId, threadId)
   if (thread?.conversationId) await deleteDraft(userId, thread.conversationId)
 }
@@ -799,21 +715,6 @@ async function sendInboxReplyNow(
   if (!business) throw new Error('Set up your business first.')
   const now = new Date().toISOString()
   const who = from === 'agent' ? 'Your AI agent' : 'You'
-
-  if (thread.source === 'instagram') {
-    const senderId = threadId.slice(3)
-    const connection = await instagramTokenFor(userId)
-    if (!connection) throw new Error('Connect Instagram in Integrations to reply.')
-    await sendDirectMessage(connection.token, senderId, text)
-    await appendToConversation({
-      roomName: business.roomName,
-      userId,
-      externalId: `instagram:${senderId}`,
-      messages: [{ role: 'assistant', from, content: text, timestamp: now }],
-    })
-    if (thread.lead) await logLeadActivity(userId, thread.lead.id, `${who} replied on Instagram: ${text}`)
-    return
-  }
 
   if (thread.source === 'assistant') throw new Error('Partner chats are answered by the partner assistant.')
   const [conversation] = await ownedConversations(userId, { id: thread.id })
@@ -1013,21 +914,9 @@ export async function createAssistantChat(userId: string): Promise<{ threadId: s
 /* ------------------------------------------------------------ list state */
 
 /**
- * The stored conversation behind a thread id, for pin / archive / rename. An Instagram thread with
- * only comments has none yet, so one is made (empty) to hold its state.
+ * The stored conversation behind a thread id, for pin / archive / rename.
  */
 async function conversationForState(userId: string, threadId: string) {
-  if (threadId.startsWith('ig:')) {
-    const senderId = threadId.slice(3)
-    if (!/^[0-9A-Za-z_-]{1,64}$/.test(senderId)) return null
-    const [existing] = await ownedConversations(userId, { externalIds: [`instagram:${senderId}`] })
-    if (existing) return existing
-    const business = await getCreatorBusiness(userId)
-    if (!business) return null
-    const created = await appendToConversation({ roomName: business.roomName, userId, externalId: `instagram:${senderId}`, messages: [] })
-    const [fresh] = await ownedConversations(userId, { id: created.id })
-    return fresh ?? null
-  }
   if (threadId.startsWith('offer:')) {
     const [found] = await ownedConversations(userId, { externalIds: [threadId.slice(0, 128)] })
     return found ?? null
@@ -1071,30 +960,32 @@ export async function setThreadState(
 
 /**
  * Deletes a conversation's history from STS (and its draft): an AI chat, or a customer thread. Nothing
- * is unsent; if the customer writes again, a new thread starts. Instagram threads are rebuilt from
- * comment-to-DM campaigns, so they archive instead.
+ * is unsent; if the customer writes again, a new thread starts.
  */
 export async function deleteThread(userId: string, threadId: string) {
   const leadId = leadIdOf(threadId)
   if (leadId) {
-    // A person: every conversation goes, except Instagram's (rebuilt from campaigns), which archives.
-    for (const member of await leadMembers(userId, leadId, await leadIndex(userId))) {
-      if (member.source === 'instagram') await setThreadState(userId, member.id, { archived: true })
-      else await deleteThread(userId, member.id)
-    }
+    // A person: every one of their conversations goes.
+    for (const member of await leadMembers(userId, leadId, await leadIndex(userId))) await deleteThread(userId, member.id)
     return
   }
-  if (threadId.startsWith('ig:')) throw new Error('Instagram threads come from your campaigns. Archive it instead.')
   const conversation = await conversationForState(userId, threadId)
   if (!conversation) return
-  if (conversation.externalId.startsWith('instagram:')) throw new Error('Instagram threads come from your campaigns. Archive it instead.')
   // Deleting a scheduled /ai job's chat stops the job too.
   await prismaClient.aiSchedule.deleteMany({ where: { userId, threadId: conversation.id } })
   await prismaClient.messageConversation.delete({ where: { id: conversation.id } })
 }
 
-/** Saves one turn of a partner chat: what the creator asked (if anything) and the assistant's answer. */
-export async function saveAssistantTurn(userId: string, threadId: string, input: { ask?: string; reply: string }) {
+/**
+ * Saves one turn of an AI chat: what the creator asked (if anything) and the answer, with the tools
+ * it called and the UI it drew. Tools and UI come only from the server (the AI routes), never from
+ * the browser: an approval runs exactly the call saved here.
+ */
+export async function saveAssistantTurn(
+  userId: string,
+  threadId: string,
+  input: { ask?: string; reply: string; tools?: ToolPart[]; ui?: UiSurface[] },
+) {
   if (!isUuid(threadId)) throw new Error('That conversation is gone.')
   const [conversation] = await ownedConversations(userId, { id: threadId })
   if (!conversation || !conversation.externalId.startsWith('assistant:')) throw new Error('That conversation is gone.')
@@ -1103,6 +994,75 @@ export async function saveAssistantTurn(userId: string, threadId: string, input:
   const ask = input.ask?.trim().slice(0, REPLY_MAX)
   if (ask) messages.push({ role: 'user', from: 'creator', content: ask, timestamp: now })
   const reply = input.reply.trim().slice(0, 20_000)
-  if (reply) messages.push({ role: 'assistant', content: reply, timestamp: now })
+  const tools = input.tools?.length ? input.tools : undefined
+  const ui = input.ui?.length ? input.ui : undefined
+  if (reply || tools || ui) messages.push({ role: 'assistant', content: reply, timestamp: now, ...(tools ? { tools } : {}), ...(ui ? { ui } : {}) })
   if (messages.length) await appendToConversationById(conversation.id, messages)
+}
+
+/** One tool call saved in an AI chat, found by its id. */
+export async function findAssistantToolPart(userId: string, threadId: string, toolId: string) {
+  if (!isUuid(threadId)) return null
+  const [conversation] = await ownedConversations(userId, { id: threadId })
+  if (!conversation || !conversation.externalId.startsWith('assistant:')) return null
+  const part = readStoredMessages(conversation.messages)
+    .flatMap((m) => m.tools ?? [])
+    .find((t) => t.id === toolId)
+  return part ? { conversationId: conversation.id, part } : null
+}
+
+/**
+ * Changes one saved tool call, only while it is still in `from` (so two clicks on Allow run it once).
+ * Returns false when it had already moved on.
+ */
+export async function updateAssistantToolPart(
+  conversationId: string,
+  toolId: string,
+  from: ToolPart['state'],
+  patch: Partial<ToolPart>,
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const row = await prismaClient.messageConversation.findUnique({ where: { id: conversationId }, select: { messages: true, updatedAt: true } })
+    if (!row) return false
+    const stored = readStoredMessages(row.messages)
+    let found = false
+    const next = stored.map((m) => {
+      if (!m.tools?.some((t) => t.id === toolId && t.state === from)) return m
+      found = true
+      return { ...m, tools: m.tools.map((t) => (t.id === toolId ? { ...t, ...patch } : t)) }
+    })
+    if (!found) return false
+    // Written only if nothing else wrote this chat since it was read.
+    const written = await prismaClient.messageConversation.updateMany({
+      where: { id: conversationId, updatedAt: row.updatedAt },
+      data: { messages: next as object[] },
+    })
+    if (written.count === 1) return true
+  }
+  return false
+}
+
+/** An /ai change answered in Notifications instead of in the chat: show it as it is now. */
+async function withAgentRequestStates(userId: string, messages: InboxMessage[]): Promise<InboxMessage[]> {
+  const waiting = messages.flatMap((m) =>
+    (m.tools ?? []).flatMap((t) => (t.state === 'approval-requested' && t.approval?.kind === 'agent' ? [t.approval.requestId] : [])),
+  )
+  if (!waiting.length) return messages
+  const rows = await prismaClient.agentRequest.findMany({
+    where: { userId, id: { in: waiting }, status: { not: 'PENDING' } },
+    select: { id: true, status: true, error: true, note: true, result: true },
+  })
+  if (!rows.length) return messages
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  const settle = (t: ToolPart): ToolPart => {
+    const row = t.approval?.kind === 'agent' && t.state === 'approval-requested' ? byId.get(t.approval.requestId) : undefined
+    if (!row) return t
+    if (row.status === 'APPLIED') return { ...t, state: 'output-available', decision: { approved: true }, output: row.result == null ? 'Done.' : clipOutput(row.result) }
+    if (row.status === 'DENIED') return { ...t, state: 'output-denied', decision: { approved: false, reason: row.note ?? undefined } }
+    if (row.status === 'FAILED') return { ...t, state: 'output-error', decision: { approved: true }, errorText: row.error ?? 'It failed.' }
+    if (row.status === 'APPLYING') return { ...t, state: 'approval-responded', decision: { approved: true } }
+    // Expired: nothing ran, and Allow can no longer run it.
+    return { ...t, state: 'output-denied', decision: { approved: false, reason: 'Expired before it was allowed.' } }
+  }
+  return messages.map((m) => (m.tools?.length ? { ...m, tools: m.tools.map(settle) } : m))
 }

@@ -64,6 +64,17 @@ const SPECS: Record<string, PartnerPromptSpec> = {
     syncGoal:
       'Read the STS workspace publish profile (business, location, services) and create an OpenSEO project for its website with the business context, so keyword and local SEO research has the right focus.',
   },
+  openreply: {
+    defaultPort: '3000',
+    detectHint:
+      'Check whether OpenReply is reachable (dashboard on http://localhost:3040, health at /api/health, MCP at /api/mcp). Check that the sts-ai tools (get_business_brain) are available; if not, run `npx @sts-ai/cli init`.',
+    dockerHint:
+      'If OpenReply is missing, clone https://github.com/diwennee/openreply, copy .env.example to .env (NEXTAUTH_URL = the public https address, random NEXTAUTH_SECRET, ENCRYPTION_KEY and CRON_SECRET, ALLOWED_EMAILS = the creator’s email), change the web port in docker-compose.app.yml to 3040:3000, then docker compose -f docker-compose.yml -f docker-compose.app.yml up -d --build. Meta and sts-ai must both reach it, so give it a public https address (for example a named Cloudflare Tunnel).',
+    setupGoal:
+      'Start OpenReply, have the creator connect Instagram in its Settings (Zernio or their own Meta app), create a service key under API & MCP, and tell the creator the public MCP URL (ending in /api/mcp) and the key to paste into STS Partners → OpenReply, with auth type Bearer.',
+    syncGoal:
+      'Read the Brain with get_business_brain and list_offers, then write one comment-to-DM campaign per offer (keyword, DM with {username}, offer link, public reply) using only Brain facts. Create them with create_campaign when the OpenReply key allows it; otherwise in its dashboard, or hand the drafts to the creator.',
+  },
   custom: {
     defaultPort: '',
     detectHint: 'Probe the custom MCP URL with an MCP initialize handshake.',

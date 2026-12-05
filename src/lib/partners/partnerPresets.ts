@@ -6,6 +6,11 @@ export type PartnerPreset = {
   chipClassName: string
 }
 
+/**
+ * Every partner app, in the order Integrations → Partner apps lists them. This is the one list:
+ * the partner page, the folder, the tool registry and the agent bridge all read it, so a new
+ * partner is one entry here plus its install recipe (integrationPrompts) and guide (integrationGuides).
+ */
 export const PARTNER_PRESETS: PartnerPreset[] = [
   {
     kind: 'medusa',
@@ -36,6 +41,13 @@ export const PARTNER_PRESETS: PartnerPreset[] = [
     chipClassName: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/40',
   },
   {
+    kind: 'openreply',
+    label: 'OpenReply',
+    description: 'Instagram comment-to-DM campaigns on your own OpenReply, written from your Brain (MCP)',
+    defaultUrl: 'http://localhost:3040/api/mcp',
+    chipClassName: 'bg-pink-500/15 text-pink-700 dark:text-pink-300 border-pink-500/40',
+  },
+  {
     kind: 'custom',
     label: 'Custom MCP',
     description: 'Any MCP server URL (stdio bridge or HTTP)',
@@ -43,3 +55,9 @@ export const PARTNER_PRESETS: PartnerPreset[] = [
     chipClassName: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40',
   },
 ]
+
+/** Partner kinds with a fixed connector (everything but the custom MCP server). */
+export const BUILTIN_PARTNER_KINDS: string[] = PARTNER_PRESETS.map((preset) => preset.kind).filter((kind) => kind !== 'custom')
+
+/** Every partner kind, custom included. */
+export const PARTNER_KINDS: string[] = PARTNER_PRESETS.map((preset) => preset.kind)

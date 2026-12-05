@@ -8,7 +8,7 @@ import type { IntegrationSetupLink } from '@/lib/integrations/setupLinks'
 import { IntegrationLanding, landingHeaderAction, toPromptTabs } from './IntegrationLanding'
 
 /**
- * Integrations → Channels (Telegram, Phone, WhatsApp, Instagram, Email) on the shared integration
+ * Integrations → Channels (Telegram, Phone, WhatsApp, Email) on the shared integration
  * page, like partner apps and lead sources: the walkthrough up top, then three cards that hold the
  * channel's forms. Each channel passes its cards; the words live in lib/integrations/channelGuides.
  */

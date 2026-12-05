@@ -14,7 +14,7 @@ const PARAM = 'inbox'
 
 /**
  * Messages, top right on every page: a small purple button with the number of people waiting,
- * opening every conversation (WhatsApp, Instagram, website, project chats, email) in a curved
+ * opening every conversation (WhatsApp, website, project chats, email) in a curved
  * panel. The AI only writes drafts there; the creator sends.
  */
 export function MessagesButton({ className }: { className?: string }) {

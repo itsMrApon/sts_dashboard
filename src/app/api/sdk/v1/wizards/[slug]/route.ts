@@ -3,6 +3,7 @@ import { EMBED_RATE_LIMITS } from '@/lib/embed/rateLimit'
 import { getPublicWizard } from '@/lib/wizard/wizardRepo'
 import { guardSdkRequest, sdkJson, sdkOptions, SDK_ROUTE_ERROR_CORS } from '@/lib/sdk/sdkGuard'
 import { withRouteErrors } from '@/lib/http/routeErrors'
+import { publicOrigin } from '@/lib/http/publicOrigin'
 import { recordActivity, sdkVisitorId } from '@/lib/services/activity'
 type RouteContext = { params: Promise<{ slug: string }> }
 
@@ -32,8 +33,7 @@ export const GET = withRouteErrors('api/sdk/v1/wizards/[slug]', async function G
     ref: wizard.slug,
   })
 
-  const origin = new URL(request.url).origin
-  const audioBase = `${origin}/api/wizard/${encodeURIComponent(wizard.slug)}/audio`
+  const audioBase = `${publicOrigin(request)}/api/wizard/${encodeURIComponent(wizard.slug)}/audio`
   return sdkJson(
     {
       wizard: {

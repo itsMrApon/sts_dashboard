@@ -2,19 +2,22 @@ import { cookies } from 'next/headers'
 import { getAssistantServiceSettings, listAssistants } from '@/actions/assistants'
 import { getAgentEngineSettings } from '@/actions/agentEngine'
 import { PageViewport } from '@/components/ReusableComponent/PageViewport'
-import { ASSISTANT_SERVICE_META, LOOK_KEYS, isAssistantService, type AssistantService } from '@/lib/agents/assistantServices'
+import { ASSISTANT_SERVICE_META, LOOK_KEYS, isSlotService, type SlotService } from '@/lib/agents/assistantServices'
 import { describeEngine, engineSpeaksBangla } from '@/lib/agents/engineOptions'
 import { getBusinessServices } from '@/lib/services/serviceConfig'
 import { canSendEmail } from '@/lib/email/sendEmail'
 import { sanitizeChatConfig, sanitizeFormConfig, sanitizeSpeakConfig } from '@/lib/services/types'
-import { getOrCreateBusinessWizard } from '@/lib/wizard/wizardRepo'
+import { getWizardForOwner, listWebsitePages, listWebsiteTours } from '@/lib/wizard/wizardRepo'
+import { pageMatches } from '@/lib/wizard/tourPages'
+import { getWebsiteConnection } from '@/lib/embed/websiteConnection'
 import { getFirstAgentBuild } from '@/lib/onboarding/firstAgent'
 import { loadServicesContext } from '../../services/_lib/servicesContext'
 import { RAIL_COOKIE } from '../_components/railCookie'
 import { AssistantWorkspace, type AssistantBehaviour } from '../_components/AssistantWorkspace'
+import type { TourView } from '../_components/TourPages'
 import { FirstAgentsBuilding } from '../_components/FirstAgentsBuilding'
 
-type Props = { searchParams: Promise<{ assistant?: string; new?: string; list?: string }> }
+type Props = { searchParams: Promise<{ assistant?: string; new?: string; list?: string; page?: string }> }
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
@@ -44,14 +47,15 @@ export default async function AiAgentsPage({ searchParams }: Props) {
     : null
   const engineSummary = engineView ? describeEngine(engineView.engine, engineView.voiceLabel) : null
 
-  const newService: AssistantService | 'pick' | null = isAssistantService(params.new)
+  const newService: SlotService | 'pick' | null = isSlotService(params.new)
     ? params.new
     : params.new !== undefined || (assistants.length === 0 && params.list === undefined)
       ? 'pick'
       : null
-  // ?list (phones: Back) shows the list instead of opening the first assistant. The new-assistant
-  // steps open over whichever assistant is open.
-  const selected = params.list !== undefined ? null : (assistants.find((assistant) => assistant.id === params.assistant) ?? assistants[0] ?? null)
+  // ?list (phones: the list toggle) puts the list in front but keeps the assistant open behind it,
+  // so the same toggle flips straight back. The new-assistant steps open over whichever is open.
+  const showList = params.list !== undefined
+  const selected = assistants.find((assistant) => assistant.id === params.assistant) ?? assistants[0] ?? null
 
   // The selected assistant's behaviour for each service it can run. It starts from what the live
   // service uses (so a new assistant isn't blank) and its own saved settings win.
@@ -65,8 +69,16 @@ export default async function AiAgentsPage({ searchParams }: Props) {
       form: sanitizeFormConfig({ ...services.form.config, ...behaviourOnly('form', record(own.form)) }),
     }
   }
-  // Tour content belongs to the business tour; only a Tour-capable assistant edits it.
-  const tour = selected && (selected.service === 'tour' || selected.service === null) ? await getOrCreateBusinessWizard(business) : null
+  // The website tour belongs to the Tour assistant: its pages, and the open page's sections.
+  const websiteUrl = (await getWebsiteConnection(business.roomName)).origin ?? null
+  let tour: TourView | null = null
+  if (selected && selected.id === services.tour.agent?.id) {
+    const [pages, seenPages] = await Promise.all([listWebsiteTours(business.userId), listWebsitePages(business.workspaceId)])
+    const open = pages.find((page) => page.slug === params.page) ?? pages[0] ?? null
+    const current = open ? await getWizardForOwner(open.slug, business.userId) : null
+    const sections = open ? [...new Set(seenPages.filter((seen) => pageMatches(open.pagePath, seen.path)).flatMap((seen) => seen.sections))] : []
+    tour = { pages, current, sections, websiteUrl }
+  }
   // Setup's assistants build in the background; say so while they do, or the list looks short.
   const firstBuild = getFirstAgentBuild(user.id)
   const building = firstBuild?.status === 'building' ? firstBuild.services.map((id) => ASSISTANT_SERVICE_META[id].noun) : null
@@ -90,6 +102,8 @@ export default async function AiAgentsPage({ searchParams }: Props) {
         behaviour={behaviour}
         tour={tour}
         tourAssistantId={services.tour.agent?.id ?? null}
+        websiteUrl={websiteUrl}
+        openTour={Boolean(params.page)}
         newService={newService}
         engine={
           engineSummary
@@ -97,7 +111,7 @@ export default async function AiAgentsPage({ searchParams }: Props) {
             : null
         }
         railCollapsed={railCollapsed}
-        autoSelected={Boolean(selected) && selected?.id !== params.assistant}
+        autoSelected={Boolean(selected) && (showList || selected?.id !== params.assistant)}
         voiceLabel={engineSummary ? `${engineSummary.voice} · ${engineSummary.voiceProvider}` : 'Default voice'}
         voiceSpeaksBangla={engineView ? engineSpeaksBangla(engineView.engine) : false}
         ownerEmail={user.email ?? ''}

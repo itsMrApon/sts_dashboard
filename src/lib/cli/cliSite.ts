@@ -2,6 +2,7 @@ import 'server-only'
 import { prismaClient } from '@/lib/prismaClient'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { normalizeOrigins } from '@/lib/embed/origin'
+import { findOriginsClaimedElsewhere } from '@/lib/embed/originClaims'
 import { generateSiteKey, hashSiteKey } from '@/lib/embed/siteKey'
 
 /**
@@ -35,6 +36,7 @@ export async function cliSiteStatus(userId: string): Promise<CliSiteStatus> {
 export type CliSiteSetup =
   | { ok: true; siteKey: string; allowedOrigins: string[]; businessName: string; replaced: boolean }
   | { ok: false; code: 'NO_BUSINESS' | 'NO_ORIGIN' | 'KEY_EXISTS'; allowedOrigins?: string[] }
+  | { ok: false; code: 'ORIGIN_CLAIMED'; claimed: string[] }
 
 /** Makes the site key (a new one replaces the old) and adds the website URLs to the allowlist. */
 export async function setupCliSite(userId: string, input: { origins: string[]; replace: boolean }): Promise<CliSiteSetup> {
@@ -48,6 +50,13 @@ export async function setupCliSite(userId: string, input: { origins: string[]; r
     select: { allowedOrigins: true, enabled: true },
   })
   if (existing?.enabled && !input.replace) return { ok: false, code: 'KEY_EXISTS', allowedOrigins: existing.allowedOrigins }
+
+  // A website belongs to one creator: `init` run in someone else's project must not claim their site.
+  const claimed = await findOriginsClaimedElsewhere(
+    business.roomName,
+    origins.filter((origin) => !existing?.allowedOrigins.includes(origin)),
+  )
+  if (claimed.length) return { ok: false, code: 'ORIGIN_CLAIMED', claimed }
 
   const siteKey = generateSiteKey()
   // The new site's addresses first: it is the one the creator is setting up now.

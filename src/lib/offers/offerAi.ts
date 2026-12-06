@@ -1,7 +1,5 @@
 import 'server-only'
-import { getBusinessByRoomName } from '@/lib/business/creatorBusiness'
-import { getBusinessServices } from '@/lib/services/serviceConfig'
-import { chatStyleInstruction } from '@/lib/services/persona'
+import { projectAssistant } from '@/lib/agents/ownAssistants'
 import { randomBytes } from 'node:crypto'
 import { after } from 'next/server'
 import { sendOfferChatAlert, type OfferChatAlertReason } from '@/lib/telegram/telegramAlerts'
@@ -96,10 +94,9 @@ export async function replyToOfferChat(
     alertCreator(offer, contactId, message, 'waiting')
     return { ok: true, reply: null, showOrder: false }
   }
-  // In the business room the Chat AI assistant from Services answers, in its style; a product's own
-  // agent (an override) answers as itself. Either way the offer's brief is added.
-  const [business, person] = await Promise.all([getBusinessByRoomName(offer.agentRoomName), contactContext(offer.creatorUserId, contactId)])
-  const chat = business ? (await getBusinessServices(business.workspaceId)).chat : null
+  // The project's own assistant answers (made the first time it is needed), with the project's
+  // current details added; the chat is stored in the business room so it shows in Messages.
+  const [persona, person] = await Promise.all([projectAssistant(offer.id), contactContext(offer.creatorUserId, contactId)])
   const brief = buildOfferBrief(
     { title: offer.title, description: offer.description, businessName: offer.business.name, prices: offer.prices },
     'chat',
@@ -108,9 +105,9 @@ export async function replyToOfferChat(
     roomName: offer.agentRoomName,
     message,
     sessionId: offerChatSessionId(offer.slug, contactId),
-    // The business's style, the offer, and what it knows about this person (matched by email).
-    extraInstruction: [chat ? chatStyleInstruction(chat.config) : null, brief, person].filter(Boolean).join('\n\n'),
-    persona: chat?.agent ?? null,
+    // The offer, and what the business knows about this person (matched by email).
+    extraInstruction: [brief, person].filter(Boolean).join('\n\n'),
+    persona,
     marker: CHAT_ORDER_MARKER,
     projectId: offer.id,
   })

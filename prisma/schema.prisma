@@ -410,8 +410,8 @@ model LiveKitAgent {
   updatedAt       DateTime       @updatedAt
   llmModel        String         @default("gemini-2.0-flash") @db.VarChar(100)
   llmProvider     String         @default("google") @db.VarChar(50)
-  /// The one service this assistant is made for: chat | voice | form | tour. Null = classic
-  /// (created before per-service assistants), usable by any service.
+  /// The one job this assistant is made for: chat | voice | form | tour | whatsapp | email | project.
+  /// Null = the business room (the business's public address); it runs no service.
   service         String?        @db.VarChar(16)
   /// Per-service behaviour (greeting, form questions, call length…) keyed by service.
   /// Looks (colours, orb, theme) stay on the service in /services.
@@ -1291,6 +1291,9 @@ enum WebServiceKind {
   FORM
   /// Business tour: its ServiceConfig only links the Tour assistant (content lives in VoiceWizard).
   TOUR
+  /// Message channels: the row only links the assistant that answers on that channel.
+  WHATSAPP
+  EMAIL
 }
 
 /// Per-business config for a website service (Chat AI, Speak AI, Form, Tour). config.agentId links the
@@ -1353,6 +1356,11 @@ model WebsitePage {
   workspaceId String   @db.Uuid
   path        String   @db.VarChar(255)
   sections    String[] @default([])
+  /// What each section says, as sts-ai read it from the page itself: { "<section name>": "text" }.
+  /// Read on the server (never taken from visitors' browsers); the Tour assistant writes from it.
+  sectionText Json     @default("{}")
+  /// When the page was last read for sectionText.
+  readAt      DateTime?
   seenAt      DateTime @default(now())
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)

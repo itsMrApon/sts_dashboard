@@ -13,6 +13,7 @@ import { ALL_KEY_PROVIDERS, PROVIDER_ENV_NAMES, savedKeyFor } from '@/lib/creden
 import { baseAgentRoomName } from '@/lib/credentials/voiceKeyCheck';
 import { getBusinessByRoomName } from '@/lib/business/creatorBusiness';
 import { getBusinessServices } from '@/lib/services/serviceConfig';
+import { projectAssistant } from '@/lib/agents/ownAssistants';
 import { speakStyleInstruction } from '@/lib/services/persona';
 import { PHONE_ROOM_SEPARATOR } from '@/lib/phone/livekitSip';
 
@@ -45,11 +46,11 @@ export async function GET(
       // Only brief the agent on an offer it actually sells (the slug comes from the room name).
       const offer = offerRoom ? await loadPublicOffer(offerRoom.offerSlug) : null;
       const offerForAgent = offer?.live && offer.agentRoomName === baseRoomName ? offer : null;
-      // Calls in the business room (Voice AI, and offers that use the Services assistants) are run by
-      // the voice assistant picked in Services, in its style; an offer's own agent answers as itself.
+      // Website calls are run by the Voice AI assistant, in its style. A project's call is run by
+      // that project's own assistant (still spoken with the Voice AI settings).
       const business = await getBusinessByRoomName(baseRoomName);
       const speak = business ? (await getBusinessServices(business.workspaceId)).speak : null;
-      const voiceAssistant = speak?.agent ?? null;
+      const voiceAssistant = offerForAgent ? ((await projectAssistant(offerForAgent.id)) ?? speak?.agent ?? null) : (speak?.agent ?? null);
       const context = await buildAgentContext(baseRoomName, { persona: voiceAssistant });
 
       const userId = await resolveRoomOwnerUserId(livekitAgent.id, baseRoomName);
@@ -75,7 +76,9 @@ export async function GET(
 
       const agentInstructions =
         context.systemInstruction || voiceAssistant?.systemPrompt || livekitAgent.systemPrompt || aiAgentPrompt;
-      const styledInstructions = speak ? `${agentInstructions}\n\n${speakStyleInstruction(speak.config)}` : agentInstructions;
+      // A project call keeps the voice settings but not the Voice AI assistant's name.
+      const speakStyle = speak ? speakStyleInstruction(offerForAgent ? { ...speak.config, assistantName: '' } : speak.config) : null;
+      const styledInstructions = speakStyle ? `${agentInstructions}\n\n${speakStyle}` : agentInstructions;
       // Twilio phone calls (LiveKit SIP): the caller only hears you, so no links, buttons or lists.
       const baseInstructions = roomName.includes(PHONE_ROOM_SEPARATOR)
         ? `${styledInstructions}\n\n${PHONE_CALL_INSTRUCTION}`

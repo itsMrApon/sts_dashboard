@@ -33,6 +33,7 @@ export const GET = withRouteErrors('api/sdk/v1/wizards/[slug]', async function G
   })
 
   const origin = new URL(request.url).origin
+  const audioBase = `${origin}/api/wizard/${encodeURIComponent(wizard.slug)}/audio`
   return sdkJson(
     {
       wizard: {
@@ -40,6 +41,8 @@ export const GET = withRouteErrors('api/sdk/v1/wizards/[slug]', async function G
         name: wizard.name,
         guideName: wizard.guideName,
         language: wizard.language,
+        // follow: each section speaks when the visitor scrolls to it. lead: the guide moves the page.
+        mode: wizard.settings.playMode,
         steps: wizard.steps.map((step) => ({
           id: step.id,
           heading: step.heading,
@@ -48,9 +51,10 @@ export const GET = withRouteErrors('api/sdk/v1/wizards/[slug]', async function G
           target: step.target || null,
           ctaLabel: step.ctaLabel || null,
           ctaUrl: step.ctaUrl || null,
-          audioUrl: step.audioVersion
-            ? `${origin}/api/wizard/${encodeURIComponent(wizard.slug)}/audio/${encodeURIComponent(step.id)}?v=${step.audioVersion}`
-            : null,
+          audioUrl: step.audioVersion ? `${audioBase}/${encodeURIComponent(step.id)}?v=${step.audioVersion}` : null,
+          // Said instead when the visitor scrolls back to this section after leaving it.
+          returnNarration: step.returnNarration || null,
+          returnAudioUrl: step.returnAudioVersion ? `${audioBase}/${encodeURIComponent(step.id)}?line=back&v=${step.returnAudioVersion}` : null,
         })),
       },
     },

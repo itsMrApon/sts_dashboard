@@ -6,7 +6,7 @@ import { after } from 'next/server'
 import { onAuthenticateUser } from '@/actions/auth'
 import { saveBusinessLookupTags } from '@/actions/businessSite'
 import { saveProviderKey } from '@/actions/voiceCredentials'
-import { isAssistantService, type AssistantService } from '@/lib/agents/assistantServices'
+import { WEBSITE_SERVICES, type WebsiteService } from '@/lib/agents/assistantServices'
 import { getCreatorBusiness, setOnboardingStep } from '@/lib/business/creatorBusiness'
 import { isOnboardingResumeStep, onboardingRank } from '@/lib/business/onboarding'
 import { resolveUserProviderKey } from '@/lib/credentials/providerKeys'
@@ -77,7 +77,7 @@ const GOAL_IDS = ['answer', 'leads', 'book', 'sell']
  * response, so the creator moves on to Tools right away. Progress: getFirstAgentStatus.
  */
 export async function startFirstAgent(input: {
-  services: AssistantService[]
+  services: WebsiteService[]
   tags: string[]
   goals: string[]
   tone: string
@@ -89,7 +89,7 @@ export async function startFirstAgent(input: {
   const business = await getCreatorBusiness(userId)
   if (!business) return { ok: false, error: 'Create your business first.' }
   // A creator can run several services (chat and voice and form…), each with its own agent.
-  const services = [...new Set(Array.isArray(input.services) ? input.services : [])].filter(isAssistantService)
+  const services = [...new Set(Array.isArray(input.services) ? input.services : [])].filter((id): id is WebsiteService => (WEBSITE_SERVICES as readonly string[]).includes(id))
   if (!services.length) return { ok: false, error: 'Pick at least one service' }
 
   const tags = (Array.isArray(input.tags) ? input.tags : []).filter((tag): tag is string => typeof tag === 'string').slice(0, 12)

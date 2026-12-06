@@ -8,6 +8,7 @@ import {
   isWizardShape,
   isWizardThemeId,
   resolveWizardVoice,
+  returnLineOf,
   sanitizeSteps,
   sanitizeWizardSettings,
   type PublicWizard,
@@ -123,6 +124,10 @@ export async function getPublicWizard(slug: string, viewerUserId: string | null)
     steps: steps.map((step) => ({
       ...step,
       audioVersion: language === 'en' ? clipVersion(wizard.voice, step) : null,
+      returnAudioVersion: (() => {
+        const back = language === 'en' ? returnLineOf(step) : null
+        return back ? clipVersion(wizard.voice, back) : null
+      })(),
     })),
     chatUrl: facts.chatUrl,
     isPublished: wizard.isPublished,

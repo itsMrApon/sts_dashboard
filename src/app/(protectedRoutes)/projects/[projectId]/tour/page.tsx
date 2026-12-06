@@ -2,7 +2,6 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ChevronLeft } from 'lucide-react'
 import { onAuthenticateUser } from '@/actions/auth'
-import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { ensureOfferTour, getWizardForOwner } from '@/lib/wizard/wizardRepo'
 import { isUuid } from '@/lib/uuid'
 import { WizardConfigurator } from '../../../services/wizard/_components/configurator/WizardConfigurator'
@@ -20,10 +19,7 @@ export default async function ProjectTourPage({ params }: Props) {
   if (!auth.user) notFound()
 
   const slug = await ensureOfferTour({ webinarId: projectId, userId: auth.user.id })
-  const [wizard, business] = await Promise.all([
-    slug ? getWizardForOwner(slug, auth.user.id) : null,
-    getCreatorBusiness(auth.user.id),
-  ])
+  const wizard = slug ? await getWizardForOwner(slug, auth.user.id) : null
   if (!wizard) notFound()
 
   return (
@@ -35,7 +31,7 @@ export default async function ProjectTourPage({ params }: Props) {
         <ChevronLeft className="h-4 w-4" aria-hidden />
         {wizard.product?.title ?? 'Project'}
       </Link>
-      <WizardConfigurator key={wizard.slug} initialWizard={wizard} part="full" businessName={business?.name} />
+      <WizardConfigurator key={wizard.slug} initialWizard={wizard} part="full" />
     </div>
   )
 }

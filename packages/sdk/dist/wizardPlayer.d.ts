@@ -2,14 +2,18 @@ import type { StsWizard, StsWizardStep } from './types.js';
 export type WizardPlayerEvents = {
     onStep?: (step: StsWizardStep, index: number) => void;
     onSpeakingChange?: (speaking: boolean) => void;
+    /** How much of the current line has been said, 0 to 1 (about 12 times a second), for typed captions. */
+    onProgress?: (fraction: number) => void;
+    /** `start()` only: the tour reached its last step. A followed tour keeps listening until `stop()`. */
     onEnd?: () => void;
 };
 /**
  * Plays a tour on the creator's own page, marking the active `[data-sts-step]` section with
  * `data-sts-active` (style it however you like). Two ways to run it:
  * - `start()`: the tour leads. It scrolls to each section in turn and narrates it.
- * - `follow()`: the visitor leads. Nothing scrolls; each section's step plays once, when the
- *   visitor scrolls it into the middle of the screen. A step with no target plays at the start.
+ * - `follow()`: the visitor leads. Nothing scrolls; a section speaks when the visitor scrolls it
+ *   into the middle of the screen. Scrolling back to it after moving on plays its "welcome back"
+ *   line (`returnNarration`) instead, when it has one. A step with no target plays at the start.
  * Steps whose target is missing on this page are skipped, so one tour can cover many pages.
  */
 export declare function createWizardPlayer(wizard: StsWizard, events?: WizardPlayerEvents): {

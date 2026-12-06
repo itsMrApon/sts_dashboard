@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { AlertTriangle, Check, Copy, Loader2, RefreshCw, Save } from 'lucide-react'
+import { AlertTriangle, Check, Copy, Loader2, RefreshCw, Save, X } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { normalizeOrigin } from '@/lib/embed/origin'
 import { connectionFromOrigins, isLocalOrigin } from '@/lib/embed/websiteConnectionShared'
@@ -24,7 +24,8 @@ function liveOriginOf(origins: string[]): string | null {
 /**
  * The allowed website and its site key (one for every service). The full key is shown once,
  * right after it is created or rotated. The input edits the live address; other allowed
- * addresses (localhost for testing, set by `npx @sts-ai/cli init`) are kept when it is saved.
+ * addresses (localhost for testing, set by `npx @sts-ai/cli init`) are kept when it is saved,
+ * and each can be removed on its own. The key itself never changes on a save or a removal.
  */
 export function WebsiteKeyCard({
   roomName,
@@ -37,6 +38,7 @@ export function WebsiteKeyCard({
   const router = useRouter()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [removingOrigin, setRemovingOrigin] = useState<string | null>(null)
   const [rotating, setRotating] = useState(false)
   const [config, setConfig] = useState<EmbedConfig | null>(null)
   const [domain, setDomain] = useState('')
@@ -110,6 +112,35 @@ export function WebsiteKeyCard({
     }
   }
 
+  /** Takes one extra address off the list. The live one is edited in the input, and the last one stays. */
+  const removeOrigin = async (origin: string) => {
+    const current = config?.allowedOrigins ?? []
+    const remaining = current.filter((allowedOrigin) => allowedOrigin !== origin)
+    if (remaining.length === 0 || remaining.length === current.length) return
+    setRemovingOrigin(origin)
+    try {
+      const res = await fetch('/api/embed/v1/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomName, allowedOrigins: remaining, enabled: config?.enabled !== false }),
+      })
+      const data = (await res.json()) as EmbedConfig & { error?: string }
+      if (!res.ok) {
+        toast.error(data.error || `Could not remove ${origin}`)
+        return
+      }
+      setConfig(data)
+      setDomain(liveOriginOf(data.allowedOrigins) ?? '')
+      toast.success(`Removed ${origin}`)
+      if (data.allowedOrigins.length) onConnected?.(data.allowedOrigins)
+      router.refresh()
+    } catch {
+      toast.error(`Couldn't remove ${origin}`)
+    } finally {
+      setRemovingOrigin(null)
+    }
+  }
+
   const rotateKey = async () => {
     setRotating(true)
     try {
@@ -169,7 +200,34 @@ export function WebsiteKeyCard({
           </Button>
         </div>
         {alsoAllowed.length ? (
-          <p className="text-xs text-muted-foreground">Also allowed (kept when you save): {alsoAllowed.join(', ')}</p>
+          <div className="space-y-1.5">
+            <p className="text-xs text-muted-foreground">Also allowed (kept when you save):</p>
+            <ul className="flex flex-wrap gap-1.5">
+              {alsoAllowed.map((origin) => {
+                const removing = removingOrigin === origin
+                return (
+                  <li
+                    key={origin}
+                    className="flex items-center gap-1 rounded-md border border-border bg-muted/40 py-0.5 pl-2 pr-0.5 font-mono text-xs text-muted-foreground"
+                  >
+                    <span className="break-all">{origin}</span>
+                    {allowed.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => void removeOrigin(origin)}
+                        disabled={removingOrigin !== null || saving}
+                        aria-label={`Remove ${origin}`}
+                        title={`Remove ${origin}`}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        {removing ? <Loader2 className="h-3 w-3 animate-spin" /> : <X className="h-3 w-3" />}
+                      </button>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
         ) : null}
         {localOnly ? (
           <p className="flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400">

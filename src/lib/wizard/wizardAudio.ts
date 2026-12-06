@@ -4,7 +4,7 @@ import { resolveUserProviderKey } from '@/lib/credentials/providerKeys'
 import { prismaClient } from '@/lib/prismaClient'
 import { recordProviderUsageLater } from '@/lib/usage/providerUsage'
 import { synthesizeWithCartesia } from '@/lib/voices/cartesiaSpeech'
-import { resolveWizardVoice, spokenText, type VoiceWizardStep } from '@/lib/wizard/types'
+import { resolveWizardVoice, returnLineOf, spokenText, type VoiceWizardStep } from '@/lib/wizard/types'
 
 /** The voice resolves first, so clips made with a retired Deepgram voice are re-made on Cartesia. */
 export function clipHash(voice: string, step: Pick<VoiceWizardStep, 'narration' | 'heading' | 'body'>): string {
@@ -14,6 +14,14 @@ export function clipHash(voice: string, step: Pick<VoiceWizardStep, 'narration' 
 /** Short version string for cache-busting public audio URLs. */
 export function clipVersion(voice: string, step: VoiceWizardStep): string {
   return clipHash(voice, step).slice(0, 16)
+}
+
+/** Every line a step speaks: its own, then its "welcome back" line when it has one. */
+export function spokenLines(steps: VoiceWizardStep[]): VoiceWizardStep[] {
+  return steps.flatMap((step) => {
+    const back = returnLineOf(step)
+    return back ? [step, back] : [step]
+  })
 }
 
 export class TtsUnavailableError extends Error {}
@@ -70,7 +78,7 @@ export async function getOrCreateClip(input: {
 
 /** Removes clips no longer referenced by the current steps/voice. */
 export async function pruneStaleClips(wizardId: string, voice: string, steps: VoiceWizardStep[]) {
-  const keep = steps.map((step) => clipHash(voice, step))
+  const keep = spokenLines(steps).map((step) => clipHash(voice, step))
   await prismaClient.voiceWizardClip.deleteMany({
     where: { wizardId, textHash: { notIn: keep } },
   })
@@ -84,17 +92,28 @@ export async function pregenerateClips(
   steps: VoiceWizardStep[],
 ) {
   const cartesiaApiKey = await resolveUserProviderKey(ownerUserId, 'cartesia')
-  if (!cartesiaApiKey) return { failed: steps.length, missingKey: true }
+  const lines = spokenLines(steps)
+  if (!cartesiaApiKey) return { failed: lines.length, missingKey: true }
 
   let failed = 0
-  const queue = [...steps]
-  const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
+  const queue = [...lines]
+  // Cartesia's smaller plans allow 2 requests at a time; a "too many" answer waits and tries again.
+  const workers = Array.from({ length: Math.min(2, queue.length) }, async () => {
     for (let step = queue.shift(); step; step = queue.shift()) {
-      try {
-        await getOrCreateClip({ wizardId, voice, step, ownerUserId, cartesiaApiKey })
-      } catch (error) {
-        failed += 1
-        console.warn('[wizard] clip generation failed', step.id, error)
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await getOrCreateClip({ wizardId, voice, step, ownerUserId, cartesiaApiKey })
+          break
+        } catch (error) {
+          const busy = error instanceof Error && error.message.includes('(429)')
+          if (busy && attempt < 3) {
+            await new Promise((resolve) => setTimeout(resolve, 1_000 * (attempt + 1)))
+            continue
+          }
+          failed += 1
+          console.warn('[wizard] clip generation failed', step.id, error)
+          break
+        }
       }
     }
   })

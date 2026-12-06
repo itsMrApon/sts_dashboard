@@ -2,6 +2,8 @@ const ACTIVE_ATTR = 'data-sts-active';
 const GAP_BETWEEN_STEPS_MS = 600;
 /** Follow mode: a section counts as reached once it sits in the middle of the screen this long. */
 const DWELL_MS = 600;
+/** Follow mode: a section's "welcome back" line waits this long after it last spoke. */
+const RETURN_COOLDOWN_MS = 12000;
 function readingTimeMs(text) {
     const words = text.trim().split(/\s+/).filter(Boolean).length;
     return Math.min(14000, Math.max(2500, words * 380));
@@ -15,8 +17,9 @@ function findTarget(step) {
  * Plays a tour on the creator's own page, marking the active `[data-sts-step]` section with
  * `data-sts-active` (style it however you like). Two ways to run it:
  * - `start()`: the tour leads. It scrolls to each section in turn and narrates it.
- * - `follow()`: the visitor leads. Nothing scrolls; each section's step plays once, when the
- *   visitor scrolls it into the middle of the screen. A step with no target plays at the start.
+ * - `follow()`: the visitor leads. Nothing scrolls; a section speaks when the visitor scrolls it
+ *   into the middle of the screen. Scrolling back to it after moving on plays its "welcome back"
+ *   line (`returnNarration`) instead, when it has one. A step with no target plays at the start.
  * Steps whose target is missing on this page are skipped, so one tour can cover many pages.
  */
 export function createWizardPlayer(wizard, events = {}) {
@@ -27,6 +30,14 @@ export function createWizardPlayer(wizard, events = {}) {
     let observer = null;
     let dwellTimer = null;
     const played = new Set();
+    /** Follow mode: sections the visitor scrolled away from after they spoke, and when each last spoke. */
+    const departed = new Set();
+    const lastSaid = new Map();
+    /** Follow mode: a line is being spoken; the section in the middle of the screen right now. */
+    let talking = false;
+    let following = false;
+    let middle = null;
+    let byTarget = new Map();
     let playable = wizard.steps.filter((step) => !step.target || findTarget(step));
     function clearActive() {
         document.querySelectorAll(`[${ACTIVE_ATTR}]`).forEach((el) => el.removeAttribute(ACTIVE_ATTR));
@@ -66,6 +77,23 @@ export function createWizardPlayer(wizard, events = {}) {
             speechSynthesis.speak(utterance);
         });
     }
+    let clipPlaying = false;
+    /** Reports how far into the line we are: the clip's own clock, else an estimate from its length. */
+    function trackProgress(text) {
+        if (!events.onProgress)
+            return () => undefined;
+        const startedAt = Date.now();
+        const estimate = readingTimeMs(text);
+        events.onProgress(0);
+        const timer = setInterval(() => {
+            const fromClip = clipPlaying && audio && audio.duration && Number.isFinite(audio.duration) ? audio.currentTime / audio.duration : null;
+            events.onProgress?.(Math.min(1, fromClip ?? (Date.now() - startedAt) / estimate));
+        }, 80);
+        return () => {
+            clearInterval(timer);
+            events.onProgress?.(1);
+        };
+    }
     function speakWithClip(url) {
         return new Promise((resolve) => {
             if (!audio)
@@ -81,11 +109,23 @@ export function createWizardPlayer(wizard, events = {}) {
         });
     }
     async function narrate(step) {
-        if (muted)
-            return wait(readingTimeMs(step.narration));
-        if (step.audioUrl && (await speakWithClip(step.audioUrl)))
-            return;
-        return speakWithBrowser(step.narration);
+        const done = trackProgress(step.narration);
+        try {
+            if (muted)
+                return await wait(readingTimeMs(step.narration));
+            if (step.audioUrl) {
+                clipPlaying = true;
+                const ok = await speakWithClip(step.audioUrl);
+                clipPlaying = false;
+                if (ok)
+                    return;
+            }
+            return await speakWithBrowser(step.narration);
+        }
+        finally {
+            clipPlaying = false;
+            done();
+        }
     }
     async function playFrom(index) {
         const id = ++runId;
@@ -121,12 +161,14 @@ export function createWizardPlayer(wizard, events = {}) {
     }
     function silence() {
         runId += 1;
+        talking = false;
         cancelCurrent?.();
         audio?.pause();
         if (typeof speechSynthesis !== 'undefined')
             speechSynthesis.cancel();
     }
     function stopFollowing() {
+        following = false;
         observer?.disconnect();
         observer = null;
         if (dwellTimer)
@@ -134,50 +176,83 @@ export function createWizardPlayer(wizard, events = {}) {
         dwellTimer = null;
     }
     /**
-     * Plays one step, cutting off whichever step was still talking. Follow mode plays each step
-     * once; `again` plays it even if it already spoke (a step triggered by your own event).
+     * What a section says now: its line the first time; after the visitor left it and came back, its
+     * "welcome back" line (said differently, like a person noticing); otherwise nothing.
      */
-    async function playOnce(step, again = false) {
-        if (played.has(step.id) && !again)
-            return;
+    function lineFor(step) {
+        if (!played.has(step.id))
+            return step;
+        if (!step.target || !departed.has(step.id) || !step.returnNarration)
+            return null;
+        if (Date.now() - (lastSaid.get(step.id) ?? 0) < RETURN_COOLDOWN_MS)
+            return null;
+        return { ...step, narration: step.returnNarration, audioUrl: step.returnAudioUrl ?? null };
+    }
+    /** Says `line` for `step`, cutting off whichever line was still talking. */
+    async function say(step, line) {
         played.add(step.id);
+        departed.delete(step.id);
+        lastSaid.set(step.id, Date.now());
         silence();
         const id = runId;
+        talking = true;
         clearActive();
         findTarget(step)?.setAttribute(ACTIVE_ATTR, 'true');
-        events.onStep?.(step, playable.indexOf(step));
+        events.onStep?.(line, playable.findIndex((item) => item.id === step.id));
         events.onSpeakingChange?.(true);
-        await narrate(step);
+        await narrate(line);
         if (id !== runId)
             return;
+        talking = false;
         events.onSpeakingChange?.(false);
-        if (playable.every((item) => played.has(item.id)))
-            events.onEnd?.();
+        if (!following)
+            return;
+        // While that line played the visitor may have moved on: speak the section they are at now,
+        // never one they already scrolled past.
+        const here = middle ? byTarget.get(middle) : undefined;
+        if (!here || !lineFor(here))
+            return;
+        await wait(GAP_BETWEEN_STEPS_MS);
+        const next = id === runId && !talking && middle === here.target ? lineFor(here) : null;
+        if (next)
+            void say(here, next);
+    }
+    /** Follow mode: a reached section never cuts off the line being spoken (the greeting included). */
+    function reached(step) {
+        if (talking)
+            return; // picked up when the current line ends, if the visitor is still there
+        const line = lineFor(step);
+        if (line)
+            void say(step, line);
     }
     function follow() {
         stopFollowing();
+        following = true;
         playable = wizard.steps.filter((step) => !step.target || findTarget(step));
-        const byTarget = new Map(playable.filter((step) => step.target).map((step) => [step.target, step]));
+        byTarget = new Map(playable.filter((step) => step.target).map((step) => [step.target, step]));
+        middle = null;
         const opener = playable.find((step) => !step.target);
-        if (opener)
-            void playOnce(opener);
+        if (opener && !played.has(opener.id))
+            void say(opener, opener);
         if (typeof IntersectionObserver === 'undefined')
             return;
-        let current = null;
         observer = new IntersectionObserver((entries) => {
             const visible = entries.filter((entry) => entry.isIntersecting);
             if (visible.length === 0)
                 return;
             const target = visible[visible.length - 1].target.getAttribute('data-sts-step');
-            if (!target || target === current)
+            if (!target || target === middle)
                 return;
-            current = target;
+            const left = middle ? byTarget.get(middle) : undefined;
+            if (left)
+                departed.add(left.id);
+            middle = target;
             if (dwellTimer)
                 clearTimeout(dwellTimer);
             dwellTimer = setTimeout(() => {
-                const step = current ? byTarget.get(current) : undefined;
+                const step = middle ? byTarget.get(middle) : undefined;
                 if (step)
-                    void playOnce(step);
+                    reached(step);
             }, DWELL_MS);
         }, 
         // Only the middle fifth of the screen counts, so a section is "reached", not just peeking in.
@@ -216,7 +291,7 @@ export function createWizardPlayer(wizard, events = {}) {
             const found = wizard.steps.find((item) => item.id === step || item.target === step);
             if (!found)
                 return false;
-            void playOnce(found, true);
+            void say(found, found);
             return true;
         },
         /** Call from any click to allow sound for steps you play later with `play()`. */
@@ -226,6 +301,8 @@ export function createWizardPlayer(wizard, events = {}) {
         /** Lets every step play again, for example when the visitor restarts the tour. */
         reset() {
             played.clear();
+            departed.clear();
+            lastSaid.clear();
         },
         stop() {
             stopFollowing();

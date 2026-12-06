@@ -8,9 +8,10 @@ import {
   ASSISTANT_SERVICE_META,
   LOOK_KEYS,
   canRunService,
-  isAssistantService,
+  isSlotService,
   splitServiceConfig,
   type AssistantService,
+  type SlotService,
 } from '@/lib/agents/assistantServices'
 import { isAgentLanguage } from '@/lib/agents/engineOptions'
 import { getEngineForUser } from '@/lib/agents/engineSettings'
@@ -43,7 +44,8 @@ export function generateAssistantRoomName(name: string): string {
 
 /** Behaviour part of a service config, cleaned by the same sanitizer the service uses. */
 export function cleanAssistantBehaviour(service: AssistantService, raw: unknown): Prisma.InputJsonObject {
-  if (service === 'tour') return {}
+  // Tour, channels and projects keep their behaviour in the prompt (and the tour's steps).
+  if (service !== 'chat' && service !== 'voice' && service !== 'form') return {}
   const sanitized =
     service === 'chat' ? sanitizeChatConfig(raw) : service === 'voice' ? sanitizeSpeakConfig(raw) : sanitizeFormConfig(raw)
   return splitServiceConfig(sanitized, LOOK_KEYS[service]).behaviour as Prisma.InputJsonObject
@@ -62,10 +64,10 @@ export function revalidateAssistants() {
  */
 export async function linkAssistantForOwner(
   owner: AssistantOwner,
-  service: AssistantService,
+  service: SlotService,
   agentId: string | null,
 ): Promise<AssistantWriteResult> {
-  if (!isAssistantService(service)) return { ok: false, error: 'Unknown service' }
+  if (!isSlotService(service)) return { ok: false, error: 'Unknown service' }
   const kind = SERVICE_KIND[service]
 
   if (agentId) {
@@ -76,13 +78,16 @@ export async function linkAssistantForOwner(
       select: { service: true, serviceSettings: true },
     })
     if (!agent || !canRunService(agent.service, service)) {
+      const madeFor = agent?.service ? ASSISTANT_SERVICE_META[agent.service as AssistantService]?.label : null
       return {
         ok: false,
-        error: `This assistant is made for ${ASSISTANT_SERVICE_META[(agent?.service ?? service) as AssistantService]?.label ?? 'another service'}.`,
+        error: madeFor
+          ? `This assistant is made for ${madeFor}. Each assistant runs one service.`
+          : `Make a ${ASSISTANT_SERVICE_META[service].label} assistant for this: each assistant runs one service.`,
       }
     }
     const settings = record(agent.serviceSettings)
-    if (service !== 'tour' && !settings[service]) {
+    if ((service === 'chat' || service === 'voice' || service === 'form') && !settings[service]) {
       const current = await getBusinessServices(owner.workspaceId)
       const live = service === 'chat' ? current.chat.config : service === 'voice' ? current.speak.config : current.form.config
       await prismaClient.liveKitAgent.update({
@@ -116,7 +121,7 @@ export async function saveAssistantBehaviourForOwner(
   service: AssistantService,
   settings: unknown,
 ): Promise<AssistantWriteResult<{ settings: Record<string, unknown> }>> {
-  if (!isAssistantService(service) || service === 'tour') return { ok: false, error: 'Unknown service' }
+  if (service !== 'chat' && service !== 'voice' && service !== 'form') return { ok: false, error: 'Unknown service' }
   const access = await ensureAgentEditAccess(agentId, userId)
   if (!access.ok) return { ok: false, error: 'Assistant not found' }
   const agent = await prismaClient.liveKitAgent.findUnique({
@@ -150,14 +155,15 @@ export async function createAssistantForOwner(
   owner: AssistantOwner,
   input: NewAssistantInput,
 ): Promise<AssistantWriteResult<{ id: string; linked: boolean }>> {
-  if (!isAssistantService(input.service)) return { ok: false, error: 'Pick a service for the assistant' }
+  // Project assistants are made with their project (ensureProjectAssistant), never by hand.
+  if (!isSlotService(input.service)) return { ok: false, error: 'Pick a service for the assistant' }
+  const service = input.service
   const name = (input.name ?? '').trim().slice(0, ASSISTANT_LIMITS.name)
   if (!name) return { ok: false, error: 'Give the assistant a name' }
   const systemPrompt = (input.systemPrompt ?? '').slice(0, ASSISTANT_LIMITS.prompt) || aiAgentPrompt
   const firstMessage = (input.firstMessage ?? '').slice(0, ASSISTANT_LIMITS.firstMessage)
   const language = isAgentLanguage(input.language) ? input.language : 'en'
-  const behaviour =
-    input.behaviour === undefined || input.service === 'tour' ? {} : cleanAssistantBehaviour(input.service, input.behaviour)
+  const behaviour = input.behaviour === undefined ? {} : cleanAssistantBehaviour(service, input.behaviour)
 
   // The engine is account-wide; only its legacy per-agent columns are copied (the rest of the
   // engine settings aren't columns on an assistant).
@@ -187,9 +193,9 @@ export async function createAssistantForOwner(
   }
   let linked = false
   if (input.link) {
-    const free = input.link === true ? true : !(await serviceHasAssistant(owner.workspaceId, input.service))
+    const free = input.link === true ? true : !(await serviceHasAssistant(owner.workspaceId, service))
     if (free) {
-      const result = await linkAssistantForOwner(owner, input.service, created.id)
+      const result = await linkAssistantForOwner(owner, service, created.id)
       if (!result.ok) return result
       linked = true
     }
@@ -198,9 +204,9 @@ export async function createAssistantForOwner(
   return { ok: true, id: created.id, linked }
 }
 
-async function serviceHasAssistant(workspaceId: string, service: AssistantService): Promise<boolean> {
+async function serviceHasAssistant(workspaceId: string, service: SlotService): Promise<boolean> {
   const current = await getBusinessServices(workspaceId)
-  const slot = service === 'chat' ? current.chat : service === 'voice' ? current.speak : service === 'form' ? current.form : current.tour
+  const slot = service === 'voice' ? current.speak : current[service]
   return Boolean(slot.agent)
 }
 

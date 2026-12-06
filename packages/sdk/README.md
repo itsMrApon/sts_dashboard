@@ -87,7 +87,7 @@ export function ChatBubble() {
 | `useStsChat()` | `available, greeting, suggestions, documentRequests, messages, send(text), attach(file, documentId?), reset(), status, error` |
 | `useStsSpeak()` | `state ('idle' \| 'connecting' \| 'live' \| 'ended' \| 'error'), start(), stop(), isAgentSpeaking, muted, setMuted(bool), captions, agentLevel, error` |
 | `useStsForm()` | `form, values, setValue(id, v), consent, setConsent, submit(), status, message, fieldError` |
-| `useStsWizard()` | `ready, start(), follow(), play(step), unlock(), savedSound(), rememberSound('on' \| 'off'), stop(), playing, speaking, step, stepIndex, caption, muted, setMuted` |
+| `useStsWizard()` | `ready, start(), follow(), play(step), unlock(), savedSound(), rememberSound('on' \| 'off'), stop(), playing, speaking, step, stepIndex, caption, progress, muted, setMuted` |
 
 ### Chat: the attach button
 
@@ -110,26 +110,42 @@ about ten times a second: use it to animate an orb or bars.
 
 ### Tour that follows the visitor's scroll
 
-Each page of your website has its own tour (set in Support → Tour: Home, `/pricing`, or a pattern
-like `/blog/*` for pages that share a layout). `useStsWizard()` plays the one for the page the
-visitor is on, and is `null` on a page with none. In Next.js pass the path so it follows
-client-side navigation: `useStsWizard(undefined, usePathname())`. It also tells your dashboard
-which `data-sts-step` spots the page has, so steps can pick them by name.
+Wrap each section of a page in `data-sts-step="name"`. Your Tour assistant (AI Agents) reads
+those sections and writes a greeting plus one line per section; each page of your website has its
+own lines. `useStsWizard()` plays the page the visitor is on, and is `null` on a page with none.
+In Next.js pass the path so it follows client-side navigation:
+`useStsWizard(undefined, usePathname())`. It also tells your dashboard which `data-sts-step` spots
+the page has, and a new page with spots gets drafted for you.
 
-`start()` lets the tour lead: it scrolls to each section and narrates it. `follow()` lets the
-visitor lead: nothing scrolls, and each `[data-sts-step]` section speaks once when it reaches the
-middle of the screen. Browsers need one click before sound, so call `follow()` from your
-"Sound on" button the first time, and save the answer with `rememberSound()`:
+`follow()` lets the visitor lead: nothing scrolls, the greeting plays first, and each section
+speaks when it reaches the middle of the screen. Scroll back to a section after moving on and the
+guide says its "welcome back" line instead (written by your Tour assistant, said differently);
+a section with none stays quiet. If the visitor moves on while the guide is talking, the next line
+is for the section they are at when it finishes, never one they already passed. A followed tour
+keeps listening until `stop()`. `start()` lets the tour lead: it scrolls to each section and
+narrates it. `tour.wizard.mode` says which one you picked in sts-ai (`'follow'` or `'lead'`).
+Browsers need one click before sound, so start it from a button:
 
 ```tsx
-const tour = useStsWizard()
-useEffect(() => {
-  if (tour.ready && tour.savedSound() === 'off') { tour.setMuted(true); tour.follow() }
-}, [tour.ready])
-<button onClick={() => { tour.rememberSound('on'); tour.follow() }}>Sound on</button>
+const tour = useStsWizard(undefined, usePathname())
+const begin = () => {
+  tour.rememberSound('on')
+  if (tour.wizard?.mode === 'lead') tour.start()
+  else tour.follow()
+}
+{tour.wizard ? <button onClick={tour.playing ? tour.stop : begin}>{tour.playing ? 'Stop tour' : 'Tour'}</button> : null}
 ```
 
 On a site that changes pages without reloading, call `follow()` again after each page change.
+
+`caption` is the line being said and `progress` (0 to 1) how much of it has been said, so you can
+type it out with the voice:
+
+```tsx
+const words = tour.caption.split(' ')
+const said = tour.speaking ? Math.ceil(tour.progress * words.length) : words.length
+<p>{words.map((word, i) => <span key={i} style={{ color: i < said ? '#111' : '#bbb' }}>{word} </span>)}</p>
+```
 | `useStsBusiness()` | `business { name, description, profile }` |
 | `useStsAnswers()` | `answers [{ question, answer }], ready, error`: the business's own answers, for an FAQ block |
 | `useStsReviews()` | `reviews [{ name, rating, text, date }], ready, error`: reviews the business chose to show |

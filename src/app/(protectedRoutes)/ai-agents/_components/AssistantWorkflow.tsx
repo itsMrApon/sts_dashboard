@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import type { AssistantSummary } from '@/actions/assistants'
 import type { WorkflowApp, WorkflowGraph, WorkflowNode } from '@/components/ui/interactive-workflow-blueprint'
 import type WorkflowBlueprintComponent from '@/components/ui/interactive-workflow-blueprint'
-import { ASSISTANT_SERVICES, ASSISTANT_SERVICE_META, type AssistantService } from '@/lib/agents/assistantServices'
+import { ASSISTANT_SERVICE_META, SLOT_SERVICES, type AssistantService } from '@/lib/agents/assistantServices'
 import { estimateTokens } from '@/lib/agents/promptLint'
 
 // React Flow is ~100 kB: load it on the client only, after the page shell.
@@ -27,8 +27,12 @@ type Props = {
   emailReady: boolean
   /** Shown in place of the title text (the page passes its rename control). */
   titleSlot?: ReactNode
-  /** Header buttons beside "+ Add agent" (the page passes "+ Add assistant"). */
+  /** Header buttons beside "+ Add agent". */
   headerActions?: ReactNode
+  /** The header's primary button, far right (the page passes "+ Add assistant"). */
+  primaryAction?: BlueprintProps['primaryAction']
+  /** Phones: the "+" mark becomes this button (back to the assistants list). */
+  markAction?: BlueprintProps['markAction']
   onConfigure: (configKey: string) => void
   stackTop: ReactNode
   stackMarks: BlueprintProps['stackMarks']
@@ -42,9 +46,9 @@ const STACK_KEY = 'sts-ai:workflow-stack'
 const COL = 215
 const ROW = 84
 
-/** Every service this assistant can run (classic assistants: all of them). */
+/** The one job this assistant does. The business room (no service) shows who runs each slot. */
 export function servicesFor(assistant: AssistantSummary): AssistantService[] {
-  return assistant.service ? [assistant.service] : [...ASSISTANT_SERVICES]
+  return assistant.service ? [assistant.service] : [...SLOT_SERVICES]
 }
 
 function capitalise(text: string) {
@@ -60,7 +64,13 @@ function capitalise(text: string) {
  */
 function graphFor(assistant: AssistantSummary, assistants: AssistantSummary[], businessName: string, engine: EngineSummary, emailReady: boolean): WorkflowGraph {
   const services = servicesFor(assistant)
-  const runnerOf = (service: AssistantService) => assistants.find((item) => item.inUse.includes(service)) ?? null
+  // Every project has its own assistant, so a project row is only ever run by this one.
+  const runnerOf = (service: AssistantService) =>
+    service === 'project'
+      ? assistant.inUse.includes('project')
+        ? assistant
+        : null
+      : (assistants.find((item) => item.inUse.includes(service)) ?? null)
   const status = (on: boolean) => (on ? 'live' : 'off') as 'live' | 'off'
   const nodes: WorkflowNode[] = []
   const edges: WorkflowGraph['edges'] = []
@@ -83,7 +93,7 @@ function graphFor(assistant: AssistantSummary, assistants: AssistantSummary[], b
       id: `trigger-${service}`,
       type: 'blueprint',
       position: { x: 0, y },
-      data: { label: meta.label, detail: meta.description, kind: 'trigger', tool: on ? 'Live' : 'Off', status: status(on), configKey: `behaviour:${service}` },
+      data: { label: service === 'project' && assistant.project ? assistant.project.title : meta.label, detail: meta.description, kind: 'trigger', tool: on ? 'Live' : 'Off', status: status(on), configKey: `behaviour:${service}` },
     })
     if (service === 'voice') {
       nodes.push({
@@ -154,7 +164,7 @@ function graphFor(assistant: AssistantSummary, assistants: AssistantSummary[], b
     })
     link('agent-voice', 'tts', on('voice'))
   }
-  const replyRows = (['chat', 'tour'] as const).filter(has)
+  const replyRows = (['chat', 'tour', 'whatsapp', 'email', 'project'] as const).filter(has)
   if (replyRows.length) {
     const replyOn = replyRows.some(on)
     nodes.push({
@@ -162,7 +172,7 @@ function graphFor(assistant: AssistantSummary, assistants: AssistantSummary[], b
       type: 'blueprint',
       // On the first reply row: between rows it would sit on Voice reply / Save lead.
       position: { x: COL * 3, y: rowY(replyRows[0]) },
-      data: { label: 'Reply', detail: 'The answer streams back to the visitor.', kind: 'delivery', tool: replyRows.map((service) => ASSISTANT_SERVICE_META[service].label).join(' · '), status: status(replyOn) },
+      data: { label: 'Reply', detail: has('email') && replyRows.length === 1 ? 'A drafted reply waits in Messages for you to send.' : 'The answer goes back to the person.', kind: 'delivery', tool: replyRows.map((service) => ASSISTANT_SERVICE_META[service].label).join(' · '), status: status(replyOn) },
     })
     for (const service of replyRows) link(`agent-${service}`, 'reply', on(service))
   }
@@ -258,7 +268,7 @@ function writeJson(key: string, value: unknown) {
  * The assistant's map: the full stack as a canvas, with the config stack (prompt, behaviour) in its
  * side panel and the editor drawer over the canvas. Canvas edits are a draft kept in this browser.
  */
-export function AssistantWorkflow({ assistant, assistants, businessName, engine, emailReady, titleSlot, headerActions, onConfigure, stackTop, stackMarks, overlay }: Props) {
+export function AssistantWorkflow({ assistant, assistants, businessName, engine, emailReady, titleSlot, headerActions, primaryAction, markAction, onConfigure, stackTop, stackMarks, overlay }: Props) {
   const starting = useMemo(
     () => graphFor(assistant, assistants, businessName, engine, emailReady),
     [assistant, assistants, businessName, engine, emailReady],
@@ -282,6 +292,8 @@ export function AssistantWorkflow({ assistant, assistants, businessName, engine,
       title={`How ${assistant.name} works`}
       titleSlot={titleSlot}
       headerActions={headerActions}
+      primaryAction={primaryAction}
+      markAction={markAction}
       eyebrow="Full stack · draft canvas"
       initialGraph={loaded.graph}
       apps={APPS}

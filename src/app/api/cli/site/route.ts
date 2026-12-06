@@ -3,6 +3,7 @@ import { readJsonObject, withRouteErrors } from '@/lib/http/routeErrors'
 import { checkRateLimit } from '@/lib/embed/rateLimit'
 import { verifyCliToken } from '@/lib/cli/cliAuth'
 import { cliSiteStatus, setupCliSite } from '@/lib/cli/cliSite'
+import { claimedElsewhereMessage } from '@/lib/embed/originClaims'
 
 async function session(request: NextRequest) {
   const header = request.headers.get('authorization') || ''
@@ -34,6 +35,10 @@ export const POST = withRouteErrors('api/cli/site', async function POST(request:
   const origins = Array.isArray(body?.origins) ? body.origins.filter((o): o is string => typeof o === 'string') : []
   const result = await setupCliSite(auth.userId, { origins, replace: body?.replace === true })
   if (result.ok) return NextResponse.json(result, { headers: NO_STORE })
+  // 403, not 409: published CLIs read every 409 as "a key exists" and offer to replace it.
+  if (result.code === 'ORIGIN_CLAIMED') {
+    return NextResponse.json({ code: result.code, error: claimedElsewhereMessage(result.claimed) }, { status: 403 })
+  }
   if (result.code === 'KEY_EXISTS') {
     return NextResponse.json({ code: result.code, allowedOrigins: result.allowedOrigins, error: 'A website key is already in use.' }, { status: 409 })
   }

@@ -16,6 +16,8 @@ type Props = {
   onOpen: (assistant: AssistantSummary) => void
   onCreate: () => void
   onDelete: (assistant: AssistantSummary) => void
+  /** Phones: back to the open assistant's canvas (unset when none is open). */
+  onShowDetail?: () => void
 }
 
 function serviceLabel(assistant: AssistantSummary): string {
@@ -23,6 +25,7 @@ function serviceLabel(assistant: AssistantSummary): string {
 }
 
 function statusLine(assistant: AssistantSummary): string {
+  if (assistant.service === 'project') return `${serviceLabel(assistant)} · ${assistant.project?.title ?? 'project deleted'}`
   if (assistant.inUse.length === 0) return `${serviceLabel(assistant)} · off`
   return `${serviceLabel(assistant)} · runs ${assistant.inUse.map((service) => ASSISTANT_SERVICE_META[service].label).join(', ')}`
 }
@@ -62,7 +65,7 @@ function writeCookie(collapsed: boolean) {
  * strip of letter tiles. The state is remembered in a cookie; `[` toggles it from anywhere on the
  * page outside a text field.
  */
-export function AssistantRail({ assistants, activeId, initialCollapsed, onOpen, onCreate, onDelete }: Props) {
+export function AssistantRail({ assistants, activeId, initialCollapsed, onOpen, onCreate, onDelete, onShowDetail }: Props) {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [query, setQuery] = useState('')
 
@@ -122,6 +125,18 @@ export function AssistantRail({ assistants, activeId, initialCollapsed, onOpen, 
               Collapse <kbd className="ml-1 rounded bg-background/20 px-1 font-mono">[</kbd>
             </TooltipContent>
           </Tooltip>
+          {/* Phones: the list and the canvas take turns; this flips back to the open assistant. */}
+          {onShowDetail ? (
+            <button
+              type="button"
+              onClick={onShowDetail}
+              aria-label="Show open assistant"
+              title="Show open assistant"
+              className="grid h-9 w-9 shrink-0 place-items-center bg-[oklch(0.68_0.19_293)] text-white transition-[filter] hover:brightness-110 md:hidden"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          ) : null}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -183,21 +198,19 @@ export function AssistantRail({ assistants, activeId, initialCollapsed, onOpen, 
             {shown.length === 0 ? (
               <li className="border-b border-border px-3.5 py-5 text-center text-xs text-muted-foreground">
                 {query ? 'No assistant matches.' : 'No assistants yet.'}
+                {/* "+ Add assistant" lives in the canvas header; with no assistant there is no canvas. */}
+                {assistants.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={onCreate}
+                    className="mx-auto mt-3 flex items-center gap-1.5 bg-[oklch(0.68_0.19_293)] px-3 py-2 text-xs font-medium text-white transition-[filter] hover:brightness-110"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden />
+                    Add assistant
+                  </button>
+                ) : null}
               </li>
             ) : null}
-            {/* Phones only: md+ has "+ Add assistant" in the canvas header. */}
-            <li className="md:hidden">
-              <button
-                type="button"
-                onClick={onCreate}
-                className="flex w-full items-center gap-2.5 border-b border-border px-3.5 py-3 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <span className="grid h-[26px] w-[26px] place-items-center border border-dashed border-border" aria-hidden>
-                  <Plus className="h-3.5 w-3.5" />
-                </span>
-                New assistant
-              </button>
-            </li>
           </ul>
         </div>
       </div>

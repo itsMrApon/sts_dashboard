@@ -1,8 +1,10 @@
+import { after } from 'next/server'
 import { EMBED_RATE_LIMITS } from '@/lib/embed/rateLimit'
 import { guardSdkRequest, sdkJson, sdkOptions, SDK_ROUTE_ERROR_CORS } from '@/lib/sdk/sdkGuard'
 import { withRouteErrors } from '@/lib/http/routeErrors'
 import { prismaClient } from '@/lib/prismaClient'
 import { isPagePattern, normalizePagePath } from '@/lib/wizard/tourPages'
+import { draftReportedPage } from '@/lib/wizard/buildTourPage'
 
 export const OPTIONS = withRouteErrors('api/sdk/v1/pages', async function OPTIONS(request: Request) {
   return sdkOptions(request)
@@ -12,8 +14,9 @@ const SECTION = /^[\w-]{1,60}$/u
 const SECTIONS_MAX = 50
 
 /**
- * A page of your website and its tour spots (`data-sts-step` names), as the SDK saw it. Support →
- * Tour lists these pages and offers the spots by name. One row per page, refreshed on each report.
+ * A page of your website and its tour spots (`data-sts-step` names), as the SDK saw it. One row per
+ * page, refreshed on each report. A new page with spots gets its tour drafted once by the Tour
+ * assistant, from the page as sts-ai reads it (the names sent here are only the hint).
  */
 export const POST = withRouteErrors('api/sdk/v1/pages', async function POST(request: Request) {
   const guard = await guardSdkRequest(request, { scope: 'read', perIp: EMBED_RATE_LIMITS.read })
@@ -31,5 +34,9 @@ export const POST = withRouteErrors('api/sdk/v1/pages', async function POST(requ
     create: { workspaceId: guard.business.workspaceId, path, sections },
     update: { sections, seenAt: new Date() },
   })
+  if (sections.length) {
+    const business = guard.business
+    after(() => draftReportedPage(business, path))
+  }
   return sdkJson({ ok: true }, guard.corsHeaders)
 }, SDK_ROUTE_ERROR_CORS)

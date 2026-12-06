@@ -26,6 +26,11 @@ const ROLE: Record<AssistantService, string> = {
   voice: 'You talk with callers in real time. Keep each turn short and easy to follow by ear.',
   form: 'You run the lead form on the website: ask one question at a time and keep it friendly.',
   tour: 'You guide visitors through a tour of the website, one step at a time.',
+  whatsapp:
+    'You answer people who message the business on WhatsApp. Write plain text (no markdown, no headings), short paragraphs, links as plain URLs, and end with one clear next step.',
+  email:
+    'You answer emails sent to the business. Write plain text (no markdown): a short greeting line, a few short paragraphs, links as plain URLs. No subject line and no placeholder signature.',
+  project: 'You answer questions about one project of the business and help people order it.',
 }
 
 const TONE_LINE: Record<string, string> = {

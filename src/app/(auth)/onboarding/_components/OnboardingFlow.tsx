@@ -5,7 +5,7 @@ import { useTheme } from 'next-themes'
 import { ArrowRight, ArrowUpRight, CalendarDays, Check, Globe, Loader2, MapPin, Video, Volume2, VolumeX, X, type LucideIcon } from 'lucide-react'
 import { createMyBusiness } from '@/actions/business'
 import { advanceOnboarding, connectStarterKeys, finishOnboarding, getFirstAgentStatus, startFirstAgent } from '@/actions/onboarding'
-import { ASSISTANT_SERVICES, ASSISTANT_SERVICE_META, type AssistantService } from '@/lib/agents/assistantServices'
+import { WEBSITE_SERVICES, ASSISTANT_SERVICE_META, type WebsiteService } from '@/lib/agents/assistantServices'
 import { VERTICALS } from '@/lib/business/siteContent'
 import { describeActionError } from '@/lib/clientActionErrors'
 import { guideLine, type GuideLineId } from '@/lib/onboarding/guideLines'
@@ -167,7 +167,7 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
   const [location, setLocation] = useState('')
   // Agent
   // Several services can run at once (chat and voice and form…), each with its own agent.
-  const [services, setServices] = useState<AssistantService[]>([])
+  const [services, setServices] = useState<WebsiteService[]>([])
   const [tags, setTags] = useState<string[]>([])
   const [tagText, setTagText] = useState('')
   const [goals, setGoals] = useState<string[]>([])
@@ -487,7 +487,7 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
     case 'service':
       body = (
         <div className="flex flex-col gap-2">
-          {ASSISTANT_SERVICES.map((id) => {
+          {WEBSITE_SERVICES.map((id) => {
             const on = services.includes(id)
             return (
               <button

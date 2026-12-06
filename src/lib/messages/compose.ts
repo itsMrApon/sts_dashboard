@@ -4,6 +4,8 @@ import { decryptToken } from '@/lib/messages/encrypt'
 import { generateReply } from '@/lib/messages/geminiText'
 import { getUserVoiceCredentialByUserId } from '@/lib/voiceCredentialsRepo'
 import { loadBusinessBrain } from '@/lib/mcp/businessBrain'
+import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
+import { channelAssistant } from '@/lib/agents/ownAssistants'
 import { leadBrief } from '@/lib/leads/personBrief'
 import { draftLeadEmail, ensureConversation, saveDraft, type DraftKind } from './drafts'
 import { loadThread, replyChannelOf } from './inbox'
@@ -51,7 +53,10 @@ function parseEmail(text: string): { subject: string; body: string } {
   return first.length <= 120 && lines.length > 2 ? { subject: first, body: lines.slice(1).join('\n').trim() } : { subject: '', body: cleaned }
 }
 
-async function write(userId: string, input: { kind: ComposeKind; channel: string; asEmail: boolean; context: string; note?: string }) {
+async function write(
+  userId: string,
+  input: { kind: ComposeKind; channel: string; asEmail: boolean; context: string; note?: string; persona?: string | null },
+) {
   const apiKey = await geminiKey(userId)
   if (!apiKey) throw new Error(NO_KEY)
   const brain = await loadBusinessBrain(userId)
@@ -59,6 +64,8 @@ async function write(userId: string, input: { kind: ComposeKind; channel: string
   const offers = brain.offers.map((o) => `- ${o.name}: ${o.url}`).join('\n') || '(no live offers)'
 
   const systemPrompt = [
+    // The channel's own assistant (Email, WhatsApp): its prompt sets the voice; the rest are facts.
+    input.persona?.trim() ? `Who you are and how you write:\n${input.persona.trim().slice(0, 6000)}` : null,
     `You write messages for the business "${brain.name}", as the business, to send from ${input.channel}.`,
     brain.description ? `About the business: ${brain.description}` : null,
     `Offers:\n${offers}`,
@@ -75,6 +82,13 @@ async function write(userId: string, input: { kind: ComposeKind; channel: string
   const result = await generateReply({ userMessage, history: [], systemPrompt, apiKey, accountUserId: userId, usageSurface: 'messages' })
   if (!result.ok) throw new Error(result.code === 'NO_API_KEY' ? NO_KEY : result.error)
   return input.asEmail ? parseEmail(result.text) : { subject: '', body: result.text.trim() }
+}
+
+/** The prompt of the assistant that writes on this channel (made the first time it is needed). */
+async function outreachPersona(userId: string, channel: 'email' | 'whatsapp'): Promise<string | null> {
+  const business = await getCreatorBusiness(userId)
+  if (!business) return null
+  return (await channelAssistant(business, channel))?.systemPrompt ?? null
 }
 
 const CHANNEL_NAME = { whatsapp: 'WhatsApp', instagram: 'Instagram DM', email: 'email', website: 'the website chat', offer: 'the offer chat' } as const
@@ -103,6 +117,7 @@ export async function composeThreadDraft(userId: string, threadId: string, kind:
     channel,
     asEmail,
     note,
+    persona: source === 'email' || source === 'whatsapp' ? await outreachPersona(userId, source) : null,
     context: [lead, recent ? `Conversation so far:\n${recent}` : 'No messages yet.'].filter(Boolean).join('\n\n'),
   })
   const conversationId = target
@@ -132,6 +147,13 @@ export async function composeThreadDraft(userId: string, threadId: string, kind:
 export async function composeLeadEmail(userId: string, leadId: string, kind: ComposeKind, note?: string) {
   const lead = await leadBrief(userId, leadId)
   if (!lead) throw new Error('That lead is gone.')
-  const draft = await write(userId, { kind, channel: 'email', asEmail: true, note, context: `${lead}\n\nThis is a first email: they have not written yet.` })
+  const draft = await write(userId, {
+    kind,
+    channel: 'email',
+    asEmail: true,
+    note,
+    persona: await outreachPersona(userId, 'email'),
+    context: `${lead}\n\nThis is a first email: they have not written yet.`,
+  })
   return draftLeadEmail({ userId, leadId, kind: kind as DraftKind, source: 'ai', subject: draft.subject || 'Hello', body: draft.body })
 }

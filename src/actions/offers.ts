@@ -6,11 +6,11 @@ import { onAuthenticateUser } from '@/actions/auth'
 import { prismaClient } from '@/lib/prismaClient'
 import { ensureOfferTourQuietly } from '@/lib/wizard/wizardRepo'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
+import { projectAssistant } from '@/lib/agents/ownAssistants'
 import { PAID_ACCESS_ERROR, userCanGoLive } from '@/lib/billing/paidAccess'
 import { buildOfferSlug } from '@/lib/offers/offerModel'
 import { stripe } from '@/lib/stripe'
 import {
-  agentVisibleTo,
   defaultOrderModes,
   getOfferSettingsForOwner,
   legacyLinkFields,
@@ -88,7 +88,7 @@ export async function createOffer(input: { kind: OfferKindInput; title: string }
       startTime,
       presenterId: owner.user.id,
       workspaceId: business?.workspaceId ?? null,
-      // No agent of its own: the Services assistants (Chat AI, Voice AI) answer for it.
+      // Its own assistant is made right below (projectAssistant).
       livekitAgentId: null,
       slug: buildOfferSlug(title),
       tags: [],
@@ -112,6 +112,8 @@ export async function createOffer(input: { kind: OfferKindInput; title: string }
     })
     revalidatePath('/services', 'layout')
   }
+  // Every project gets its own assistant (AI Agents), made now so its tour is written in its voice.
+  await projectAssistant(webinar.id)
   // Every product gets its own wizard profile (Services → Wizard), separate from the others.
   await ensureOfferTourQuietly({ webinarId: webinar.id, userId: owner.user.id })
   revalidateOffer(webinar.id)
@@ -182,7 +184,6 @@ export async function saveOfferOrderModes(input: {
   id: string
   modes: OrderModesInput
   aiServices: AiService[]
-  livekitAgentId: string | null
   /** ISO string: when the live session starts (only read when Live with you is on). */
   liveStartTime?: string
 }): Promise<ActionResult> {
@@ -193,19 +194,9 @@ export async function saveOfferOrderModes(input: {
   if (!ORDER_MODE_KINDS.some((kind) => modes[kind])) return { ok: false, error: 'Turn on at least one way to order' }
 
   const aiServices = AI_SERVICES.filter((service) => input.aiServices?.includes(service))
-  let livekitAgentId: string | null = null
-  if (modes.AI_ASSISTANT) {
-    if (aiServices.length === 0) return { ok: false, error: 'Pick at least one way to talk (chat, tour or voice)' }
-    // No agent = the Services assistants answer (Chat AI on chat, Voice AI on voice). An agent here
-    // is this product's own override; the tour is always the product's own.
-    if (input.livekitAgentId) {
-      const agent = await prismaClient.liveKitAgent.findFirst({
-        where: { id: input.livekitAgentId, ...agentVisibleTo(owner.user.id) },
-        select: { id: true },
-      })
-      if (!agent) return { ok: false, error: 'Pick one of your AI agents' }
-      livekitAgentId = agent.id
-    }
+  // Nothing to pick: the project's own assistant answers on every channel (see projectAssistant).
+  if (modes.AI_ASSISTANT && aiServices.length === 0) {
+    return { ok: false, error: 'Pick at least one way to talk (chat, tour or voice)' }
   }
   const aiConfig = { services: aiServices }
 
@@ -246,12 +237,10 @@ export async function saveOfferOrderModes(input: {
       data: {
         ...legacyLinkFields(owner.webinar.kind, modes),
         ...liveSchedule,
-        // With AI on, save the pick (null = use the Services assistants). With AI off, keep it, so
-        // turning AI back on is one click.
-        ...(modes.AI_ASSISTANT ? { livekitAgentId } : {}),
       },
     }),
   ])
+  if (modes.AI_ASSISTANT) await projectAssistant(input.id)
   revalidateOffer(input.id)
   return { ok: true }
 }

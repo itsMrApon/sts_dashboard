@@ -3,6 +3,7 @@ import { onAuthenticateUser } from '@/actions/auth'
 import { prismaClient } from '@/lib/prismaClient'
 import { verifyRoomOwnership } from '@/lib/messages/verifyRoomOwnership'
 import { normalizeOrigins } from '@/lib/embed/origin'
+import { claimedElsewhereMessage, findOriginsClaimedElsewhere } from '@/lib/embed/originClaims'
 import { generateSiteKey, hashSiteKey } from '@/lib/embed/siteKey'
 import { readJsonObject, withRouteErrors } from '@/lib/http/routeErrors'
 
@@ -130,6 +131,13 @@ export const PUT = withRouteErrors('api/embed/v1/config', async function PUT(req
   const existing = await prismaClient.roomEmbedConfig.findUnique({
     where: { roomName },
   })
+
+  // Only newly added sites are checked, so removing a site is never blocked.
+  const added = allowedOrigins.filter((origin) => !existing?.allowedOrigins.includes(origin))
+  const claimed = await findOriginsClaimedElsewhere(roomName, added)
+  if (claimed.length) {
+    return NextResponse.json({ error: claimedElsewhereMessage(claimed), code: 'ORIGIN_CLAIMED' }, { status: 403 })
+  }
 
   if (existing) {
     const updated = await prismaClient.roomEmbedConfig.update({

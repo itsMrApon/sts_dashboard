@@ -71,6 +71,8 @@ export declare function useStsWizard(slug?: string): {
     ready: import("vue").ComputedRef<boolean>;
     step: import("vue").ShallowRef<StsWizardStep | null, StsWizardStep | null>;
     caption: import("vue").ComputedRef<string>;
+    /** How much of `caption` has been said, 0 to 1: reveal it word by word if you like. */
+    progress: import("vue").ShallowRef<number, number>;
     speaking: import("vue").ShallowRef<boolean, boolean>;
     playing: import("vue").ShallowRef<boolean, boolean>;
     error: import("vue").ShallowRef<string | null, string | null>;

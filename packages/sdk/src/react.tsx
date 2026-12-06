@@ -323,6 +323,7 @@ export function useStsWizard(slug?: string, pathname?: string) {
   const [step, setStep] = useState<StsWizardStep | null>(null)
   const [stepIndex, setStepIndex] = useState(-1)
   const [muted, setMutedState] = useState(false)
+  const [progress, setProgress] = useState(0)
   const playerRef = useRef<WizardPlayer | null>(null)
 
   useEffect(() => {
@@ -335,7 +336,10 @@ export function useStsWizard(slug?: string, pathname?: string) {
       .catch((err) => active && setError(errorMessage(err)))
     return () => {
       active = false
+      // A new page has its own tour: the next start/follow makes a player for it.
       playerRef.current?.stop()
+      playerRef.current = null
+      setPlaying(false)
     }
   }, [client, slug, pathname])
 
@@ -349,6 +353,7 @@ export function useStsWizard(slug?: string, pathname?: string) {
         client.wizard.report(wizard.slug, 'step', current.id)
       },
       onSpeakingChange: setSpeaking,
+      onProgress: setProgress,
       onEnd: () => {
         setPlaying(false)
         client.wizard.report(wizard.slug, 'finish')
@@ -450,6 +455,8 @@ export function useStsWizard(slug?: string, pathname?: string) {
     step,
     stepIndex,
     caption: step?.narration ?? '',
+    /** How much of `caption` has been said, 0 to 1: reveal it word by word if you like. */
+    progress,
     muted,
     setMuted,
     error,

@@ -5,6 +5,9 @@ import { decryptToken, encryptToken } from '@/lib/messages/encrypt'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { appendToConversation, readStoredMessages } from '@/lib/messages/conversationStore'
 import { generateRoomChatReply } from '@/lib/services/chatReply'
+import { channelAssistant } from '@/lib/agents/ownAssistants'
+import { saveDraft } from '@/lib/messages/drafts'
+import type { CreatorBusiness } from '@/lib/business/creatorBusiness'
 import { sendOfferChatAlert } from '@/lib/telegram/telegramAlerts'
 import { sendPlainEmail } from './sendEmail'
 import {
@@ -187,6 +190,40 @@ function htmlToText(html: string) {
 }
 
 /**
+ * The Email assistant's draft answer to an email that is not about a project, saved as the
+ * conversation's draft in Messages. Leaves a draft the creator is writing alone, and a chat they
+ * took over. Never throws: the email is already stored.
+ */
+async function draftEmailReply(business: CreatorBusiness, conversationId: string, sessionId: string, subject: string | undefined) {
+  try {
+    const current = await prismaClient.messageConversation.findUnique({
+      where: { id: conversationId },
+      select: { aiPausedAt: true, MessageDraft: { select: { source: true } } },
+    })
+    if (!current || current.aiPausedAt || current.MessageDraft?.source === 'you') return
+    const persona = await channelAssistant(business, 'email')
+    const result = await generateRoomChatReply({
+      roomName: business.roomName,
+      message: '',
+      answerStored: true,
+      sessionId,
+      extraInstruction:
+        'You are replying by email. Write plain text (no markdown), a short greeting line, a few short paragraphs, and paste links as plain URLs. Do not write a subject line and do not sign with a placeholder name.',
+      persona,
+      store: 'none',
+    })
+    if (!result.ok) {
+      console.warn('[email-in] no draft written', result.status, result.error)
+      return
+    }
+    const base = (subject || `Message from ${business.name}`).replace(/^(re:\s*)+/i, '')
+    await saveDraft({ userId: business.userId, conversationId, kind: 'email', source: 'ai', subject: `Re: ${base}`, body: result.reply })
+  } catch (error) {
+    console.error('[email-in] could not draft a reply', error instanceof Error ? error.message : error)
+  }
+}
+
+/**
  * Stores one received email. Returns the project conversation that now waits for the AI's answer,
  * or null (not a project attendee, the chat is taken over, or nothing new to read).
  */
@@ -212,15 +249,17 @@ export async function handleInboundEmail(connection: InboundConnection, data: { 
   const contact = await contactByEmail(connection.userId, from)
   const chat = contact ? await latestProjectChat(connection.userId, contact) : null
   if (!chat) {
-    // Not a project attendee: keep it in Messages as an email chat for the creator.
+    // Not a project attendee: keep it in Messages as an email chat for the creator, with a reply
+    // the Email assistant drafted. Nothing is sent: the creator reads, edits and sends it.
     const business = await getCreatorBusiness(connection.userId)
     if (!business) return null
-    await appendToConversation({
+    const conversation = await appendToConversation({
       roomName: business.roomName,
       userId: connection.userId,
       externalId: `email:${from}`,
       messages: [{ role: 'user', content, subject, messageId, timestamp: message.timestamp }],
     })
+    await draftEmailReply(business, conversation.id, `email:${from}`, subject)
     return null
   }
 
@@ -268,7 +307,7 @@ export async function answerDueEmail(conversationId: string, now = new Date()) {
   const lastEmail = waiting.find((m) => m.role === 'user' && m.via === 'email')
   if (!lastEmail || waiting[0]?.role !== 'user') return false
 
-  const setup = await projectChatSetup(chat.offer, chat.roomName, chat.contactId)
+  const setup = await projectChatSetup(chat.offer, chat.contactId)
   const result = await generateRoomChatReply({
     roomName: chat.roomName,
     message: '',

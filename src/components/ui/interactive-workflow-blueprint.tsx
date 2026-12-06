@@ -41,6 +41,16 @@ export interface WorkflowBlueprintProps {
   titleSlot?: ReactNode;
   /** Host buttons shown beside "+ Add agent" in the header. */
   headerActions?: ReactNode;
+  /**
+   * The host's main header button, drawn last (far right) in the primary colour. When set,
+   * "Export JSON" drops to a plain button so the header keeps one primary action.
+   */
+  primaryAction?: { label: ReactNode; onClick: () => void };
+  /**
+   * Narrow layouts (container ≤ 640px) only: the "+" mark becomes this button, e.g. "back to the
+   * list" on phones. Wider layouts keep the plain mark.
+   */
+  markAction?: { label: string; icon: ReactNode; onClick: () => void };
   className?: string;
   style?: CSSProperties;
   animated?: boolean;
@@ -162,7 +172,7 @@ function normalizeGraph(graph: WorkflowGraph): WorkflowGraph {
   };
 }
 
-export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflow editor", eyebrow = "Build canvas", titleSlot, headerActions, className = "", style, animated = true, fill = false, defaultStackOpen = true, onStackOpenChange, agentTemplate, onChange, nodeSize = "full", onNodeConfigure, stackTitle = "Connection stack", stackTop, stackMarks = [], stackWidth, overlay }: WorkflowBlueprintProps) {
+export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflow editor", eyebrow = "Build canvas", titleSlot, headerActions, primaryAction, markAction, className = "", style, animated = true, fill = false, defaultStackOpen = true, onStackOpenChange, agentTemplate, onChange, nodeSize = "full", onNodeConfigure, stackTitle = "Connection stack", stackTop, stackMarks = [], stackWidth, overlay }: WorkflowBlueprintProps) {
   const [graph, setGraph] = useState(() => normalizeGraph(initialGraph));
   const [selected, setSelected] = useState(initialGraph.nodes[0]?.id ?? "");
   const [source, setSource] = useState("");
@@ -323,13 +333,15 @@ export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflo
   return <NodeUi.Provider value={{ compact: nodeSize === "compact", onConfigure: onNodeConfigure }}><section className={`wb-root ${className}`} style={rootStyle} aria-label={title} data-animated={animated && !motionPaused} data-fill={fill} data-stack={stackOpen ? "open" : "closed"}>
     <style>{styles}</style>
     <header className="wb-header">
-      <span className="wb-mark" aria-hidden="true">+</span>
+      <span className={`wb-mark${markAction ? " wb-mark-plain" : ""}`} aria-hidden="true">+</span>
+      {markAction ? <button type="button" className="wb-mark wb-mark-action" onClick={markAction.onClick} aria-label={markAction.label} title={markAction.label}>{markAction.icon}</button> : null}
       <div className="wb-heading">{titleSlot ? <div className="wb-title-slot">{titleSlot}</div> : <h2>{title}</h2>}<span>{eyebrow}</span></div>
       <div className="wb-header-actions">
         <button type="button" onClick={() => add({ ...agentTemplate, label: agentTemplate?.label ?? "New AI agent", detail: agentTemplate?.detail ?? "Describe what this agent does.", kind: "agent" }, true)} disabled={graph.nodes.length >= 20}>+ Add agent</button>
         {headerActions}
         <button type="button" onClick={() => { const previous = history.at(-1); if (previous) { changed.current = true; setGraph(previous); setHistory(h => h.slice(0, -1)); setSelected(""); setEditing(null); setMessage("Last edit undone."); } }} disabled={!history.length}>Undo</button>
-        <button type="button" className="wb-primary" onClick={download}>Export JSON <span aria-hidden="true">↗</span></button>
+        <button type="button" className={primaryAction ? undefined : "wb-primary"} onClick={download}>Export JSON <span aria-hidden="true">↗</span></button>
+        {primaryAction ? <button type="button" className="wb-primary" onClick={primaryAction.onClick}>{primaryAction.label}</button> : null}
       </div>
     </header>
     <div className="wb-workspace">
@@ -404,7 +416,7 @@ const styles = String.raw`
 .wb-root[data-fill=true]{height:100%;display:flex;flex-direction:column}
 .wb-root *{box-sizing:border-box}:where(.wb-root) button:not(:where(.wb-overlay *)),:where(.wb-root) select:not(:where(.wb-overlay *)){font:inherit;color:inherit}:where(.wb-root) button:not(:where(.wb-overlay *)){cursor:pointer}:where(.wb-root) button:not(:where(.wb-overlay *)):disabled{opacity:.45;cursor:not-allowed}:where(.wb-root) button:not(:where(.wb-overlay *)),:where(.wb-root) select:not(:where(.wb-overlay *)){border:1px solid var(--wb-border);border-radius:8px;background:var(--wb-card);min-height:36px;padding:7px 12px;transition:background-color .15s ease,border-color .15s ease}:where(.wb-root) button:not(:where(.wb-overlay *)):hover:enabled{background:color-mix(in srgb,var(--wb-primary) 12%,var(--wb-card))}:where(.wb-root) :is(button,select,summary):not(:where(.wb-overlay *)):focus-visible{outline:2px solid var(--wb-primary);outline-offset:2px}.wb-root .wb-primary{background:var(--wb-primary);color:var(--wb-on-primary);border-color:var(--wb-primary)}.wb-root .wb-primary:hover:enabled{background:var(--wb-primary);filter:brightness(1.08)}
 .wb-root .wb-icon{display:inline-grid;place-items:center;width:36px;min-width:36px;padding:0;color:var(--wb-muted)}.wb-root .wb-icon:hover:enabled{color:var(--wb-fg)}.wb-icon svg{width:16px;height:16px}
-.wb-header{display:flex;align-items:center;gap:12px;padding:12px 14px 12px 16px;border-bottom:1px solid var(--wb-border);background:var(--wb-card);flex:none}.wb-mark{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--wb-primary);color:var(--wb-on-primary);font:22px/1 system-ui;flex:none}.wb-heading{flex:1;min-width:0}.wb-heading h2{font-size:14px;line-height:1.25;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wb-heading>span{font:10px/1.7 ui-monospace,monospace;letter-spacing:.13em;text-transform:uppercase;color:var(--wb-muted)}.wb-root .wb-title-slot button{border:0;background:none;min-height:0;padding:0;border-radius:6px}.wb-root .wb-title-slot button:hover:enabled{background:none}.wb-title-slot{min-width:0}.wb-header-actions{display:flex;gap:6px;font-size:12px;flex-wrap:wrap;justify-content:flex-end}.wb-header-actions span{margin-left:6px}
+.wb-header{display:flex;align-items:center;gap:12px;padding:12px 14px 12px 16px;border-bottom:1px solid var(--wb-border);background:var(--wb-card);flex:none}.wb-mark{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--wb-primary);color:var(--wb-on-primary);font:22px/1 system-ui;flex:none}.wb-root button.wb-mark{padding:0;min-height:0;border:0;border-radius:9px;background:var(--wb-primary);color:var(--wb-on-primary)}.wb-root button.wb-mark:hover:enabled{background:var(--wb-primary);filter:brightness(1.08)}.wb-mark svg{width:17px;height:17px}.wb-mark-action{display:none!important}@container(max-width:640px){.wb-mark-plain{display:none!important}.wb-mark-action{display:grid!important}}.wb-heading{flex:1;min-width:0}.wb-heading h2{font-size:14px;line-height:1.25;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wb-heading>span{font:10px/1.7 ui-monospace,monospace;letter-spacing:.13em;text-transform:uppercase;color:var(--wb-muted)}.wb-root .wb-title-slot button{border:0;background:none;min-height:0;padding:0;border-radius:6px}.wb-root .wb-title-slot button:hover:enabled{background:none}.wb-title-slot{min-width:0}.wb-header-actions{display:flex;gap:6px;font-size:12px;flex-wrap:wrap;justify-content:flex-end}.wb-header-actions span{margin-left:6px}
 .wb-workspace{display:grid;grid-template-columns:minmax(0,1fr) var(--wb-stack-w);transition:grid-template-columns .22s cubic-bezier(.2,.8,.2,1)}.wb-root[data-fill=true] .wb-workspace{flex:1;min-height:0}
 .wb-canvas-column{min-width:0;display:flex;flex-direction:column;min-height:0}
 .wb-canvas{position:relative;height:460px;background-image:radial-gradient(color-mix(in srgb,var(--wb-muted) 30%,transparent) 1px,transparent 1px),radial-gradient(ellipse at 50% 0%,color-mix(in srgb,var(--wb-primary) 9%,transparent),transparent 68%);background-size:18px 18px,100% 100%}.wb-root[data-fill=true] .wb-canvas{height:auto;flex:1;min-height:300px}

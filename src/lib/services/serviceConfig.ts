@@ -2,7 +2,7 @@ import 'server-only'
 import { agentVisibleTo } from '@/lib/agents/agentVisibility'
 import { WebServiceKind, type Prisma } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
-import { LOOK_KEYS, canRunService, isAssistantService, type AssistantService } from '@/lib/agents/assistantServices'
+import { LOOK_KEYS, canRunService, isAssistantService, type AssistantService, type SlotService } from '@/lib/agents/assistantServices'
 import {
   sanitizeChatConfig,
   sanitizeFormConfig,
@@ -17,7 +17,7 @@ import {
 export type ServiceAssistant = {
   id: string
   name: string
-  /** Null = classic assistant (usable by any service). */
+  /** Null = the business room (runs no service). */
   service: AssistantService | null
   systemPrompt: string | null
   firstMessage: string | null
@@ -35,13 +35,18 @@ export type BusinessServices = {
   form: ServiceSlot<FormServiceConfig>
   /** The business tour's guide. Tour content itself lives in VoiceWizard. */
   tour: { agent: ServiceAssistant | null }
+  /** Message channels: the assistant that answers there (null until one is made). */
+  whatsapp: { agent: ServiceAssistant | null }
+  email: { agent: ServiceAssistant | null }
 }
 
-export const SERVICE_KIND: Record<AssistantService, WebServiceKind> = {
+export const SERVICE_KIND: Record<SlotService, WebServiceKind> = {
   chat: WebServiceKind.CHAT,
   voice: WebServiceKind.SPEAK,
   form: WebServiceKind.FORM,
   tour: WebServiceKind.TOUR,
+  whatsapp: WebServiceKind.WHATSAPP,
+  email: WebServiceKind.EMAIL,
 }
 
 const ASSISTANT_SELECT = {
@@ -84,7 +89,7 @@ export async function getBusinessServices(workspaceId: string): Promise<Business
       })
     : []
 
-  const assistantFor = (service: AssistantService) => {
+  const assistantFor = (service: SlotService) => {
     const id = linkedAgentId(byKind.get(SERVICE_KIND[service])?.config)
     const agent = agents.find((row) => row.id === id && canRunService(row.service, service))
     return agent ?? null
@@ -103,12 +108,17 @@ export async function getBusinessServices(workspaceId: string): Promise<Business
     }
   }
 
-  const tourAgent = assistantFor('tour')
+  const only = (service: 'tour' | 'whatsapp' | 'email') => {
+    const agent = assistantFor(service)
+    return { agent: agent ? toAssistant(agent) : null }
+  }
   return {
     chat: slot('chat', sanitizeChatConfig),
     speak: slot('voice', sanitizeSpeakConfig),
     form: slot('form', sanitizeFormConfig),
-    tour: { agent: tourAgent ? toAssistant(tourAgent) : null },
+    tour: only('tour'),
+    whatsapp: only('whatsapp'),
+    email: only('email'),
   }
 }
 

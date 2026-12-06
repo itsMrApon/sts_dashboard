@@ -2,7 +2,7 @@ import 'server-only'
 import type { Prisma } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
 import { draftAssistant, type AssistantDraft, type AssistantLanguageChoice } from '@/lib/agents/assistantDraft'
-import { ASSISTANT_SERVICE_META, type AssistantService } from '@/lib/agents/assistantServices'
+import { ASSISTANT_SERVICE_META, type WebsiteService } from '@/lib/agents/assistantServices'
 import { cleanAssistantBehaviour } from '@/lib/agents/assistantWrites'
 import { getEngineForUser } from '@/lib/agents/engineSettings'
 import { SERVICE_KIND, linkedAgentId } from '@/lib/services/serviceConfig'
@@ -15,11 +15,11 @@ import { SERVICE_KIND, linkedAgentId } from '@/lib/services/serviceConfig'
 export type FirstAgentBuild = {
   /** ready = at least one agent was built; failed = none could be. */
   status: 'building' | 'ready' | 'failed'
-  services: AssistantService[]
+  services: WebsiteService[]
   /** Names of the agents built so far, in the order they finished. */
   agentNames: string[]
   /** Each service's agent as it finishes, so setup can show them one by one. */
-  progress: Partial<Record<AssistantService, { status: 'ready' | 'failed'; name: string | null }>>
+  progress: Partial<Record<WebsiteService, { status: 'ready' | 'failed'; name: string | null }>>
   /** True when Gemini couldn't write one of them and the starter prompt was used. */
   starter: boolean
 }
@@ -35,14 +35,14 @@ export type FirstAgentInput = {
   userId: string
   workspaceId: string
   businessName: string
-  service: AssistantService
+  service: WebsiteService
   goals: string[]
   tone: string
   language: AssistantLanguageChoice
 }
 
 /** Setup's input: the same answers, for every service the creator picked. */
-export type FirstAgentsInput = Omit<FirstAgentInput, 'service'> & { services: AssistantService[] }
+export type FirstAgentsInput = Omit<FirstAgentInput, 'service'> & { services: WebsiteService[] }
 
 /** Used when Gemini can't write the draft: a plain, editable prompt so setup never dead-ends. */
 function starterDraft(input: FirstAgentInput): AssistantDraft {
@@ -158,6 +158,6 @@ export async function runFirstAgentBuild(input: FirstAgentsInput): Promise<void>
 }
 
 /** Set before the response, so the next card's first status check already sees "building". */
-export function markFirstAgentBuilding(userId: string, services: AssistantService[]): void {
+export function markFirstAgentBuilding(userId: string, services: WebsiteService[]): void {
   builds.set(userId, { status: 'building', services, agentNames: [], progress: {}, starter: false })
 }

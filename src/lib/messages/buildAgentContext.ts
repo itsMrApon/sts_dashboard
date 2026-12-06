@@ -301,18 +301,8 @@ export async function buildAgentContext(
     parts.push(['## Products & Offers', ...productSections].join('\n'))
   }
 
-  if (mode === 'full' && voiceAgentLinks.length > 0) {
-    const agentLines = voiceAgentLinks.map(
-      (a) => `- ${a.name}: ${a.url}`,
-    )
-    parts.push(
-      [
-        '## Other AI Assistants',
-        'The user can talk to these other AI agents about specific topics:',
-        ...agentLines,
-      ].join('\n'),
-    )
-  }
+  // Other assistants' room links are never put in a prompt: each assistant answers for its own
+  // service, and a /chat/<room> link sent to a customer is an internal address, not a page for them.
 
   if (socialAccounts.length > 0) {
     const socialLines = socialAccounts.map((s) => {
@@ -455,9 +445,9 @@ export async function buildAgentContext(
       [
         '## Conversation Rules',
         '- Keep replies concise — 1 to 3 sentences unless asked for more',
-        '- When relevant share product links, buy now links, or voice agent links naturally',
+        '- When relevant share product links or buy now links naturally',
         '- If asked about social accounts (Instagram, YouTube, etc.), share the business links',
-        '- If the user wants to talk about a specific product, suggest the relevant AI agent or product page',
+        '- If the user wants to talk about a specific product, share that product\'s page link',
         '- Do not use excessive markdown or bullet points',
         '- Sound human, warm, and confident',
         '- If asked about pricing, share the product details above',

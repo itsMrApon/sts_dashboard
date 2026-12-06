@@ -3,7 +3,7 @@ import { onAuthenticateUser } from '@/actions/auth'
 import { prismaClient } from '@/lib/prismaClient'
 import { clientIp } from '@/lib/embed/clientIp'
 import { checkRateLimit } from '@/lib/embed/rateLimit'
-import { sanitizeSteps } from '@/lib/wizard/types'
+import { returnLineOf, sanitizeSteps } from '@/lib/wizard/types'
 import {
   TtsUnavailableError,
   clipVersion,
@@ -15,7 +15,7 @@ type RouteContext = { params: Promise<{ slug: string; stepId: string }> }
 
 const GENERATION_RATE_LIMIT = { limit: 20, windowMs: 60_000 }
 
-/** Narration clip for one tour step. Cached in Postgres; immutable per `?v=` content hash. */
+/** Narration clip for one tour step (or its "welcome back" line). Cached in Postgres; immutable per `?v=` content hash. */
 export async function GET(request: Request, context: RouteContext) {
   const { slug, stepId } = await context.params
 
@@ -34,10 +34,13 @@ export async function GET(request: Request, context: RouteContext) {
     }
   }
 
-  const step = sanitizeSteps(wizard.steps).find((candidate) => candidate.id === stepId)
+  const params = new URL(request.url).searchParams
+  const found = sanitizeSteps(wizard.steps).find((candidate) => candidate.id === stepId)
+  // ?line=back: the section's "welcome back" line, said when the visitor scrolls back to it.
+  const step = found && params.get('line') === 'back' ? returnLineOf(found) : found
   if (!step) return NextResponse.json({ error: 'Step not found' }, { status: 404 })
 
-  const requestedVersion = new URL(request.url).searchParams.get('v')
+  const requestedVersion = params.get('v')
   const currentVersion = clipVersion(wizard.voice, step)
 
   try {

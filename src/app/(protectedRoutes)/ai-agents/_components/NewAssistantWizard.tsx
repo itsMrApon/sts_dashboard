@@ -1,12 +1,15 @@
 'use client'
 
 import { useState, useTransition, type ReactNode } from 'react'
-import { ArrowRight, Loader2, MessageSquare, Mic, ClipboardList, Compass, X, type LucideIcon } from 'lucide-react'
+import { ArrowRight, Loader2, MessageSquare, Mic, ClipboardList, Compass, Mail, MessageCircle, X, type LucideIcon } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { CARD_CHIP, CARD_GHOST, CARD_INPUT, CARD_PRIMARY, PALETTES, StepCard } from '@/components/ReusableComponent/StepCard'
 import { createAssistantFromSteps } from '@/actions/assistants'
-import { ASSISTANT_SERVICES, ASSISTANT_SERVICE_META, type AssistantService } from '@/lib/agents/assistantServices'
+import { buildTourPageFromLink } from '@/actions/voiceWizard'
+import { pageLabel } from '@/lib/wizard/tourPages'
+import { BUILDING_LINE } from './TourPages'
+import { ASSISTANT_SERVICE_META, CREATABLE_SERVICES, type SlotService } from '@/lib/agents/assistantServices'
 import { ASSISTANT_GOALS, ASSISTANT_LANGUAGES, type AssistantGoal, type AssistantLanguage } from '@/lib/agents/personaPrompt'
 import { TONES } from '@/lib/services/types'
 import { guardAction } from '@/lib/clientActionErrors'
@@ -29,13 +32,13 @@ const TITLES: Record<Step, [string, string]> = {
 }
 
 const LINES: Record<Step, string> = {
-  0: 'Each assistant runs one service on your website.',
+  0: 'Each assistant does one job: a website service, or replies on WhatsApp or email. Projects get theirs on their own.',
   1: 'How it introduces itself and how it sounds.',
   2: 'Pick its jobs. It answers from your Brain, so no need to list prices or hours.',
   3: 'Check it over. You can change everything later.',
 }
 
-const ICONS: Record<AssistantService, LucideIcon> = { chat: MessageSquare, voice: Mic, form: ClipboardList, tour: Compass }
+const ICONS: Record<SlotService, LucideIcon> = { chat: MessageSquare, voice: Mic, form: ClipboardList, tour: Compass, whatsapp: MessageCircle, email: Mail }
 
 const CARD_OPTION =
   'flex items-start gap-3 rounded-xl border border-white/20 px-3.5 py-3 text-left transition-colors hover:bg-white/10 aria-pressed:border-white aria-pressed:bg-white aria-pressed:text-black'
@@ -43,7 +46,7 @@ const CARD_TEXTAREA =
   'min-h-20 w-full resize-y rounded-xl border border-white/20 bg-white/10 px-3.5 py-2.5 text-[15px] text-white placeholder:text-white/45 outline-none transition-colors focus:border-white/55 focus:bg-white/15'
 const LABEL = 'text-xs font-medium uppercase tracking-wide text-white/60'
 
-const defaultName = (businessName: string, service: AssistantService) => `${businessName} ${ASSISTANT_SERVICE_META[service].label}`.slice(0, 80)
+const defaultName = (businessName: string, service: SlotService) => `${businessName} ${ASSISTANT_SERVICE_META[service].label}`.slice(0, 80)
 
 function CardToggle({ checked, onChange, label }: { checked: boolean; onChange: (next: boolean) => void; label: string }) {
   return (
@@ -74,18 +77,21 @@ export function NewAssistantWizard({
   open,
   initialService,
   businessName,
+  websiteUrl,
   onClose,
   onCreated,
 }: {
   open: boolean
-  initialService: AssistantService | null
+  initialService: SlotService | null
   businessName: string
+  /** The connected website: a Tour assistant builds the tour from one of its pages. */
+  websiteUrl: string | null
   onClose: () => void
   onCreated: (id: string) => void
 }) {
   const [step, setStep] = useState<Step>(initialService ? 1 : 0)
   const [maxStep, setMaxStep] = useState<Step>(initialService ? 1 : 0)
-  const [service, setService] = useState<AssistantService | null>(initialService)
+  const [service, setService] = useState<SlotService | null>(initialService)
   const [name, setName] = useState(initialService ? defaultName(businessName, initialService) : '')
   const [nameTouched, setNameTouched] = useState(false)
   const [tone, setTone] = useState<string>('friendly')
@@ -93,14 +99,17 @@ export function NewAssistantWizard({
   const [goals, setGoals] = useState<AssistantGoal[]>(['answer'])
   const [note, setNote] = useState('')
   const [useNow, setUseNow] = useState(true)
+  const [pageLink, setPageLink] = useState(websiteUrl ? `${websiteUrl.replace(/\/$/u, '')}/` : '')
+  const [buildingTour, setBuildingTour] = useState(false)
   const [creating, startCreating] = useTransition()
+  const buildsTour = service === 'tour' && Boolean(websiteUrl) && Boolean(pageLink.trim())
 
   const go = (next: Step) => {
     setStep(next)
     setMaxStep((current) => (next > current ? next : current))
   }
 
-  const pickService = (next: AssistantService) => {
+  const pickService = (next: SlotService) => {
     setService(next)
     if (!nameTouched) setName(defaultName(businessName, next))
     go(1)
@@ -119,6 +128,17 @@ export function NewAssistantWizard({
           return
         }
         toast.success(result.linked ? `${name.trim()} now runs ${ASSISTANT_SERVICE_META[service].label}` : `${name.trim()} created`)
+        // A Tour assistant starts by reading its first page and writing what it says there.
+        if (service === 'tour' && buildsTour) {
+          if (!result.linked) {
+            toast.info('Your Tour runs on another assistant, so this one built no pages. Use it for Tour, then add pages.')
+          } else {
+            setBuildingTour(true)
+            const built = await buildTourPageFromLink({ link: pageLink, replace: true }).finally(() => setBuildingTour(false))
+            if (built.ok) toast.success(`${pageLabel(built.pagePath)}: ${built.sections} sections ready`, built.note ? { description: built.note } : undefined)
+            else toast.error(built.error, { description: 'Add the page again from the Tour assistant.' })
+          }
+        }
         onCreated(result.id)
       }),
     )
@@ -133,7 +153,7 @@ export function NewAssistantWizard({
   if (step === 0) {
     body = (
       <div className="grid gap-2">
-        {ASSISTANT_SERVICES.map((id) => {
+        {CREATABLE_SERVICES.map((id) => {
           const Icon = ICONS[id]
           return (
             <button key={id} type="button" aria-pressed={service === id} onClick={() => pickService(id)} className={CARD_OPTION}>
@@ -213,6 +233,24 @@ export function NewAssistantWizard({
             </button>
           ))}
         </div>
+        {service === 'tour' ? (
+          <label className="flex flex-col gap-1.5">
+            <span className={LABEL}>Your website page</span>
+            <input
+              value={pageLink}
+              maxLength={500}
+              disabled={!websiteUrl}
+              onChange={(event) => setPageLink(event.target.value)}
+              placeholder="https://yoursite.com/"
+              className={CARD_INPUT}
+            />
+            <span className="text-xs text-white/60">
+              {websiteUrl
+                ? 'It reads every section tagged data-sts-step on this page and writes what it says at each one. Add more pages later.'
+                : 'Connect your website first (Services → Connection). You can add pages later.'}
+            </span>
+          </label>
+        ) : null}
         <label className="flex flex-col gap-1.5">
           <span className={LABEL}>Anything else? (optional)</span>
           <textarea
@@ -240,6 +278,7 @@ export function NewAssistantWizard({
       ['Tone', toneLabel],
       ['Language', languageLabel],
       ['Jobs', ASSISTANT_GOALS.filter((goal) => goals.includes(goal.id)).map((goal) => goal.label).join(', ')],
+      ...(service === 'tour' ? ([['First page', buildsTour ? pageLink.trim() : 'Add later']] as [string, string][]) : []),
     ]
     body = (
       <div className="flex flex-col gap-3">
@@ -259,6 +298,11 @@ export function NewAssistantWizard({
             </span>
             <CardToggle checked={useNow} onChange={setUseNow} label={`Use it for ${meta.label} now`} />
           </div>
+        ) : null}
+        {buildingTour ? (
+          <p className="text-xs text-white/70" aria-live="polite">
+            {BUILDING_LINE}
+          </p>
         ) : null}
       </div>
     )

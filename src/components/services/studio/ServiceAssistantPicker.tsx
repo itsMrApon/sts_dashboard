@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { ArrowUpRight, Bot, Loader2, Sparkles } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { linkAssistantToService, type AssistantSummary } from '@/actions/assistants'
-import { ASSISTANT_SERVICE_META, canRunService, type AssistantService } from '@/lib/agents/assistantServices'
+import { ASSISTANT_SERVICE_META, canRunService, type SlotService } from '@/lib/agents/assistantServices'
 import { guardAction } from '@/lib/clientActionErrors'
 import { cn } from '@/lib/utils'
 import { StudioSection } from './StudioPrimitives'
@@ -20,7 +20,7 @@ export function ServiceAssistantPicker({
   assistants,
   currentId,
 }: {
-  service: AssistantService
+  service: SlotService
   assistants: AssistantSummary[]
   currentId: string | null
 }) {
@@ -96,7 +96,6 @@ export function ServiceAssistantPicker({
                   <span className={cn('h-1.5 w-1.5 rounded-full', selected ? 'bg-primary' : 'bg-muted-foreground/50')} aria-hidden />
                 )}
                 {assistant.name}
-                {assistant.service === null ? <span className="text-[10px] uppercase tracking-wide opacity-60">classic</span> : null}
               </button>
             )
           })}

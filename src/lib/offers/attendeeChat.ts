@@ -1,8 +1,6 @@
 import 'server-only'
+import { projectAssistant } from '@/lib/agents/ownAssistants'
 import { prismaClient } from '@/lib/prismaClient'
-import { getBusinessByRoomName } from '@/lib/business/creatorBusiness'
-import { getBusinessServices } from '@/lib/services/serviceConfig'
-import { chatStyleInstruction } from '@/lib/services/persona'
 import { appendToConversation, readStoredMessages, type StoredMessage } from '@/lib/messages/conversationStore'
 import { offerChatSessionId } from './offerAi'
 import { buildOfferBrief } from './offerAiBrief'
@@ -72,18 +70,17 @@ export async function contactByEmail(userId: string, email: string) {
 }
 
 /**
- * The system prompt additions the project chat uses on every channel: the Chat AI style, the
- * offer brief and, when the business knows this person, what it knows about them.
+ * The project chat on every channel (page, WhatsApp, email): the project's own assistant answers,
+ * with the offer brief and, when the business knows this person, what it knows about them.
  */
-export async function projectChatSetup(offer: PublicOfferRecord, roomName: string, contactId?: string) {
-  const [business, person] = await Promise.all([getBusinessByRoomName(roomName), contactId ? contactContext(offer.creatorUserId, contactId) : null])
-  const chat = business ? (await getBusinessServices(business.workspaceId)).chat : null
+export async function projectChatSetup(offer: PublicOfferRecord, contactId?: string) {
+  const [persona, person] = await Promise.all([projectAssistant(offer.id), contactId ? contactContext(offer.creatorUserId, contactId) : null])
   const brief = buildOfferBrief(
     { title: offer.title, description: offer.description, businessName: offer.business.name, prices: offer.prices },
     'chat',
   )
-  const instruction = [chat ? chatStyleInstruction(chat.config) : null, brief, person].filter(Boolean).join('\n\n')
-  return { instruction, persona: chat?.agent ?? null }
+  const instruction = [brief, person].filter(Boolean).join('\n\n')
+  return { instruction, persona }
 }
 
 export const CHANNEL_STYLE: Record<AttendeeVia, string> = {

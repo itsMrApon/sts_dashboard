@@ -14,7 +14,7 @@ import {
 import { getWebsiteConnection } from '@/lib/embed/websiteConnection'
 import { PAID_ACCESS_ERROR, userCanGoLive } from '@/lib/billing/paidAccess'
 import { myAssistantsWhere } from '@/lib/agents/agentAccess'
-import { ASSISTANT_SERVICES, canRunService, isAssistantService, type AssistantService } from '@/lib/agents/assistantServices'
+import { ASSISTANT_SERVICE_META, SLOT_SERVICES, canRunService, isAssistantService, isSlotService, type AssistantService, type SlotService } from '@/lib/agents/assistantServices'
 import { isAgentLanguage } from '@/lib/agents/engineOptions'
 import {
   ASSISTANT_LIMITS,
@@ -32,7 +32,7 @@ import { AgentInputError, str, type AgentTool } from '../types'
 const NO_BUSINESS = 'This account has no business set up yet. Finish onboarding in sts-ai first.'
 const SWITCHABLE = ['chat', 'voice', 'form', 'tour'] as const
 type Switchable = (typeof SWITCHABLE)[number]
-const SERVICE_LABEL: Record<AssistantService, string> = { chat: 'Chat AI', voice: 'Voice AI', form: 'Form', tour: 'Tour' }
+const SERVICE_LABEL = Object.fromEntries(Object.entries(ASSISTANT_SERVICE_META).map(([id, meta]) => [id, meta.label])) as Record<AssistantService, string>
 /** How much of a prompt list_assistants returns per assistant (the whole prompt is rarely needed). */
 const PROMPT_PREVIEW = 6_000
 
@@ -46,9 +46,10 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 
-function service(input: Record<string, unknown>, key = 'service'): AssistantService {
+/** Project assistants are made with their project, so tools only take the per-business slots. */
+function service(input: Record<string, unknown>, key = 'service'): SlotService {
   const value = input[key]
-  if (!isAssistantService(value)) throw new AgentInputError(`"${key}" must be one of ${ASSISTANT_SERVICES.join(', ')}.`)
+  if (!isSlotService(value)) throw new AgentInputError(`"${key}" must be one of ${SLOT_SERVICES.join(', ')}.`)
   return value
 }
 
@@ -175,7 +176,7 @@ export const SERVICE_TOOLS: AgentTool[] = [
         prismaClient.serviceConfig.findMany({ where: { workspaceId: business.workspaceId }, select: { kind: true, config: true } }),
       ])
       const assistants = agents.map((agent) => {
-        const runs = ASSISTANT_SERVICES.filter(
+        const runs = SLOT_SERVICES.filter(
           (svc) =>
             linkedAgentId(rows.find((row) => row.kind === SERVICE_KIND[svc])?.config) === agent.id && canRunService(agent.service, svc),
         )
@@ -279,12 +280,12 @@ export const SERVICE_TOOLS: AgentTool[] = [
     area: 'services',
     title: 'Create an AI assistant',
     description:
-      'Create an AI assistant (AI Agents) made for one service: chat, voice, form or tour. Give it a name, its prompt (instructions; base it on get_business_brain) and a first message. With run_service true (the default) it also starts running that service, replacing the current assistant; false only links it when the service has none.',
+      'Create an AI assistant (AI Agents) made for one job: chat, voice, form or tour on the website, or whatsapp or email replies. Every project gets its own assistant automatically. Give it a name, its prompt (instructions; base it on get_business_brain) and a first message. With run_service true (the default) it also starts running that service, replacing the current assistant; false only links it when the service has none.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string', maxLength: ASSISTANT_LIMITS.name },
-        service: { type: 'string', enum: [...ASSISTANT_SERVICES] },
+        service: { type: 'string', enum: [...SLOT_SERVICES] },
         prompt: { type: 'string', maxLength: ASSISTANT_LIMITS.prompt, description: 'The assistant’s instructions. Keep Bangla exactly as written.' },
         first_message: { type: 'string', maxLength: ASSISTANT_LIMITS.firstMessage, description: 'What it says first (the chat greeting for chat assistants).' },
         language: { type: 'string', description: 'en or bn (default en).' },
@@ -335,11 +336,11 @@ export const SERVICE_TOOLS: AgentTool[] = [
     area: 'services',
     title: 'Pick the assistant that runs a service',
     description:
-      'Choose which assistant runs a service (chat, voice, form or tour). assistant_id null removes it, which also turns that service off. The assistant must be made for that service (or be a classic one); see list_assistants.',
+      'Choose which assistant runs a service (chat, voice, form, tour, whatsapp or email). assistant_id null removes it, which also turns that service off. The assistant must be made for that service (one assistant runs one service); see list_assistants.',
     inputSchema: {
       type: 'object',
       properties: {
-        service: { type: 'string', enum: [...ASSISTANT_SERVICES] },
+        service: { type: 'string', enum: [...SLOT_SERVICES] },
         assistant_id: { type: ['string', 'null'] },
       },
       required: ['service', 'assistant_id'],
@@ -354,10 +355,14 @@ export const SERVICE_TOOLS: AgentTool[] = [
       const id = str(input, 'assistant_id', { max: 64, required: true })
       const agent = await ownAssistant(ctx.userId, id)
       if (!canRunService(agent.service, svc)) {
-        throw new AgentInputError(`${agent.name} is made for ${SERVICE_LABEL[agent.service as AssistantService] ?? 'another service'}, not ${SERVICE_LABEL[svc]}.`)
+        throw new AgentInputError(
+          agent.service
+            ? `${agent.name} is made for ${SERVICE_LABEL[agent.service as AssistantService] ?? 'another service'}, not ${SERVICE_LABEL[svc]}.`
+            : `${agent.name} is the business room, not a service assistant. Create a ${SERVICE_LABEL[svc]} assistant with create_assistant.`,
+        )
       }
       const current = await getBusinessServices(business.workspaceId)
-      const now = svc === 'chat' ? current.chat.agent : svc === 'voice' ? current.speak.agent : svc === 'form' ? current.form.agent : current.tour.agent
+      const now = (svc === 'voice' ? current.speak : current[svc]).agent
       return {
         title: 'Run with',
         detail: `${SERVICE_LABEL[svc]} → ${agent.name}`,
@@ -367,7 +372,7 @@ export const SERVICE_TOOLS: AgentTool[] = [
     },
     async apply(ctx, payload) {
       const business = await requireBusiness(ctx.userId)
-      const svc = payload.service as AssistantService
+      const svc = payload.service as SlotService
       const assistantId = typeof payload.assistantId === 'string' ? payload.assistantId : null
       const result = await linkAssistantForOwner({ userId: ctx.userId, workspaceId: business.workspaceId }, svc, assistantId)
       if (!result.ok) throw new Error(result.error)

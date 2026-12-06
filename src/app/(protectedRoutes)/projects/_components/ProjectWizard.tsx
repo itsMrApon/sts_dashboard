@@ -682,8 +682,6 @@ function PriceStep({
 function WaysStep({ frame, offer, startTime, onSaved }: { frame: FrameProps; offer: OfferSettingsView; startTime: string; onSaved: () => Promise<void> }) {
   const [modes, setModes] = useState<OrderModesInput>(offer.modes)
   const [panels, setPanels] = useState<AiService[]>(offer.aiServices.length ? offer.aiServices : ['CHAT', 'WIZARD', 'SPEAK'])
-  // Empty = the assistants picked in Services (recommended); an id = this product's own agent.
-  const [agentId, setAgentId] = useState<string>(offer.livekitAgentId ?? '')
   const [error, setError] = useState<string | null>(null)
   const [busy, startBusy] = useTransition()
   const ways = WAYS[offer.kind]
@@ -695,7 +693,6 @@ function WaysStep({ frame, offer, startTime, onSaved }: { frame: FrameProps; off
         id: offer.id,
         modes,
         aiServices: panels,
-        livekitAgentId: agentId || null,
         liveStartTime: modes.LIVE_HOST && startTime ? new Date(startTime).toISOString() : undefined,
       })
       if (!result.ok) return setError(result.error)
@@ -748,15 +745,12 @@ function WaysStep({ frame, offer, startTime, onSaved }: { frame: FrameProps; off
                     <Link href={`/projects/${offer.id}/tour`} className="underline underline-offset-2">Edit the tour steps</Link>
                   </p>
                 ) : null}
-                <label className="flex flex-col gap-1.5 text-xs text-white/75">
-                  Who answers
-                  <select className={CARD_SELECT} value={agentId} onChange={(e) => setAgentId(e.target.value)}>
-                    <option value="">Your Services assistants (recommended)</option>
-                    {offer.agents.map((agent) => (
-                      <option key={agent.id} value={agent.id}>{agent.name} (just for this one)</option>
-                    ))}
-                  </select>
-                </label>
+                <p className="text-xs text-white/70">
+                  This project has its own assistant. It answers on this page, on calls, WhatsApp and email, using this project&apos;s details.{' '}
+                  {offer.livekitAgentId ? (
+                    <Link href={`/ai-agents/assistants?assistant=${offer.livekitAgentId}`} className="underline underline-offset-2">Edit its prompt</Link>
+                  ) : null}
+                </p>
               </div>
             ) : null}
           </div>

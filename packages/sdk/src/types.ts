@@ -128,6 +128,12 @@ export type StsWizardStep = {
   ctaLabel: string | null
   ctaUrl: string | null
   audioUrl: string | null
+  /**
+   * Said instead of `narration` when the visitor scrolls back to this section after moving on
+   * (follow mode). Null: the section stays quiet on return. Missing from older servers.
+   */
+  returnNarration?: string | null
+  returnAudioUrl?: string | null
 }
 
 export type StsWizard = {
@@ -135,6 +141,11 @@ export type StsWizard = {
   name: string
   guideName: string
   language: 'en' | 'bn'
+  /**
+   * How the creator wants it played: `follow` (call `follow()`: each section speaks when the visitor
+   * scrolls to it) or `lead` (call `start()`: the guide moves the page). Missing from older servers.
+   */
+  mode?: 'follow' | 'lead'
   steps: StsWizardStep[]
 }
 

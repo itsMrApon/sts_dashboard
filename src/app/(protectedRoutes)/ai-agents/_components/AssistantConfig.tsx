@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { ArrowUpRight, Loader2, X } from 'lucide-react'
 import type { AssistantSummary } from '@/actions/assistants'
 import { Button } from '@/components/ui/button'
-import { ASSISTANT_SERVICE_META, type AssistantService } from '@/lib/agents/assistantServices'
+import { ASSISTANT_SERVICE_META, type AssistantService, type SlotService } from '@/lib/agents/assistantServices'
 import { estimateTokens } from '@/lib/agents/promptLint'
 import { cn } from '@/lib/utils'
 
@@ -38,10 +38,16 @@ export const SERVICE_SECTIONS: Record<AssistantService, { id: string; label: str
     { id: 'delivery', label: 'Delivery' },
   ],
   tour: [
+    { id: 'pages', label: 'Pages' },
     { id: 'basics', label: 'Basics' },
     { id: 'playback', label: 'Playback' },
-    { id: 'steps', label: 'Steps' },
+    { id: 'page', label: 'Page' },
+    { id: 'steps', label: 'Sections' },
   ],
+  // Channels and projects: how they behave is all in the prompt.
+  whatsapp: [],
+  email: [],
+  project: [],
 }
 
 /** Node gear keys: `prompt`, `prompt:<section>`, `behaviour:<service>[:<section>]`. */
@@ -172,7 +178,7 @@ type DrawerProps = {
   nonce: number
   live: boolean
   pending: boolean
-  onUseFor: (service: AssistantService) => void
+  onUseFor: (service: SlotService) => void
   onSection: (section: string) => void
   onClose: () => void
   prompt: ReactNode
@@ -264,7 +270,7 @@ export function ConfigDrawer({ open, target, nonce, live, pending, onUseFor, onS
               Look &amp; website code
               <ArrowUpRight className="h-3 w-3" />
             </Link>
-          ) : service !== 'tour' ? (
+          ) : service !== 'tour' && service !== 'project' ? (
             <Button size="sm" variant="outline" className="h-8" disabled={pending} onClick={() => onUseFor(service)}>
               {pending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}
               Use for {ASSISTANT_SERVICE_META[service].label}

@@ -4,7 +4,7 @@ import type { Prisma } from '@prisma/client'
 import { onAuthenticateUser } from '@/actions/auth'
 import { prismaClient } from '@/lib/prismaClient'
 import { ensureAgentEditAccess, myAssistantsWhere } from '@/lib/agents/agentAccess'
-import { canRunService, isAssistantService, type AssistantService } from '@/lib/agents/assistantServices'
+import { SLOT_SERVICES, canRunService, isAssistantService, isSlotService, type AssistantService, type SlotService } from '@/lib/agents/assistantServices'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import {
   ASSISTANT_LIMITS,
@@ -34,8 +34,10 @@ type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 export type AssistantSummary = {
   id: string
   name: string
-  /** Null = classic assistant (made before per-service assistants; any service may use it). */
+  /** Null = the business room (holds the business's public address; runs no service). */
   service: AssistantService | null
+  /** Project assistants: the project they answer for. */
+  project: { id: string; title: string } | null
   /** Services this assistant runs right now. */
   inUse: AssistantService[]
   /** Holds the business's public address: can't be deleted. */
@@ -63,7 +65,7 @@ function record(value: unknown): Record<string, unknown> {
 export async function listAssistants(): Promise<AssistantSummary[]> {
   const me = await signedInBusiness()
   if (!me) return []
-  const [agents, rows] = await Promise.all([
+  const [agents, rows, projects] = await Promise.all([
     prismaClient.liveKitAgent.findMany({
       where: myAssistantsWhere(me.userId),
       orderBy: { createdAt: 'asc' },
@@ -73,9 +75,15 @@ export async function listAssistants(): Promise<AssistantSummary[]> {
       where: { workspaceId: me.business.workspaceId },
       select: { kind: true, config: true },
     }),
+    prismaClient.webinar.findMany({
+      where: { presenterId: me.userId, deletedAt: null, livekitAgentId: { not: null } },
+      select: { id: true, title: true, livekitAgentId: true },
+    }),
   ])
+  const projectOf = new Map(projects.map((project) => [project.livekitAgentId!, { id: project.id, title: project.title }]))
   const users = new Map<string, AssistantService[]>()
-  for (const service of Object.keys(SERVICE_KIND) as AssistantService[]) {
+  for (const [agentId] of projectOf) users.set(agentId, ['project'])
+  for (const service of SLOT_SERVICES) {
     const id = linkedAgentId(rows.find((row) => row.kind === SERVICE_KIND[service])?.config)
     if (id) users.set(id, [...(users.get(id) ?? []), service])
   }
@@ -83,6 +91,7 @@ export async function listAssistants(): Promise<AssistantSummary[]> {
     id: agent.id,
     name: agent.name,
     service: isAssistantService(agent.service) ? agent.service : null,
+    project: agent.service === 'project' ? (projectOf.get(agent.id) ?? null) : null,
     inUse: (users.get(agent.id) ?? []).filter((service) => canRunService(agent.service, service)),
     isBusinessAddress: agent.id === me.business.agentId,
     language: agent.language,
@@ -108,7 +117,7 @@ export async function getAssistantServiceSettings(agentId: string): Promise<Resu
  * Makes `agentId` the assistant that runs `service` (null unlinks it, which takes the service
  * offline). Shared with the agent bridge: see linkAssistantForOwner.
  */
-export async function linkAssistantToService(service: AssistantService, agentId: string | null): Promise<Result> {
+export async function linkAssistantToService(service: SlotService, agentId: string | null): Promise<Result> {
   const me = await signedInBusiness()
   if (!me) return { ok: false, error: 'UNAUTHENTICATED' }
   return linkAssistantForOwner({ userId: me.userId, workspaceId: me.business.workspaceId }, service, agentId)
@@ -139,7 +148,7 @@ export async function createAssistant(input: NewAssistantInput): Promise<Result<
  * the Brain gives it the business facts at reply time. `useNow` makes it run the service.
  */
 export async function createAssistantFromSteps(input: {
-  service: AssistantService
+  service: SlotService
   name: string
   tone: string
   language: AssistantLanguage
@@ -149,7 +158,7 @@ export async function createAssistantFromSteps(input: {
 }): Promise<Result<{ id: string; linked: boolean }>> {
   const me = await signedInBusiness()
   if (!me) return { ok: false, error: 'UNAUTHENTICATED' }
-  if (!isAssistantService(input?.service)) return { ok: false, error: 'Pick a service' }
+  if (!isSlotService(input?.service)) return { ok: false, error: 'Pick a service' }
   const language: AssistantLanguage = isAssistantLanguage(input.language) ? input.language : 'both'
   const tone = TONES.some((item) => item.id === input.tone) ? input.tone : 'friendly'
   const goals = (Array.isArray(input.goals) ? input.goals : []).filter(isAssistantGoal)
@@ -189,6 +198,14 @@ export async function deleteAssistant(agentId: string): Promise<Result> {
   // The business's public links (/chat/<room>, site key) hang off this assistant's room.
   if (access.agentId === me.business.agentId) {
     return { ok: false, error: "This assistant holds your business's public address, so it can't be deleted. You can still stop using it for every service." }
+  }
+  // A project assistant lives as long as its project: it is that project's only voice.
+  const project = await prismaClient.webinar.findFirst({
+    where: { livekitAgentId: access.agentId, deletedAt: null },
+    select: { title: true },
+  })
+  if (project) {
+    return { ok: false, error: `This assistant answers for ${project.title}. Edit its prompt instead, or delete the project.` }
   }
   const rows = await prismaClient.serviceConfig.findMany({
     where: { workspaceId: me.business.workspaceId },

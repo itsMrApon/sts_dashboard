@@ -14,6 +14,11 @@ export type VoiceWizardStep = {
   ctaUrl: string
   /** Website SDK: `data-sts-step` value of the section to scroll to on the creator's site. */
   target: string
+  /**
+   * Website tour: what the guide says when the visitor scrolls back to this section after leaving
+   * it (said differently from `narration`, like a person noticing they're back). Empty: stays quiet.
+   */
+  returnNarration: string
 }
 
 export type WizardTheme = {
@@ -29,6 +34,7 @@ export const WIZARD_LIMITS = {
   heading: 120,
   body: 600,
   narration: 600,
+  returnNarration: 300,
   ctaLabel: 40,
   ctaUrl: 500,
   target: 48,
@@ -126,12 +132,18 @@ export function spokenText(step: Pick<VoiceWizardStep, 'narration' | 'heading' |
   return step.narration.trim() || [step.heading, step.body].filter(Boolean).join('. ')
 }
 
+/** The step as its "welcome back" line, for recording and playing that line; null when it has none. */
+export function returnLineOf(step: VoiceWizardStep): VoiceWizardStep | null {
+  const line = step.returnNarration.trim()
+  return line ? { ...step, narration: line } : null
+}
+
 export function newStepId(): string {
   return Math.random().toString(36).slice(2, 10)
 }
 
 export function emptyStep(): VoiceWizardStep {
-  return { id: newStepId(), heading: '', body: '', narration: '', ctaLabel: '', ctaUrl: '', target: '' }
+  return { id: newStepId(), heading: '', body: '', narration: '', ctaLabel: '', ctaUrl: '', target: '', returnNarration: '' }
 }
 
 /** Only http(s) or same-site relative links — blocks `javascript:` and other schemes. */
@@ -173,6 +185,7 @@ export function sanitizeSteps(raw: unknown): VoiceWizardStep[] {
         .toLowerCase()
         .replace(/[^a-z0-9_-]+/g, '-')
         .replace(/^-+|-+$/g, ''),
+      returnNarration: clampText(record.returnNarration, WIZARD_LIMITS.returnNarration),
     }
     if (!step.heading && !step.body && !step.narration) continue
     steps.push(step)
@@ -192,7 +205,19 @@ export type WizardSettings = {
   showProgress: boolean
   /** "Talk to …" button at the end (needs Chat AI). */
   showTalkButton: boolean
+  /**
+   * Website tours: `follow` (the visitor scrolls; each section speaks when they reach it) or
+   * `lead` (the guide moves the page to each section in turn).
+   */
+  playMode: WizardPlayMode
 }
+
+export type WizardPlayMode = 'follow' | 'lead'
+
+export const WIZARD_PLAY_MODES: { id: WizardPlayMode; label: string }[] = [
+  { id: 'follow', label: 'Visitor scrolls' },
+  { id: 'lead', label: 'Guide leads' },
+]
 
 export const WIZARD_PAUSES = [
   { ms: 400, label: 'Quick' },
@@ -206,11 +231,12 @@ export const DEFAULT_WIZARD_SETTINGS: WizardSettings = {
   pauseMs: 700,
   showProgress: true,
   showTalkButton: true,
+  playMode: 'follow',
 }
 
 export function sanitizeWizardSettings(raw: unknown): WizardSettings {
   const input = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>
-  const flag = (key: keyof WizardSettings) =>
+  const flag = (key: 'showIntro' | 'autoAdvance' | 'showProgress' | 'showTalkButton') =>
     typeof input[key] === 'boolean' ? (input[key] as boolean) : (DEFAULT_WIZARD_SETTINGS[key] as boolean)
   return {
     showIntro: flag('showIntro'),
@@ -218,12 +244,15 @@ export function sanitizeWizardSettings(raw: unknown): WizardSettings {
     pauseMs: WIZARD_PAUSES.some((pause) => pause.ms === input.pauseMs) ? (input.pauseMs as number) : DEFAULT_WIZARD_SETTINGS.pauseMs,
     showProgress: flag('showProgress'),
     showTalkButton: flag('showTalkButton'),
+    playMode: input.playMode === 'lead' ? 'lead' : 'follow',
   }
 }
 
 export type PublicWizardStep = VoiceWizardStep & {
   /** Content hash for cache-busting the audio URL; null when the browser voice is used. */
   audioVersion: string | null
+  /** Same, for the "welcome back" line; null when there is none (or the browser voice is used). */
+  returnAudioVersion: string | null
 }
 
 export type PublicWizard = {

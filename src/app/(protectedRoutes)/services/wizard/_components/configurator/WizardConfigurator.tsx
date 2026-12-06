@@ -8,10 +8,8 @@ import {
   ArrowUp,
   Compass,
   Footprints,
-  Loader2,
   Play,
   Plus,
-  Sparkles,
   Square,
   Trash2,
   UserRound,
@@ -20,13 +18,7 @@ import {
 import { toast } from '@/lib/toast'
 import { TourPageCard } from './TourPageCard'
 import { pageLabel } from '@/lib/wizard/tourPages'
-import {
-  draftVoiceWizardSteps,
-  setVoiceWizardPublished,
-  updateVoiceWizard,
-} from '@/actions/voiceWizard'
-import type { AssistantSummary } from '@/actions/assistants'
-import { ServiceAssistantPicker } from '@/components/services/studio/ServiceAssistantPicker'
+import { setVoiceWizardPublished, updateVoiceWizard } from '@/actions/voiceWizard'
 import { ServiceStudio } from '@/components/services/studio/ServiceStudio'
 import { Field, Segmented, StudioSection, ToggleRow } from '@/components/services/studio/StudioPrimitives'
 import { Button } from '@/components/ui/button'
@@ -37,6 +29,7 @@ import {
   WIZARD_LANGUAGES,
   WIZARD_LIMITS,
   WIZARD_PAUSES,
+  WIZARD_PLAY_MODES,
   WIZARD_VOICES,
   emptyStep,
   spokenText,
@@ -66,19 +59,16 @@ type EditableWizard = {
 type Props = {
   initialWizard: EditableWizard
   /**
-   * full: a product's tour (everything here). service: Services → Tour (assistant, looks, publish).
-   * assistant: AI Agents → the Tour assistant (guide, playback, steps).
+   * full: a product's tour (it plays in the project room). assistant: one page of the website tour,
+   * in AI Agents → the Tour assistant (its guide, playback and each section's line).
    */
-  part?: 'full' | 'service' | 'assistant'
-  /** service part: assistants to pick from, and the one running the tour. */
-  assistants?: AssistantSummary[]
-  tourAssistantId?: string | null
+  part?: 'full' | 'assistant'
   /** assistant part: the Tour assistant's name (header). */
   assistantName?: string
-  /** Shown in the live tour's header. */
-  businessName?: string
-  /** Support → Tour: the website page this tour plays on, and the tour spots the SDK found there. */
-  page?: { pagePath: string; sections: string[]; isHome: boolean }
+  /** The website page this tour plays on, and the tour spots your site reported there. */
+  page?: { pagePath: string; sections: string[] }
+  /** Where to go once this page is removed from the tour. */
+  afterRemove?: string
 }
 
 const SELECT_CLASS = 'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm'
@@ -88,11 +78,11 @@ const SECTIONS = {
     { id: 'playback', label: 'Playback' },
     { id: 'steps', label: 'Steps' },
   ],
-  service: [],
   assistant: [
     { id: 'basics', label: 'Basics' },
     { id: 'playback', label: 'Playback' },
-    { id: 'steps', label: 'Steps' },
+    { id: 'page', label: 'Page' },
+    { id: 'steps', label: 'Sections' },
   ],
 }
 
@@ -100,17 +90,8 @@ function settingsSnapshot(wizard: EditableWizard) {
   return JSON.stringify({ ...wizard, isPublished: undefined })
 }
 
-export function WizardConfigurator({
-  initialWizard,
-  part = 'full',
-  assistants = [],
-  tourAssistantId = null,
-  assistantName,
-  page,
-}: Props) {
-  const showBehaviour = part !== 'service'
-  // Each website page has its own steps, so Support → Tour edits them per page.
-  const showSteps = showBehaviour || Boolean(page)
+export function WizardConfigurator({ initialWizard, part = 'full', assistantName, page, afterRemove }: Props) {
+  const isWebsite = part === 'assistant'
   const router = useRouter()
   const [wizard, setWizard] = useState<EditableWizard>(initialWizard)
   const [savedSnapshot, setSavedSnapshot] = useState(() => settingsSnapshot(initialWizard))
@@ -118,7 +99,6 @@ export function WizardConfigurator({
   const [selectedStepId, setSelectedStepId] = useState(initialWizard.steps[0]?.id ?? null)
   const [playingStepId, setPlayingStepId] = useState<string | null>(null)
   const [isSaving, startSaving] = useTransition()
-  const [isDrafting, startDrafting] = useTransition()
   const [isPublishing, startPublishing] = useTransition()
   const audioRef = useRef<HTMLAudioElement | null>(null)
 
@@ -195,30 +175,7 @@ export function WizardConfigurator({
     }))
   }
 
-  const draftWithAi = () => {
-    startDrafting(guardAction(async () => {
-      const result = await draftVoiceWizardSteps({
-        slug: wizard.slug,
-        name: wizard.name,
-        guideName: wizard.guideName,
-        language: wizard.language,
-      })
-      if (!result.ok) {
-        toast.error(result.error)
-        return
-      }
-      patch({ steps: result.steps })
-      setSelectedStepId(result.steps[0]?.id ?? null)
-      if (result.source === 'ai') toast.success('Your draft is ready. Have a look, then save.')
-      else toast.info('We used the starter template', { description: result.note })
-    }))
-  }
-
   const togglePublished = (published: boolean) => {
-    if (published && part === 'service' && !tourAssistantId) {
-      toast.error('Pick a Tour assistant first.')
-      return
-    }
     if (isDirty) {
       toast.error('Save your changes first, then publish.')
       return
@@ -237,7 +194,7 @@ export function WizardConfigurator({
       } else if (published && result.audioFailures > 0) {
         toast.warning(`Published, but ${result.audioFailures} clip(s) didn't record, so they'll use the browser voice.`)
       } else {
-        toast.success(published ? 'Wizard is live' : 'Wizard unpublished')
+        toast.success(published ? (isWebsite ? 'This page plays on your site' : 'Tour is live') : isWebsite ? 'This page is off' : 'Tour unpublished')
       }
       router.refresh()
     }))
@@ -292,52 +249,29 @@ export function WizardConfigurator({
   )
   const patchSettings = (partial: Partial<WizardSettings>) => patch({ settings: { ...wizard.settings, ...partial } })
   const pauseLabel = WIZARD_PAUSES.find((pause) => pause.ms === wizard.settings.pauseMs)?.label ?? 'Natural'
+  // Website tours that follow the visitor's scrolling have no pace or Next button.
+  const followMode = isWebsite && wizard.settings.playMode === 'follow'
 
-
-  // Website tours only: a product's tour plays in its project room, not on a website.
-  const live =
-    part !== 'service'
-      ? undefined
-      : {
-          image: '/services/previews/wizard.webp',
-          imageAlt: 'The voice-guided tour highlighting a section of a website',
-        }
 
   return (
     <ServiceStudio
-      results={part === 'service' ? 'wizard' : undefined}
-      name={wizard.product ? 'Product tour' : part === 'assistant' ? `${assistantName ?? 'Tour guide'} · Tour` : page ? `Tour · ${pageLabel(page.pagePath)}` : 'Tour'}
+      name={wizard.product ? 'Product tour' : `${assistantName ?? 'Tour guide'} · ${pageLabel(page?.pagePath ?? '/')}`}
       icon={Compass}
-      tagline={part === 'assistant' ? 'What your business tour says, step by step. Publishing lives in Services → Tour.' : undefined}
-      status={{ live: wizard.isPublished, label: wizard.isPublished ? 'Published' : 'Draft' }}
-      toggle={
-        part === 'assistant'
-          ? undefined
-          : {
-              label: page ? 'On this page' : 'Published',
-              checked: wizard.isPublished,
-              onChange: togglePublished,
-              busy: isPublishing,
-              // Product tours play on their share link; the business tour goes on the website.
-              requiresWebsite: part === 'service',
-            }
-      }
+      tagline={isWebsite ? 'Basics and Playback are the same on every page. Each page has its own sections.' : undefined}
+      status={{ live: wizard.isPublished, label: wizard.isPublished ? (isWebsite ? 'On your site' : 'Published') : isWebsite ? 'Off' : 'Draft' }}
+      toggle={{
+        label: isWebsite ? 'On your site' : 'Published',
+        checked: wizard.isPublished,
+        onChange: togglePublished,
+        busy: isPublishing,
+        // Product tours play on their share link; website pages play on the website.
+        requiresWebsite: isWebsite,
+      }}
       dirty={isDirty}
       saving={isSaving}
       onSave={save}
-      sections={SECTIONS[part].length ? SECTIONS[part] : undefined}
-      live={live}
-      guide={
-        part !== 'service'
-          ? undefined
-          : { service: 'tour', notice: wizard.isPublished ? null : 'This tour is a draft. Publish it so your site can play it.' }
-      }
+      sections={SECTIONS[part]}
     >
-      {part === 'service' ? (
-        <ServiceAssistantPicker service="tour" assistants={assistants} currentId={tourAssistantId} />
-      ) : null}
-
-      {showBehaviour ? (
       <StudioSection
         id="basics"
         icon={UserRound}
@@ -359,7 +293,6 @@ export function WizardConfigurator({
               <p>
                 <span className="text-muted-foreground">AI agent:</span>{' '}
                 {wizard.product.agentName ?? <span className="text-amber-500">none picked yet</span>}
-                <span className="text-xs text-muted-foreground"> · Let AI draft it writes from its prompt</span>
               </p>
             </div>
             <Link
@@ -406,36 +339,57 @@ export function WizardConfigurator({
           </Field>
         </div>
       </StudioSection>
-      ) : null}
 
-      {showBehaviour ? (
-      <>
       <StudioSection
         id="playback"
         icon={Waves}
         accent="emerald"
         title="Playback"
-        description="How the tour starts, moves between steps and ends."
+        description={isWebsite ? 'How the tour moves through your pages.' : 'How the tour starts, moves between steps and ends.'}
         summary={[
-          { label: 'start', value: wizard.settings.showIntro ? 'intro screen' : 'first step' },
-          { label: 'advance', value: wizard.settings.autoAdvance ? `auto · ${pauseLabel}` : 'visitor taps Next' },
-          { label: 'progress', value: wizard.settings.showProgress ? 'shown' : 'hidden' },
-          { label: 'talk button', value: wizard.settings.showTalkButton ? 'shown' : 'hidden' },
+          ...(isWebsite
+            ? [{ label: 'plays', value: WIZARD_PLAY_MODES.find((mode) => mode.id === wizard.settings.playMode)?.label ?? 'Visitor scrolls' }]
+            : [{ label: 'start', value: wizard.settings.showIntro ? 'intro screen' : 'first step' }]),
+          ...(followMode ? [] : [{ label: 'advance', value: wizard.settings.autoAdvance ? `auto · ${pauseLabel}` : 'visitor taps Next' }]),
+          ...(isWebsite
+            ? []
+            : [
+                { label: 'progress', value: wizard.settings.showProgress ? 'shown' : 'hidden' },
+                { label: 'talk button', value: wizard.settings.showTalkButton ? 'shown' : 'hidden' },
+              ]),
         ]}
       >
+        {isWebsite ? (
+          <Field label="How it plays">
+            <Segmented
+              ariaLabel="How it plays"
+              value={wizard.settings.playMode}
+              options={WIZARD_PLAY_MODES}
+              onChange={(playMode) => patchSettings({ playMode })}
+            />
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              {followMode
+                ? 'The visitor taps Tour and hears the greeting. Each section speaks when they scroll to it.'
+                : 'The guide moves the page to each section in turn and speaks it.'}
+            </p>
+          </Field>
+        ) : (
         <ToggleRow
           label="Start with the guide's intro"
           hint="Off opens straight on the first step (the share-link panel always does)."
           checked={wizard.settings.showIntro}
           onChange={(showIntro) => patchSettings({ showIntro })}
         />
+        )}
+        {followMode ? null : (
         <ToggleRow
           label="Move on automatically"
           hint="Off narrates one step at a time; visitors tap Next to hear the next one."
           checked={wizard.settings.autoAdvance}
           onChange={(autoAdvance) => patchSettings({ autoAdvance })}
         />
-        {wizard.settings.autoAdvance ? (
+        )}
+        {wizard.settings.autoAdvance && !followMode ? (
           <Field label="Pace between steps">
             <Segmented
               ariaLabel="Pace between steps"
@@ -445,6 +399,8 @@ export function WizardConfigurator({
             />
           </Field>
         ) : null}
+        {isWebsite ? null : (
+        <>
         <ToggleRow
           label="Show progress"
           hint="The bar of step dots under the captions."
@@ -458,34 +414,31 @@ export function WizardConfigurator({
           onChange={(showTalkButton) => patchSettings({ showTalkButton })}
           disabled={Boolean(wizard.product)}
         />
+        </>
+        )}
       </StudioSection>
-      </>
-      ) : null}
 
-      {page ? <TourPageCard slug={wizard.slug} page={page} /> : null}
+      {page ? <TourPageCard slug={wizard.slug} page={page} afterRemove={afterRemove} /> : null}
 
-      {showSteps ? (
       <StudioSection
         id="steps"
         icon={Footprints}
         accent="sky"
-        title="Tour steps"
-        description="Each step is a section of the page. The guide speaks the narration, then moves on."
+        title={isWebsite ? 'Sections' : 'Tour steps'}
+        description={
+          isWebsite
+            ? 'What the guide says when the visitor reaches each section. A line with no section is the greeting: it plays when they start the tour.'
+            : 'Each step is a part of the product. The guide speaks the narration, then moves on.'
+        }
         summary={[
-          { label: 'steps', value: `${wizard.steps.length} of ${WIZARD_LIMITS.maxSteps}` },
-          { label: 'voice clips', value: wizard.language === 'en' ? 'pre-recorded on publish' : 'browser voice' },
+          { label: isWebsite ? 'lines' : 'steps', value: `${wizard.steps.length} of ${WIZARD_LIMITS.maxSteps}` },
+          { label: 'voice', value: wizard.language === 'en' ? 'recorded once, replayed' : 'browser voice' },
         ]}
         action={
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={draftWithAi} disabled={isDrafting}>
-              {isDrafting ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Sparkles className="mr-1.5 h-4 w-4" />}
-              Let AI draft it
-            </Button>
-            <Button variant="outline" size="sm" onClick={addStep}>
-              <Plus className="mr-1.5 h-4 w-4" />
-              Add step
-            </Button>
-          </div>
+          <Button variant="outline" size="sm" onClick={addStep}>
+            <Plus className="mr-1.5 h-4 w-4" />
+            {isWebsite ? 'Add line' : 'Add step'}
+          </Button>
         }
       >
         {page?.sections.length ? (
@@ -497,7 +450,7 @@ export function WizardConfigurator({
         ) : null}
         {wizard.steps.length === 0 ? (
           <p className="rounded-xl border border-dashed border-border py-8 text-center text-sm text-muted-foreground">
-            No steps yet. Let AI draft it or add one.
+            {isWebsite ? 'No lines yet. Add one.' : 'No steps yet. Add one.'}
           </p>
         ) : null}
 
@@ -567,6 +520,24 @@ export function WizardConfigurator({
                   {step.narration.length}/{WIZARD_LIMITS.narration}
                 </p>
               </div>
+              {isWebsite && step.target ? (
+                <div className="space-y-1">
+                  <label htmlFor={`back-${step.id}`} className="text-xs font-medium">
+                    When they come back
+                  </label>
+                  <Textarea
+                    id={`back-${step.id}`}
+                    value={step.returnNarration}
+                    maxLength={WIZARD_LIMITS.returnNarration}
+                    onChange={(e) => patchStep(step.id, { returnNarration: e.target.value })}
+                    placeholder="Said if the visitor scrolls back here, e.g. “Back for another look? Fair.” Empty: stays quiet."
+                    rows={2}
+                  />
+                  <p className="text-right font-mono text-[10px] text-muted-foreground">
+                    {step.returnNarration.length}/{WIZARD_LIMITS.returnNarration}
+                  </p>
+                </div>
+              ) : null}
               <div className="space-y-1">
                 <Input
                   value={step.target}
@@ -605,11 +576,10 @@ export function WizardConfigurator({
           ))}
         </ol>
         <p className="text-xs text-muted-foreground">
-          Publishing pre-records every English line once. Visitors replay the stored clips, so tours don&apos;t add per-visit
-          voice costs.
+          Every English line is recorded once (again only when you change it). Visitors replay the stored clips, so tours
+          don&apos;t add per-visit voice costs.
         </p>
       </StudioSection>
-      ) : null}
     </ServiceStudio>
   )
 }

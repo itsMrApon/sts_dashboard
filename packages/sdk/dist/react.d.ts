@@ -93,6 +93,8 @@ export declare function useStsWizard(slug?: string, pathname?: string): {
     step: StsWizardStep | null;
     stepIndex: number;
     caption: string;
+    /** How much of `caption` has been said, 0 to 1: reveal it word by word if you like. */
+    progress: number;
     muted: boolean;
     setMuted: (value: boolean) => void;
     error: string | null;

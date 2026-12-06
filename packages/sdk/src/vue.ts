@@ -138,6 +138,7 @@ export function useStsWizard(slug?: string) {
   const step = shallowRef<StsWizardStep | null>(null)
   const speaking = shallowRef(false)
   const playing = shallowRef(false)
+  const progress = shallowRef(0)
   let player: WizardPlayer | null = null
 
   // Each page of your website has its own tour: the one for this page, unless you name one.
@@ -161,6 +162,9 @@ export function useStsWizard(slug?: string) {
         onSpeakingChange: (value) => {
           speaking.value = value
         },
+        onProgress: (value) => {
+          progress.value = value
+        },
         onEnd: () => {
           playing.value = false
           client.wizard.report(wizard.value?.slug ?? '', 'finish')
@@ -177,6 +181,8 @@ export function useStsWizard(slug?: string) {
     ready: computed(() => Boolean(wizard.value)),
     step,
     caption: computed(() => step.value?.narration ?? ''),
+    /** How much of `caption` has been said, 0 to 1: reveal it word by word if you like. */
+    progress,
     speaking,
     playing,
     error,

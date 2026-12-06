@@ -2,7 +2,8 @@
 
 import { useCallback, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { Check, Loader2, Pencil } from 'lucide-react'
+import Link from 'next/link'
+import { Check, Loader2, PanelLeftOpen, Pencil } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { deleteAssistant, linkAssistantToService, renameAssistant, type AssistantSummary } from '@/actions/assistants'
 import {
@@ -17,15 +18,14 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ASSISTANT_SERVICE_META, type AssistantService } from '@/lib/agents/assistantServices'
+import { ASSISTANT_SERVICE_META, type AssistantService, type SlotService } from '@/lib/agents/assistantServices'
 import { guardAction } from '@/lib/clientActionErrors'
 import type { ChatServiceConfig, FormServiceConfig, SpeakServiceConfig } from '@/lib/services/types'
 import { cn } from '@/lib/utils'
-import type { getOrCreateBusinessWizard } from '@/lib/wizard/wizardRepo'
 import { ChatConfigurator } from '../../services/chat/_components/ChatConfigurator'
 import { FormConfigurator } from '../../services/form/_components/FormConfigurator'
 import { SpeakConfigurator } from '../../services/speak/_components/SpeakConfigurator'
-import { WizardConfigurator } from '../../services/wizard/_components/configurator/WizardConfigurator'
+import { TourPages, type TourView } from './TourPages'
 import { AssistantPromptCard } from './AssistantPromptCard'
 import { AssistantRail } from './AssistantRail'
 import { ConfigDrawer, ConfigStack, parseConfigKey, type ConfigTarget } from './AssistantConfig'
@@ -33,7 +33,6 @@ import { AssistantWorkflow, servicesFor, type EngineSummary } from './AssistantW
 import { NewAssistantWizard } from './NewAssistantWizard'
 
 export type AssistantBehaviour = { chat: ChatServiceConfig; voice: SpeakServiceConfig; form: FormServiceConfig }
-type BusinessTour = Awaited<ReturnType<typeof getOrCreateBusinessWizard>>
 
 type Props = {
   roomName: string
@@ -41,10 +40,15 @@ type Props = {
   assistants: AssistantSummary[]
   selected: AssistantSummary | null
   behaviour: AssistantBehaviour | null
-  tour: BusinessTour | null
+  /** Set when the open assistant runs the website tour. */
+  tour: TourView | null
   tourAssistantId: string | null
+  /** The connected website's address (the Tour assistant's first page). */
+  websiteUrl: string | null
+  /** A tour page was asked for (?page=): open the tour editor on it. */
+  openTour?: boolean
   /** The new-assistant steps are open: for this service, or 'pick' to choose one first. */
-  newService: AssistantService | 'pick' | null
+  newService: SlotService | 'pick' | null
   /** The shared AI engine (model + voice), shown in the header. */
   engine: EngineSummary
   voiceLabel: string
@@ -106,22 +110,20 @@ export function AssistantWorkspace(props: Props) {
           onOpen={(assistant) => go(`/ai-agents/assistants?assistant=${assistant.id}`)}
           onCreate={openCreate}
           onDelete={setToDelete}
+          onShowDetail={selected ? () => go(`/ai-agents/assistants?assistant=${selected.id}`) : undefined}
         />
       </aside>
 
       <section className={cn('min-h-0 min-w-0 flex-1 flex-col', detailOpen ? 'flex' : 'hidden md:flex')}>
-        {selected ? (
-          <button
-            type="button"
-            onClick={() => go('/ai-agents/assistants?list')}
-            className="mx-4 mt-3 inline-flex items-center gap-1 self-start text-sm text-muted-foreground hover:text-foreground md:hidden"
-          >
-            Assistants
-          </button>
-        ) : null}
-
         {selected && props.behaviour ? (
-          <AssistantDetail {...props} assistant={selected} behaviour={props.behaviour} onDirtyChange={onDirtyChange} onCreate={openCreate} />
+          <AssistantDetail
+            {...props}
+            assistant={selected}
+            behaviour={props.behaviour}
+            onDirtyChange={onDirtyChange}
+            onCreate={openCreate}
+            onShowList={() => go(`/ai-agents/assistants?assistant=${selected.id}&list`)}
+          />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
             {assistants.length ? 'Pick an assistant on the left.' : 'No assistants yet.'}
@@ -137,6 +139,7 @@ export function AssistantWorkspace(props: Props) {
         open={Boolean(newService)}
         initialService={newService && newService !== 'pick' ? newService : null}
         businessName={props.businessName}
+        websiteUrl={props.websiteUrl}
         onClose={() => router.replace(here)}
         onCreated={(id) => {
           router.push(`/ai-agents/assistants?assistant=${id}`)
@@ -183,6 +186,7 @@ function AssistantDetail({
   roomName,
   tour,
   tourAssistantId,
+  openTour,
   engine,
   voiceLabel,
   voiceSpeaksBangla,
@@ -190,7 +194,14 @@ function AssistantDetail({
   emailReady,
   onDirtyChange,
   onCreate,
-}: Props & { assistant: AssistantSummary; behaviour: AssistantBehaviour; onDirtyChange: (dirty: boolean) => void; onCreate: () => void }) {
+  onShowList,
+}: Props & {
+  assistant: AssistantSummary
+  behaviour: AssistantBehaviour
+  onDirtyChange: (dirty: boolean) => void
+  onCreate: () => void
+  onShowList: () => void
+}) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [renaming, setRenaming] = useState(false)
@@ -201,12 +212,13 @@ function AssistantDetail({
   const firstService: AssistantService = assistant.service ?? assistant.inUse[0] ?? 'chat'
   // The drawer: which editor it shows, and whether it's open. The behaviour editor for `service`
   // stays mounted while closed, so its unsaved edits survive closing the drawer.
+  const startOnTour = Boolean(openTour && tour)
   const [drawer, setDrawer] = useState<{ open: boolean; target: ConfigTarget; nonce: number }>({
-    open: false,
-    target: { group: 'prompt' },
+    open: startOnTour,
+    target: startOnTour ? { group: 'behaviour', service: 'tour' } : { group: 'prompt' },
     nonce: 0,
   })
-  const [service, setService] = useState<AssistantService>(firstService)
+  const [service, setService] = useState<AssistantService>(startOnTour ? 'tour' : firstService)
 
   const handleDirty = useCallback(
     (dirty: boolean) => {
@@ -261,7 +273,7 @@ function AssistantDetail({
     run(() => renameAssistant(assistant.id, clean), 'Renamed', () => setRenaming(false))
   }
 
-  const runFor = (target: AssistantService) =>
+  const runFor = (target: SlotService) =>
     run(() => linkAssistantToService(target, assistant.id), target === 'tour' ? 'Now guiding your Tour' : `Now running ${ASSISTANT_SERVICE_META[target].label}`)
 
   // The workflow title doubles as the rename control.
@@ -320,13 +332,21 @@ function AssistantDetail({
         ownerEmail={ownerEmail}
         emailReady={emailReady}
       />
+    ) : service === 'whatsapp' || service === 'email' || service === 'project' ? (
+      <ChannelBehaviour
+        service={service}
+        assistant={assistant}
+        live={live(service)}
+        pending={pending}
+        onUse={() => (service === 'project' ? undefined : runFor(service))}
+      />
     ) : tour && tourAssistantId === assistant.id ? (
-      <WizardConfigurator key={`tour-${tour.slug}`} part="assistant" initialWizard={tour} assistantName={assistant.name} />
+      <TourPages assistantId={assistant.id} assistantName={assistant.name} tour={tour} />
     ) : (
       <div className="rounded-2xl border border-dashed border-border p-6 text-center">
         <p className="font-medium">This guide isn&apos;t running your tour</p>
         <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-          Your business tour has one set of steps. Make this assistant its guide to write and edit them here.
+          Your website has one tour. Make this assistant its guide to add your pages and edit what it says at each section.
         </p>
         <Button className="mt-4" disabled={pending} onClick={() => runFor('tour')}>
           Use for Tour
@@ -343,11 +363,8 @@ function AssistantDetail({
         engine={engine}
         emailReady={emailReady}
         titleSlot={titleSlot}
-        headerActions={
-          <button type="button" onClick={onCreate}>
-            + Add assistant
-          </button>
-        }
+        primaryAction={{ label: '+ Add assistant', onClick: onCreate }}
+        markAction={{ label: 'Show assistants', icon: <PanelLeftOpen aria-hidden />, onClick: onShowList }}
         onConfigure={onConfigure}
         stackTop={
           <ConfigStack
@@ -391,6 +408,48 @@ function AssistantDetail({
           />
         }
       />
+    </div>
+  )
+}
+
+const CHANNEL_NOTES: Record<'whatsapp' | 'email' | 'project', string> = {
+  whatsapp: 'Answers people who message your WhatsApp number. It writes short, plain messages; edit how it sounds in its prompt (P).',
+  email: 'Drafts a reply to every email that is not about a project. The draft waits in Messages: you check it and press Send.',
+  project: 'Answers about this project only, on its page, on calls, on WhatsApp and by email. Its price, dates and details come from the project itself, so they are never out of date here.',
+}
+
+/** WhatsApp, Email and project assistants: everything they do is in their prompt. */
+function ChannelBehaviour({
+  service,
+  assistant,
+  live,
+  pending,
+  onUse,
+}: {
+  service: 'whatsapp' | 'email' | 'project'
+  assistant: AssistantSummary
+  live: boolean
+  pending: boolean
+  onUse: () => void
+}) {
+  const href = service === 'project' && assistant.project ? `/projects/${assistant.project.id}` : ASSISTANT_SERVICE_META[service].servicePath
+  return (
+    <div className="rounded-2xl border border-border p-6">
+      <p className="font-medium">
+        {service === 'project' && assistant.project ? assistant.project.title : ASSISTANT_SERVICE_META[service].label}
+        <span className="ml-2 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">{live ? 'live' : 'off'}</span>
+      </p>
+      <p className="mt-1 text-sm text-muted-foreground">{CHANNEL_NOTES[service]}</p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {!live && service !== 'project' ? (
+          <Button disabled={pending} onClick={onUse}>
+            Use for {ASSISTANT_SERVICE_META[service].label}
+          </Button>
+        ) : null}
+        <Button variant="outline" asChild>
+          <Link href={href}>{service === 'project' ? 'Open the project' : service === 'email' ? 'Open Messages' : 'WhatsApp settings'}</Link>
+        </Button>
+      </div>
     </div>
   )
 }

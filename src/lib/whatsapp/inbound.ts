@@ -1,8 +1,7 @@
 import { prismaClient } from '@/lib/prismaClient'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { generateRoomChatReply } from '@/lib/services/chatReply'
-import { chatStyleInstruction } from '@/lib/services/persona'
-import { getBusinessServices } from '@/lib/services/serviceConfig'
+import { channelAssistant } from '@/lib/agents/ownAssistants'
 import { claimDelivery, type ResolvedConnection } from '@/lib/whatsapp/connection'
 import { sendText } from '@/lib/whatsapp/kapso'
 import { appendToConversation } from '@/lib/messages/conversationStore'
@@ -94,13 +93,14 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
     return
   }
 
-  const { chat } = await getBusinessServices(business.workspaceId)
+  // The WhatsApp assistant answers (made the first time it is needed), never the website chat's.
+  const persona = await channelAssistant(business, 'whatsapp')
   const result = await generateRoomChatReply({
     roomName: business.roomName,
     message: text,
     sessionId,
-    extraInstruction: `${chatStyleInstruction(chat.config)}\n${WHATSAPP_STYLE}`,
-    persona: chat.agent,
+    extraInstruction: WHATSAPP_STYLE,
+    persona,
   })
   if (!result.ok) {
     console.warn('[whatsapp] no reply generated', result.status, result.error)
@@ -138,7 +138,7 @@ async function answerProjectMessage(
     if (conversation?.aiPausedAt) await sendOfferChatAlert({ ...alert, reason: 'waiting' })
     return
   }
-  const setup = await projectChatSetup(chat.offer, chat.roomName, chat.contactId)
+  const setup = await projectChatSetup(chat.offer, chat.contactId)
   const result = await generateRoomChatReply({
     roomName: chat.roomName,
     message: incoming.text,

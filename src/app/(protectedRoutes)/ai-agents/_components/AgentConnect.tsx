@@ -61,7 +61,7 @@ function stepsFor(client: ConnectClient, assistant: AssistantSummary, service: A
       steps.push({
         label: 'Build the tour',
         note: 'Asks your website addresses, then reads the sections from your dev server or your GitHub repo.',
-        code: 'npx @sts-ai/cli tour',
+        code: 'npx @sts-ai/cli website',
         kind: 'command',
       })
     }

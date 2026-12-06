@@ -167,7 +167,7 @@ anything for the business; never invent prices, offers or claims. Keep Bangla ex
    the guide says at each section; edits go in sts-ai → AI Agents → Tour.
 5. New pages start off. Turn one on with \`set_tour_page_on\` only when the creator says so.
 
-Terminal alternative: \`npx @sts-ai/cli tour\` asks the same questions step by step.
+Terminal alternative: \`npx @sts-ai/cli website\` asks the same questions step by step.
 
 ## Assistants and services
 

@@ -55,7 +55,7 @@ services are on is switched in **sts-ai → Services**.
 ## Your website tour
 
 ```bash
-npx @sts-ai/cli tour
+npx @sts-ai/cli website
 ```
 
 Run it in your website folder. It asks:
@@ -75,7 +75,7 @@ records the voice).
 Every question has an option, so an AI agent or a script can run it without questions:
 
 ```bash
-npx --yes @sts-ai/cli@1 tour --site https://you.com,https://www.you.com --from local --pages /,/pricing --write
+npx --yes @sts-ai/cli@1 website --site https://you.com,https://www.you.com --from local --pages /,/pricing --write
 ```
 
 | Option | |

@@ -2,7 +2,7 @@ import { hostname } from 'node:os'
 import { VERSION } from './version.js'
 
 export type Client = 'claude' | 'antigravity' | 'codex' | 'cursor'
-/** Who the login is for: an AI agent, or this CLI on its own (`tour`, `assistant`, `init --no-agent`). */
+/** Who the login is for: an AI agent, or this CLI on its own (`website`, `assistant`, `init --no-agent`). */
 export type LoginClient = Client | 'terminal'
 
 const HEADERS = { 'Content-Type': 'application/json', 'User-Agent': `sts-ai-cli/${VERSION}` }

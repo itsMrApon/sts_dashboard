@@ -20,7 +20,7 @@ ${bold('Usage')}
   npx @sts-ai/cli init                 asks what to connect (run it inside your website's folder)
   npx --yes @sts-ai/cli@1 init --client claude --write                     AI agent only
   npx --yes @sts-ai/cli@1 init --client claude --site https://you.com --write   agent + website
-  npx @sts-ai/cli tour                 build your website tour, page by page (asks everything)
+  npx @sts-ai/cli website              build your website tour, page by page (asks everything)
   npx @sts-ai/cli assistant [id]       edit an assistant's prompt, first message or language
   npx @sts-ai/cli openreply            Instagram comment-to-DM (OpenReply) on your own Docker
   npx @sts-ai/cli whoami
@@ -36,7 +36,7 @@ ${bold('init options')}
   --no-browser      print the approval link instead of opening it
   --url <url>       sts-ai server (default ${DEFAULT_URL}, or $STS_AI_URL)
 
-${bold('tour')}: asks your website addresses, where to read your pages (the running dev server or your
+${bold('website')}: asks your website addresses, where to read your pages (the running dev server or your
 GitHub repo) and which pages; tags untagged sections in your code; the Tour assistant writes each page.
 New pages start off. Every option below skips its question:
   --site <a,b>          website addresses to add (the live site, www, staging…)
@@ -338,7 +338,7 @@ async function init(flags: Flags) {
       console.log(`  ${n++}. Build your own chat box, orb, form or tour with the SDK:\n`)
       console.log(exampleFor(todo.site).split('\n').map((line) => `       ${dim(line)}`).join('\n'))
       console.log(`\n     The SDK has no look of its own: nothing shows until a component uses a hook.`)
-      console.log(`     For the scroll tour, run ${bold('npx @sts-ai/cli tour')}: it tags your sections and writes each page.`)
+      console.log(`     For the scroll tour, run ${bold('npx @sts-ai/cli website')}: it tags your sections and writes each page.`)
       console.log(`     Every hook and example: ${cyan('https://www.npmjs.com/package/@sts-ai/sdk')}`)
     }
     console.log('')
@@ -466,7 +466,7 @@ async function openreply(flags: Flags) {
   }
 }
 
-async function tour(flags: Flags) {
+async function website(flags: Flags) {
   const baseUrl = baseUrlFrom(flags)
   const ask = flags.write ? null : prompter()
   if (!ask && !flags.pages) throw new Error('Without a terminal to ask in, say which pages: --pages /,/pricing')
@@ -551,9 +551,9 @@ async function main() {
   if (command === 'whoami') return whoami(flags)
   if (command === 'logout') return logout(flags)
   if (command === 'openreply') return openreply(flags)
-  if (command === 'tour') return tour(flags)
+  if (command === 'website' || command === 'tour') return website(flags)
   if (command === 'assistant') return assistant(flags)
-  throw new Error(`Unknown command "${command}". Try: init, tour, assistant, openreply, whoami, logout`)
+  throw new Error(`Unknown command "${command}". Try: init, website, assistant, openreply, whoami, logout`)
 }
 
 main().catch((error: unknown) => {

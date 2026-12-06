@@ -9,7 +9,7 @@ import { applyTags, listPages, planTags, sectionsFromCode, sectionsFromDevServer
 import { bold, cyan, dim, green, red, type Ask } from './ui.js'
 
 /**
- * `npx @sts-ai/cli tour`: the website tour from the terminal. The creator says where the site runs
+ * `npx @sts-ai/cli website` (`tour` still works): the website tour from the terminal. The creator says where the site runs
  * (one or more addresses) and where to read it (the running dev server, or the GitHub repo), picks
  * pages, and the Tour assistant writes each page. The same sts-ai tools Claude Code and Antigravity
  * use (list_tour_pages, build_tour_page, set_tour_page_on), so every path ends the same way.
@@ -237,7 +237,7 @@ export async function runTour(options: TourOptions, ask: Ask | null, login: () =
           sections: usable,
           replace,
           task: 'Website tour from the sts-ai CLI',
-          why: `The creator picked ${pathOnly} in \`npx @sts-ai/cli tour\`.`,
+          why: `The creator picked ${pathOnly} in \`npx @sts-ai/cli website\`.`,
         })
         const outcome = (result.structured?.result ?? null) as BuiltPage | null
         if (!outcome) throw new Error(result.text || 'No answer.')

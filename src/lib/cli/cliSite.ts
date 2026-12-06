@@ -77,3 +77,34 @@ export async function setupCliSite(userId: string, input: { origins: string[]; r
   })
   return { ok: true, siteKey, allowedOrigins, businessName: business.name, replaced: Boolean(existing) }
 }
+
+export type CliSiteOriginsResult =
+  | { ok: true; allowedOrigins: string[]; added: string[] }
+  | { ok: false; code: 'NO_BUSINESS' | 'NO_ORIGIN' | 'NO_KEY' }
+  | { ok: false; code: 'ORIGIN_CLAIMED'; claimed: string[] }
+
+/**
+ * Adds website addresses to the creator's live key without making a new key (a site can run on
+ * several addresses: the live domain, www, a staging copy, localhost). Never removes one.
+ */
+export async function addCliSiteOrigins(userId: string, input: { origins: string[] }): Promise<CliSiteOriginsResult> {
+  const business = await getCreatorBusiness(userId)
+  if (!business) return { ok: false, code: 'NO_BUSINESS' }
+  const origins = normalizeOrigins(input.origins).slice(0, 10)
+  if (origins.length === 0) return { ok: false, code: 'NO_ORIGIN' }
+
+  const existing = await prismaClient.roomEmbedConfig.findUnique({
+    where: { roomName: business.roomName },
+    select: { allowedOrigins: true, enabled: true },
+  })
+  if (!existing?.enabled) return { ok: false, code: 'NO_KEY' }
+  const added = origins.filter((origin) => !existing.allowedOrigins.includes(origin))
+  if (!added.length) return { ok: true, allowedOrigins: existing.allowedOrigins, added: [] }
+
+  const claimed = await findOriginsClaimedElsewhere(business.roomName, added)
+  if (claimed.length) return { ok: false, code: 'ORIGIN_CLAIMED', claimed }
+
+  const allowedOrigins = normalizeOrigins([...existing.allowedOrigins, ...added]).slice(0, 20)
+  await prismaClient.roomEmbedConfig.update({ where: { roomName: business.roomName }, data: { allowedOrigins } })
+  return { ok: true, allowedOrigins, added: added.filter((origin) => allowedOrigins.includes(origin)) }
+}

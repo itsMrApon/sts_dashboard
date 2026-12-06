@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
-import { pollLogin, readBrainHeadline, revokeToken, setupSite, startLogin, type Client } from './api.js'
-import { CLIENT_LABEL, configureClient, describeChanges } from './clients.js'
+import { pollLogin, readBrainHeadline, revokeToken, setupSite, startLogin, type Client, type LoginClient } from './api.js'
+import { CLIENT_LABEL, configureClient, describeChanges, writeAgentGuide } from './clients.js'
 import { detectSite, exampleFor, FRAMEWORK_LABEL, installSdk, pointsAtSite, SDK_PACKAGE, wireSdk, type SiteProject } from './site.js'
 import { credentialsPath, forgetLogin, loadLogin, saveLogin } from './store.js'
 import { installOpenReply, OPENREPLY_PORT } from './openreply.js'
+import { runTour } from './tour.js'
+import { runAssistant } from './assistant.js'
 import { bold, cyan, dim, green, prompter, red, tty, type Ask } from './ui.js'
 import { VERSION } from './version.js'
 
 const DEFAULT_URL = 'https://sudotechserve.com'
-const CLIENTS: Client[] = ['claude', 'codex', 'cursor']
+const CLIENTS: Client[] = ['claude', 'antigravity', 'codex', 'cursor']
 
 const HELP = `
 ${bold('sts-ai')} ${dim(`v${VERSION}`)}: connect your AI agent and your website to sts-ai
@@ -18,12 +20,14 @@ ${bold('Usage')}
   npx @sts-ai/cli init                 asks what to connect (run it inside your website's folder)
   npx --yes @sts-ai/cli@1 init --client claude --write                     AI agent only
   npx --yes @sts-ai/cli@1 init --client claude --site https://you.com --write   agent + website
+  npx @sts-ai/cli tour                 build your website tour, page by page (asks everything)
+  npx @sts-ai/cli assistant [id]       edit an assistant's prompt, first message or language
   npx @sts-ai/cli openreply            Instagram comment-to-DM (OpenReply) on your own Docker
   npx @sts-ai/cli whoami
   npx @sts-ai/cli logout
 
 ${bold('init options')}
-  --client <name>   claude (default), codex or cursor
+  --client <name>   claude (default), antigravity, codex or cursor
   --site [url]      also set up the website in this folder (url = where it runs; localhost always works)
   --no-agent        only the website
   --write           do it without questions (without it, a terminal asks; elsewhere it only shows the plan)
@@ -31,6 +35,20 @@ ${bold('init options')}
   --relogin         ask for a new approval even if this computer is already connected
   --no-browser      print the approval link instead of opening it
   --url <url>       sts-ai server (default ${DEFAULT_URL}, or $STS_AI_URL)
+
+${bold('tour')}: asks your website addresses, where to read your pages (the running dev server or your
+GitHub repo) and which pages; tags untagged sections in your code; the Tour assistant writes each page.
+New pages start off. Every option below skips its question:
+  --site <a,b>          website addresses to add (the live site, www, staging…)
+  --from <local|github> read pages from the dev server (default) or the repo
+  --dev-url <url>       dev server address (default http://localhost:<your dev port>)
+  --repo <url>          GitHub repo (default: this folder's git remote)
+  --branch <name>       branch to read from the repo
+  --pages </,/pricing>  pages to write
+  --no-tag              never add data-sts-step to your code
+  --replace             rewrite pages already in the tour
+  --on                  turn the written pages on (records the voice)
+  --write               no questions at all (needs --pages)
 
 ${bold('openreply')}: installs OpenReply (open-source Instagram comment-to-DM) with Docker, connects
 your AI agent to your sts-ai Brain so it can write the campaigns, and tells you how to link the two.
@@ -60,10 +78,18 @@ type Flags = {
   port?: string
   publicUrl?: string
   email?: string
+  from?: string
+  devUrl?: string
+  repo?: string
+  branch?: string
+  pages?: string
+  tag: boolean
+  on: boolean
+  replace: boolean
 }
 
 function parse(argv: string[]): Flags {
-  const flags: Flags = { _: [], agent: true, write: false, replaceKey: false, relogin: false, browser: true, help: false }
+  const flags: Flags = { _: [], agent: true, write: false, replaceKey: false, relogin: false, browser: true, help: false, tag: true, on: false, replace: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     const [key, inline] = arg.startsWith('--') ? arg.slice(2).split('=', 2) : [null, null]
@@ -81,6 +107,14 @@ function parse(argv: string[]): Flags {
     else if (key === 'public-url') flags.publicUrl = value()
     else if (key === 'email') flags.email = value()
     else if (key === 'no-brain') flags.agent = false
+    else if (key === 'from') flags.from = value()
+    else if (key === 'dev-url') flags.devUrl = value()
+    else if (key === 'repo') flags.repo = value()
+    else if (key === 'branch') flags.branch = value()
+    else if (key === 'pages') flags.pages = value()
+    else if (key === 'no-tag') flags.tag = false
+    else if (key === 'on') flags.on = true
+    else if (key === 'replace') flags.replace = true
     else if (key === 'help' || arg === '-h') flags.help = true
     else if (key === 'version' || arg === '-v') {
       console.log(VERSION)
@@ -118,7 +152,7 @@ function openBrowser(url: string) {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function login(baseUrl: string, client: Client, browser: boolean) {
+async function login(baseUrl: string, client: LoginClient, browser: boolean) {
   const start = await startLogin(baseUrl, client)
   // Built from the address this CLI was given, so it matches the server it is talking to.
   const verificationUrl = `${baseUrl}/cli/authorize?code=${encodeURIComponent(start.userCode)}`
@@ -196,7 +230,7 @@ async function plan(flags: Flags, ask: Ask | null): Promise<Plan> {
       'What do you want to connect?',
       [
         { value: 'both', label: `Both: your AI agent and this website (${FRAMEWORK_LABEL[detected.framework]})` },
-        { value: 'agent', label: 'My AI agent (Claude Code, Codex, Cursor)' },
+        { value: 'agent', label: 'My AI agent (Claude Code, Antigravity, Codex, Cursor)' },
         { value: 'site', label: 'This website only' },
       ],
       'both',
@@ -268,7 +302,7 @@ async function init(flags: Flags) {
       }
     }
 
-    const saved = await ensureLogin(baseUrl, todo.agent ?? (flags.client as Client) ?? 'claude', flags)
+    const saved = await ensureLogin(baseUrl, todo.agent ?? 'terminal', flags)
 
     if (todo.agent) {
       const headline = await readBrainHeadline(saved.mcpUrl, saved.token)
@@ -276,6 +310,11 @@ async function init(flags: Flags) {
       console.log(`  ${green('✓')} ${result.done}`)
       if (headline) console.log(`  ${green('✓')} Business brain reachable: ${bold(headline)}`)
       if (result.note) console.log(`\n  ${result.note}`)
+      // In a website folder, the agent also gets a short guide to setting up sts-ai there.
+      if (todo.site) {
+        const guide = writeAgentGuide(todo.agent, todo.site.root)
+        if (guide) console.log(`  ${green('✓')} ${guide}`)
+      }
     }
 
     const allowedOrigins = todo.site ? await connectSite(baseUrl, saved.token, todo.site, todo.siteUrl, flags, ask) : []
@@ -284,6 +323,7 @@ async function init(flags: Flags) {
     let n = 1
     if (todo.agent) {
       console.log(`  ${n++}. Restart ${CLIENT_LABEL[todo.agent]}, then ask: ${cyan('"Read my sts-ai business brain and summarise my business."')}`)
+      if (todo.site) console.log(`  ${n++}. Or: ${cyan('"Set up my sts-ai website tour."')} It tags your sections and writes each page with you.`)
       console.log(`  ${n++}. Copy a prompt from ${cyan(`${baseUrl}/social`)} and paste it in.`)
     }
     if (todo.site) {
@@ -298,7 +338,7 @@ async function init(flags: Flags) {
       console.log(`  ${n++}. Build your own chat box, orb, form or tour with the SDK:\n`)
       console.log(exampleFor(todo.site).split('\n').map((line) => `       ${dim(line)}`).join('\n'))
       console.log(`\n     The SDK has no look of its own: nothing shows until a component uses a hook.`)
-      console.log(`     For the scroll tour, mark sections with ${bold('data-sts-step="<step id>"')}.`)
+      console.log(`     For the scroll tour, run ${bold('npx @sts-ai/cli tour')}: it tags your sections and writes each page.`)
       console.log(`     Every hook and example: ${cyan('https://www.npmjs.com/package/@sts-ai/sdk')}`)
     }
     console.log('')
@@ -308,7 +348,7 @@ async function init(flags: Flags) {
 }
 
 /** The saved login for this server, checked, or a new one approved in the browser. */
-async function ensureLogin(baseUrl: string, client: Client, flags: Flags) {
+async function ensureLogin(baseUrl: string, client: LoginClient, flags: Flags) {
   let saved = flags.relogin ? null : loadLogin(baseUrl)
   if (saved) {
     const headline = await readBrainHeadline(saved.mcpUrl, saved.token)
@@ -426,6 +466,46 @@ async function openreply(flags: Flags) {
   }
 }
 
+async function tour(flags: Flags) {
+  const baseUrl = baseUrlFrom(flags)
+  const ask = flags.write ? null : prompter()
+  if (!ask && !flags.pages) throw new Error('Without a terminal to ask in, say which pages: --pages /,/pricing')
+  try {
+    console.log(`\n${bold('sts-ai')} ${dim(`v${VERSION}`)}  ${dim(baseUrl)}  ${dim('website tour')}`)
+    await runTour(
+      {
+        baseUrl,
+        sites: flags.site,
+        from: flags.from,
+        devUrl: flags.devUrl,
+        repo: flags.repo,
+        branch: flags.branch,
+        pages: flags.pages,
+        tag: flags.tag,
+        on: flags.on,
+        replace: flags.replace,
+        write: flags.write,
+      },
+      ask,
+      () => ensureLogin(baseUrl, 'terminal', flags),
+    )
+  } finally {
+    ask?.close()
+  }
+}
+
+async function assistant(flags: Flags) {
+  const baseUrl = baseUrlFrom(flags)
+  const ask = prompter()
+  if (!ask) throw new Error('Run this in a terminal: it asks what to change.')
+  try {
+    console.log(`\n${bold('sts-ai')} ${dim(`v${VERSION}`)}  ${dim(baseUrl)}`)
+    await runAssistant({ baseUrl, id: flags._[1] }, ask, () => ensureLogin(baseUrl, 'terminal', flags))
+  } finally {
+    ask.close()
+  }
+}
+
 async function whoami(flags: Flags) {
   const baseUrl = baseUrlFrom(flags)
   const saved = loadLogin(baseUrl)
@@ -471,7 +551,9 @@ async function main() {
   if (command === 'whoami') return whoami(flags)
   if (command === 'logout') return logout(flags)
   if (command === 'openreply') return openreply(flags)
-  throw new Error(`Unknown command "${command}". Try: init, openreply, whoami, logout`)
+  if (command === 'tour') return tour(flags)
+  if (command === 'assistant') return assistant(flags)
+  throw new Error(`Unknown command "${command}". Try: init, tour, assistant, openreply, whoami, logout`)
 }
 
 main().catch((error: unknown) => {

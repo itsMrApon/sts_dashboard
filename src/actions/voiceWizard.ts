@@ -4,14 +4,11 @@ import { revalidatePath } from 'next/cache'
 import { onAuthenticateUser } from '@/actions/auth'
 import { prismaClient } from '@/lib/prismaClient'
 import { buildTourPage } from '@/lib/wizard/buildTourPage'
+import { setWizardPublishedForOwner } from '@/lib/wizard/publishWizard'
 import { getWizardForOwner } from '@/lib/wizard/wizardRepo'
 import { pageLabel } from '@/lib/wizard/tourPages'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
-import { getBusinessServices } from '@/lib/services/serviceConfig'
-import { PAID_ACCESS_ERROR, userCanGoLive } from '@/lib/billing/paidAccess'
-import { getWebsiteConnection } from '@/lib/embed/websiteConnection'
-import { WEBSITE_REQUIRED_ERROR } from '@/lib/embed/websiteConnectionShared'
-import { pregenerateClips, pruneStaleClips } from '@/lib/wizard/wizardAudio'
+import { pruneStaleClips } from '@/lib/wizard/wizardAudio'
 import {
   WIZARD_LIMITS,
   isWizardLanguage,
@@ -118,32 +115,10 @@ export async function setVoiceWizardPublished(
 ): Promise<ActionResult<{ audioFailures: number; audioKeyMissing: boolean }>> {
   const userId = await requireUserId()
   if (!userId) return { ok: false, error: 'UNAUTHENTICATED' }
-  const wizard = await getWizardForOwner(slug, userId)
-  if (!wizard) return { ok: false, error: 'Wizard not found' }
-  if (published && wizard.steps.length === 0) return { ok: false, error: 'Add steps before publishing' }
-  if (published && !(await userCanGoLive(userId))) return { ok: false, error: PAID_ACCESS_ERROR }
-  // The business tour needs its Tour assistant (product tours use the product's own agent).
-  if (published && !wizard.webinarId) {
-    const business = await getCreatorBusiness(userId)
-    const tour = business ? (await getBusinessServices(business.workspaceId)).tour : null
-    if (!tour?.agent) return { ok: false, error: 'Pick a Tour assistant first (AI Agents → New assistant → Tour).' }
-    if (!wizard.isPublished && business && !(await getWebsiteConnection(business.roomName)).connected) {
-      return { ok: false, error: WEBSITE_REQUIRED_ERROR }
-    }
-  }
-
-  // Pre-render narration so the first visitor gets instant audio (English / Cartesia only).
-  const { failed, missingKey } =
-    published && wizard.language === 'en'
-      ? await pregenerateClips(wizard.id, userId, wizard.voice, wizard.steps)
-      : { failed: 0, missingKey: false }
-
-  await prismaClient.voiceWizard.update({
-    where: { id: wizard.id },
-    data: { isPublished: published, publishedAt: published ? new Date() : null },
-  })
-  revalidateWizard(wizard.webinarId)
-  return { ok: true, audioFailures: failed, audioKeyMissing: missingKey }
+  const result = await setWizardPublishedForOwner(userId, slug, published)
+  if (!result.ok) return result
+  revalidateWizard(result.webinarId)
+  return { ok: true, audioFailures: result.audioFailures, audioKeyMissing: result.audioKeyMissing }
 }
 
 /**

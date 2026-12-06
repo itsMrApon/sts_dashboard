@@ -7,6 +7,7 @@ import { MESSAGE_TOOLS } from './areas/messages'
 import { REQUEST_TOOLS } from './areas/requests'
 import { SERVICE_TOOLS } from './areas/services'
 import { SOCIAL_TOOLS } from './areas/social'
+import { TOUR_TOOLS } from './areas/tour'
 import type { AgentTool } from './types'
 
 /**
@@ -21,6 +22,7 @@ export const AGENT_TOOLS: AgentTool[] = [
   ...MESSAGE_TOOLS,
   ...SOCIAL_TOOLS,
   ...SERVICE_TOOLS,
+  ...TOUR_TOOLS,
   ...REQUEST_TOOLS,
 ]
 

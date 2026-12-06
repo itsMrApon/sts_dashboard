@@ -358,3 +358,17 @@ sakuga-toast { --sk-toast-max: min(380px, calc(100vw - 32px)); }
 .a2ui-chat .a2ui-button {
   margin-inline: 0;
 }
+
+/*
+ * Assistant editor (AI Agents → an assistant's Connect, Prompt and Behaviour drawer): the same flat,
+ * square look as the workflow canvas beside it. Dots, avatars and switches stay round.
+ */
+@layer utilities {
+  /* In the utilities layer: Tailwind's own important utilities (rounded-full) would beat it from outside. */
+  .cfg-flat *:not(.rounded-full:empty, [data-slot='switch'], [data-slot='switch-thumb'], [data-slot='avatar'], [data-slot='avatar'] *) {
+    border-radius: 0 !important;
+  }
+  .cfg-flat :is(.shadow-xs, .shadow-sm, .shadow, .shadow-md, .shadow-lg) {
+    box-shadow: none !important;
+  }
+}

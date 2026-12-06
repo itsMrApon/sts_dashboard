@@ -15,7 +15,7 @@ export const POST = withRouteErrors('api/cli/login/start', async function POST(r
   }
   const body = await readJsonObject<{ client: string; deviceName: string }>(request)
   if (!isCliClient(body?.client)) {
-    return NextResponse.json({ error: 'client must be claude, codex or cursor' }, { status: 400 })
+    return NextResponse.json({ error: 'client must be claude, codex, cursor, antigravity or terminal' }, { status: 400 })
   }
   const deviceName = typeof body?.deviceName === 'string' ? body.deviceName.replace(/[^\p{L}\p{N} ._'-]/gu, '').trim() : null
 

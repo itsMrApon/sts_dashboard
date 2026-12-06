@@ -17,6 +17,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { PlainControls } from '@/components/sakuga/SakugaScope'
 import { Input } from '@/components/ui/input'
 import { ASSISTANT_SERVICE_META, type AssistantService, type SlotService } from '@/lib/agents/assistantServices'
 import { guardAction } from '@/lib/clientActionErrors'
@@ -27,6 +28,7 @@ import { FormConfigurator } from '../../services/form/_components/FormConfigurat
 import { SpeakConfigurator } from '../../services/speak/_components/SpeakConfigurator'
 import { TourPages, type TourView } from './TourPages'
 import { AssistantPromptCard } from './AssistantPromptCard'
+import { AgentConnect, isConnectClient } from './AgentConnect'
 import { AssistantRail } from './AssistantRail'
 import { ConfigDrawer, ConfigStack, parseConfigKey, type ConfigTarget } from './AssistantConfig'
 import { AssistantWorkflow, servicesFor, type EngineSummary } from './AssistantWorkflow'
@@ -100,7 +102,8 @@ export function AssistantWorkspace(props: Props) {
   const detailOpen = Boolean(selected && !props.autoSelected)
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden border-t border-border bg-background md:flex-row">
+    <PlainControls>
+      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden border-t border-border bg-background md:flex-row">
       {/* Phones: the list, or the open assistant with a Back button. md+: the rail beside it. */}
       <aside className={cn('min-h-0 w-full flex-1 md:w-auto md:flex-none', detailOpen ? 'hidden md:flex' : 'flex')}>
         <AssistantRail
@@ -174,7 +177,8 @@ export function AssistantWorkspace(props: Props) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+      </div>
+    </PlainControls>
   )
 }
 
@@ -377,6 +381,7 @@ function AssistantDetail({
           />
         }
         stackMarks={[
+          { id: 'connect', label: 'C', title: 'Connect', active: activeTarget?.group === 'connect', onClick: () => openConfig({ group: 'connect', section: 'claude' }) },
           { id: 'prompt', label: 'P', title: 'Prompt', active: activeTarget?.group === 'prompt', onClick: () => openConfig({ group: 'prompt' }) },
           { id: 'behaviour', label: 'B', title: 'Behaviour', active: activeTarget?.group === 'behaviour', onClick: () => openConfig({ group: 'behaviour', service }) },
         ]}
@@ -392,6 +397,13 @@ function AssistantDetail({
               openConfig(drawer.target.group === 'prompt' ? { group: 'prompt', section } : { ...drawer.target, section })
             }
             onClose={() => setDrawer((current) => ({ ...current, open: false }))}
+            connect={
+              <AgentConnect
+                client={drawer.target.group === 'connect' && isConnectClient(drawer.target.section) ? drawer.target.section : 'claude'}
+                assistant={assistant}
+                service={service}
+              />
+            }
             prompt={
               <AssistantPromptCard
                 assistant={{

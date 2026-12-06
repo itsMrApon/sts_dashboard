@@ -24,7 +24,7 @@ const INSTRUCTIONS = [
   '(draft_reply, draft_email_to_lead) or touches connections (propose_connection, import_n8n_workflow,',
   'act_on_connection) waits for the creator in sts-ai → Notifications (the STS button, top right). So do changes to the website',
   'services and their assistants (create_assistant, set_service_assistant, update_assistant,',
-  'set_chat_greeting, set_form_questions, update_tour); set_service_on is applied at once.',
+  'set_chat_greeting, set_form_questions, update_tour); set_service_on, build_tour_page and set_tour_page_on are applied at once (new tour pages start off).',
   'Read list_services and list_assistants first. Pass a short `task` and a `why`;',
   'check results with get_request_status.',
 ].join(' ')

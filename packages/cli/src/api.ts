@@ -1,17 +1,20 @@
 import { hostname } from 'node:os'
 import { VERSION } from './version.js'
 
-export type Client = 'claude' | 'codex' | 'cursor'
+export type Client = 'claude' | 'antigravity' | 'codex' | 'cursor'
+/** Who the login is for: an AI agent, or this CLI on its own (`tour`, `assistant`, `init --no-agent`). */
+export type LoginClient = Client | 'terminal'
 
 const HEADERS = { 'Content-Type': 'application/json', 'User-Agent': `sts-ai-cli/${VERSION}` }
 const TIMEOUT_MS = 20_000
+const TOOL_TIMEOUT_MS = 180_000
 
-async function post<T>(url: string, body: unknown, token?: string): Promise<{ status: number; data: T | null }> {
+async function post<T>(url: string, body: unknown, token?: string, timeoutMs = TIMEOUT_MS): Promise<{ status: number; data: T | null }> {
   const res = await fetch(url, {
     method: 'POST',
     headers: token ? { ...HEADERS, Authorization: `Bearer ${token}`, Accept: 'application/json, text/event-stream' } : HEADERS,
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   const text = await res.text()
   let data: T | null = null
@@ -32,7 +35,7 @@ export type LoginStart = {
   mcpUrl: string
 }
 
-export async function startLogin(baseUrl: string, client: Client): Promise<LoginStart> {
+export async function startLogin(baseUrl: string, client: LoginClient): Promise<LoginStart> {
   const { status, data } = await post<LoginStart & { error?: string }>(`${baseUrl}/api/cli/login/start`, {
     client,
     deviceName: hostname().replace(/\.local$/, '').slice(0, 100),
@@ -98,4 +101,60 @@ export async function setupSite(baseUrl: string, token: string, input: { origins
   if (status === 409) return { status: 'exists', allowedOrigins: data?.allowedOrigins ?? [] }
   if (status !== 200 || !data?.siteKey) throw new Error(data?.error || `sts-ai answered ${status} while setting up the website.`)
   return { status: 'ok', siteKey: data.siteKey, allowedOrigins: data.allowedOrigins ?? [], businessName: data.businessName ?? '', replaced: Boolean(data.replaced) }
+}
+
+async function send<T>(method: 'PATCH' | 'GET', url: string, token: string, body?: unknown): Promise<{ status: number; data: T | null }> {
+  const res = await fetch(url, {
+    method,
+    headers: { ...HEADERS, Authorization: `Bearer ${token}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  })
+  const text = await res.text()
+  try {
+    return { status: res.status, data: text ? (JSON.parse(text) as T) : null }
+  } catch {
+    return { status: res.status, data: null }
+  }
+}
+
+/** Adds website addresses to the live key without making a new key (PATCH /api/cli/site). */
+export async function addSiteOrigins(baseUrl: string, token: string, origins: string[]): Promise<{ allowedOrigins: string[]; added: string[] }> {
+  const { status, data } = await send<{ allowedOrigins?: string[]; added?: string[]; error?: string }>('PATCH', `${baseUrl}/api/cli/site`, token, { origins })
+  if (status !== 200) throw new Error(data?.error || `sts-ai answered ${status} while adding the website addresses.`)
+  return { allowedOrigins: data?.allowedOrigins ?? [], added: data?.added ?? [] }
+}
+
+/** The website key status: is a key live, and on which addresses. */
+export async function siteStatus(baseUrl: string, token: string): Promise<{ configured: boolean; allowedOrigins: string[] }> {
+  const { status, data } = await send<{ configured?: boolean; allowedOrigins?: string[]; error?: string }>('GET', `${baseUrl}/api/cli/site`, token)
+  if (status !== 200) throw new Error(data?.error || `sts-ai answered ${status}.`)
+  return { configured: Boolean(data?.configured), allowedOrigins: data?.allowedOrigins ?? [] }
+}
+
+type ToolReply = {
+  result?: { content?: { type: string; text?: string }[]; isError?: boolean; structuredContent?: Record<string, unknown> }
+  error?: { message: string }
+}
+
+export type ToolResult = { text: string; structured: Record<string, unknown> | null }
+
+/**
+ * Calls one sts-ai tool over MCP: the same tools the creator's AI agent uses, so the terminal and
+ * Claude Code / Antigravity always do the same thing. Throws the tool's own message when it fails.
+ */
+export async function callTool(mcpUrl: string, token: string, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const call = await post<ToolReply>(
+    mcpUrl,
+    { jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name, arguments: args } },
+    token,
+    // Writing and recording a tour page takes a while (the AI writes, then the voice records).
+    TOOL_TIMEOUT_MS,
+  )
+  if (call.status === 401) throw new Error('The saved login was disconnected. Run: npx @sts-ai/cli init --relogin')
+  if (call.status !== 200) throw new Error(`sts-ai answered ${call.status}.`)
+  if (call.data?.error) throw new Error(call.data.error.message)
+  const text = call.data?.result?.content?.find((c) => c.type === 'text')?.text ?? ''
+  if (call.data?.result?.isError) throw new Error(text.replace(/^It failed: /, '') || `${name} failed.`)
+  return { text, structured: call.data?.result?.structuredContent ?? null }
 }

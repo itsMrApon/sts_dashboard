@@ -15,3 +15,12 @@ export const getWebsiteConnection = cache(async (roomName: string): Promise<Webs
   })
   return connectionFromOrigins(config?.enabled ? config.allowedOrigins : [])
 })
+
+/** Every website address the creator allowed (live ones and localhost), when the connection is on. */
+export const getWebsiteOrigins = cache(async (roomName: string): Promise<string[]> => {
+  const config = await prismaClient.roomEmbedConfig.findUnique({
+    where: { roomName },
+    select: { enabled: true, allowedOrigins: true },
+  })
+  return config?.enabled ? config.allowedOrigins : []
+})

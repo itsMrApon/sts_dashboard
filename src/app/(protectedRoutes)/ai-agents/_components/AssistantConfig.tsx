@@ -8,9 +8,13 @@ import { Button } from '@/components/ui/button'
 import { ASSISTANT_SERVICE_META, type AssistantService, type SlotService } from '@/lib/agents/assistantServices'
 import { estimateTokens } from '@/lib/agents/promptLint'
 import { cn } from '@/lib/utils'
+import { CONNECT_CLIENTS, isConnectClient } from './AgentConnect'
 
 /** What the drawer shows: the prompt, or one service's behaviour, optionally at a subsection. */
-export type ConfigTarget = { group: 'prompt'; section?: string } | { group: 'behaviour'; service: AssistantService; section?: string }
+export type ConfigTarget =
+  | { group: 'connect'; section?: string }
+  | { group: 'prompt'; section?: string }
+  | { group: 'behaviour'; service: AssistantService; section?: string }
 
 export const PROMPT_SECTIONS = [
   { id: 'language', label: 'Language' },
@@ -50,16 +54,17 @@ export const SERVICE_SECTIONS: Record<AssistantService, { id: string; label: str
   project: [],
 }
 
-/** Node gear keys: `prompt`, `prompt:<section>`, `behaviour:<service>[:<section>]`. */
+/** Node gear keys: `connect[:<client>]`, `prompt`, `prompt:<section>`, `behaviour:<service>[:<section>]`. */
 export function parseConfigKey(key: string): ConfigTarget | null {
   const [group, a, b] = key.split(':')
+  if (group === 'connect') return { group: 'connect', section: isConnectClient(a) ? a : 'claude' }
   if (group === 'prompt') return { group: 'prompt', section: a }
   if (group === 'behaviour' && a && a in SERVICE_SECTIONS) return { group: 'behaviour', service: a as AssistantService, section: b }
   return null
 }
 
 function anchorId(target: ConfigTarget): string | null {
-  if (!target.section) return null
+  if (!target.section || target.group === 'connect') return null
   return target.group === 'prompt' ? `prompt-${target.section}` : `studio-${target.section}`
 }
 
@@ -84,7 +89,7 @@ export function ConfigStack({ assistant, services, promptDirty, active, focusSer
     Boolean(
       active &&
         active.group === target.group &&
-        (active.group === 'prompt' || (target.group === 'behaviour' && active.service === target.service)) &&
+        (active.group !== 'behaviour' || (target.group === 'behaviour' && active.service === target.service)) &&
         (target.section === undefined || active.section === target.section),
     )
   const promptValues: Record<(typeof PROMPT_SECTIONS)[number]['id'], string> = {
@@ -95,6 +100,33 @@ export function ConfigStack({ assistant, services, promptDirty, active, focusSer
 
   return (
     <>
+      <p className="wb-stack-label">Work on it from</p>
+      <details className="wb-app" open>
+        <summary>
+          <span className="wb-app-mark" aria-hidden>
+            C
+          </span>
+          <strong>Connect</strong>
+          <small>agent · terminal</small>
+        </summary>
+        <div className="wb-actions">
+          {CONNECT_CLIENTS.map((client) => (
+            <button
+              key={client.id}
+              type="button"
+              data-active={isActive({ group: 'connect', section: client.id })}
+              onClick={() => onOpen({ group: 'connect', section: client.id })}
+            >
+              <span>
+                {client.label}
+                <small>{client.hint}</small>
+              </span>
+              <b aria-hidden>›</b>
+            </button>
+          ))}
+        </div>
+      </details>
+
       <p className="wb-stack-label">Configure</p>
       <details className="wb-app" open>
         <summary>
@@ -181,6 +213,7 @@ type DrawerProps = {
   onUseFor: (service: SlotService) => void
   onSection: (section: string) => void
   onClose: () => void
+  connect: ReactNode
   prompt: ReactNode
   behaviour: ReactNode
 }
@@ -189,14 +222,20 @@ type DrawerProps = {
  * The editor that slides over the canvas (the config stack stays visible beside it). Both editors
  * stay mounted while it's closed, so unsaved edits survive closing it.
  */
-export function ConfigDrawer({ open, target, nonce, live, pending, onUseFor, onSection, onClose, prompt, behaviour }: DrawerProps) {
+export function ConfigDrawer({ open, target, nonce, live, pending, onUseFor, onSection, onClose, connect, prompt, behaviour }: DrawerProps) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const isPrompt = target.group === 'prompt'
+  const isConnect = target.group === 'connect'
   const service = target.group === 'behaviour' ? target.service : null
-  const sections = isPrompt ? PROMPT_SECTIONS : SERVICE_SECTIONS[service!]
-  const title = isPrompt ? 'Prompt' : ASSISTANT_SERVICE_META[service!].label
-  const mark = isPrompt ? 'P' : ASSISTANT_SERVICE_META[service!].label.charAt(0)
+  const sections = isConnect ? CONNECT_CLIENTS.map(({ id, label }) => ({ id, label })) : isPrompt ? PROMPT_SECTIONS : SERVICE_SECTIONS[service!]
+  const title = isConnect ? 'Connect' : isPrompt ? 'Prompt' : ASSISTANT_SERVICE_META[service!].label
+  const mark = isConnect ? 'C' : isPrompt ? 'P' : ASSISTANT_SERVICE_META[service!].label.charAt(0)
+  const subtitle = isConnect
+    ? 'Claude Code · Antigravity · Terminal'
+    : isPrompt
+      ? 'Prompt · shared by every service'
+      : `Behaviour · ${live ? 'live' : 'off'}`
 
   // Open: focus the title, then bring the picked subsection into view and flash it once.
   useEffect(() => {
@@ -242,13 +281,13 @@ export function ConfigDrawer({ open, target, nonce, live, pending, onUseFor, onS
         }
       }}
       className={cn(
-        'absolute inset-0 flex flex-col border-r border-border bg-card shadow-[0_0_60px_-20px_rgb(0_0_0/0.8)] transition-[opacity,transform,visibility] duration-200 ease-out motion-reduce:transition-none',
+        'cfg-flat absolute inset-0 flex flex-col border-r border-border bg-card shadow-[0_0_60px_-20px_rgb(0_0_0/0.8)] transition-[opacity,transform,visibility] duration-200 ease-out motion-reduce:transition-none',
         open ? 'visible translate-x-0 opacity-100' : 'invisible translate-x-3 opacity-0',
       )}
     >
       <header className="flex flex-none items-center gap-3 border-b border-border px-4 py-3">
         <span
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-[9px] border border-violet-400/50 bg-violet-500/15 text-[13px] font-bold text-violet-200"
+          className="grid h-8 w-8 shrink-0 place-items-center border border-border text-[13px] font-bold text-violet-300"
           aria-hidden
         >
           {mark}
@@ -258,14 +297,14 @@ export function ConfigDrawer({ open, target, nonce, live, pending, onUseFor, onS
             {title}
           </h2>
           <p className="truncate font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-            {isPrompt ? 'Prompt · shared by every service' : `Behaviour · ${live ? 'live' : 'off'}`}
+            {subtitle}
           </p>
         </div>
         {service ? (
           live ? (
             <Link
               href={ASSISTANT_SERVICE_META[service].servicePath}
-              className="hidden h-8 items-center gap-1 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 text-xs font-medium text-emerald-400 transition-colors hover:bg-emerald-500/20 sm:flex"
+              className="hidden h-8 items-center gap-1 border border-border px-2.5 text-xs font-medium text-emerald-400 transition-colors hover:bg-muted sm:flex"
             >
               Look &amp; website code
               <ArrowUpRight className="h-3 w-3" />
@@ -282,13 +321,13 @@ export function ConfigDrawer({ open, target, nonce, live, pending, onUseFor, onS
           onClick={onClose}
           aria-label="Close editor"
           title="Close (Esc)"
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="grid h-8 w-8 shrink-0 place-items-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <X className="h-4 w-4" />
         </button>
       </header>
 
-      <nav aria-label={`${title} sections`} className="flex flex-none gap-1 overflow-x-auto border-b border-border px-4 py-2">
+      <nav aria-label={`${title} sections`} className="flex flex-none gap-4 overflow-x-auto border-b border-border px-4">
         {sections.map((section) => (
           <button
             key={section.id}
@@ -296,10 +335,8 @@ export function ConfigDrawer({ open, target, nonce, live, pending, onUseFor, onS
             onClick={() => onSection(section.id)}
             aria-current={target.section === section.id ? 'true' : undefined}
             className={cn(
-              'shrink-0 rounded-md border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.08em] transition-colors',
-              target.section === section.id
-                ? 'border-violet-400/70 bg-violet-500/15 text-foreground'
-                : 'border-border text-muted-foreground hover:border-violet-400/40 hover:text-foreground',
+              'shrink-0 border-b-2 px-1 py-2 font-mono text-[10px] uppercase tracking-[0.1em] transition-colors',
+              target.section === section.id ? 'border-violet-400 text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
           >
             {section.label}
@@ -309,10 +346,13 @@ export function ConfigDrawer({ open, target, nonce, live, pending, onUseFor, onS
 
       {/* The editors carry their own "On this page" chips; the drawer's tabs above replace them. */}
       <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto [&_nav[aria-label='On_this_page']]:hidden">
+        <div hidden={!isConnect} className="mx-auto w-full max-w-3xl px-4 py-5 pb-10 sm:px-6">
+          {connect}
+        </div>
         <div hidden={!isPrompt} className="mx-auto w-full max-w-3xl px-4 pb-10 pt-1 sm:px-6">
           {prompt}
         </div>
-        <div hidden={isPrompt} className="mx-auto w-full max-w-3xl px-4 py-5 pb-10 sm:px-6">
+        <div hidden={isPrompt || isConnect} className="mx-auto w-full max-w-3xl px-4 py-5 pb-10 sm:px-6">
           {behaviour}
         </div>
       </div>

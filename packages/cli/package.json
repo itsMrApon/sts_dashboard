@@ -1,7 +1,7 @@
 {
   "name": "@sts-ai/cli",
-  "version": "1.2.0",
-  "description": "Connect your AI agent (Claude Code, Codex, Cursor) to your sts-ai business brain over MCP.",
+  "version": "1.3.0",
+  "description": "Connect your AI agent (Claude Code, Antigravity, Codex, Cursor) and your website to sts-ai, and build your website tour from the terminal.",
   "license": "MIT",
   "type": "module",
   "bin": {

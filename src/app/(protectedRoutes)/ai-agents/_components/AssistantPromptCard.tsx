@@ -10,7 +10,6 @@ import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { AGENT_LANGUAGES, isAgentLanguage, type AgentLanguage } from '@/lib/agents/engineOptions'
 import { estimateTokens, lintAgentText, outlinePrompt } from '@/lib/agents/promptLint'
-import { AgentAiEditor } from './AgentAiEditor'
 
 type BehaviorForm = { firstMessage: string; systemPrompt: string; language: AgentLanguage }
 
@@ -72,7 +71,6 @@ export function AssistantPromptCard({
   const router = useRouter()
   const promptRef = useRef<HTMLTextAreaElement>(null)
   const [saving, setSaving] = useState(false)
-  const [aiOpen, setAiOpen] = useState<{ firstMessage: boolean; systemPrompt: boolean }>({ firstMessage: false, systemPrompt: false })
   const [checksOpen, setChecksOpen] = useState(false)
 
   const baseline = useMemo<BehaviorForm>(
@@ -154,25 +152,11 @@ export function AssistantPromptCard({
 
   const warnings = issues.filter((issue) => issue.level === 'warn').length
 
-  const aiToggle = (field: 'firstMessage' | 'systemPrompt', label: string) => (
-    <button
-      type="button"
-      onClick={() => setAiOpen((current) => ({ ...current, [field]: !current[field] }))}
-      aria-expanded={aiOpen[field]}
-      className={cn(
-        'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs transition-colors',
-        aiOpen[field] ? 'bg-violet-500/15 text-violet-300' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-      )}
-    >
-      {label}
-    </button>
-  )
-
   return (
     <div className="flex flex-col">
       {/* One slim bar: language on the left, save state on the right. Sticks while the prompt scrolls. */}
       <div id="prompt-language" className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-card/90 px-1 py-2 backdrop-blur supports-[backdrop-filter]:bg-card/75">
-        <div role="radiogroup" aria-label="Agent language" className="inline-flex rounded-lg bg-muted/60 p-0.5">
+        <div role="radiogroup" aria-label="Agent language" className="inline-flex border border-border">
           {AGENT_LANGUAGES.map((option) => (
             <button
               key={option.value}
@@ -182,8 +166,8 @@ export function AssistantPromptCard({
               onClick={() => setField('language', option.value)}
               title="Speech recognition and reply language"
               className={cn(
-                'rounded-md px-3 py-1 text-sm transition-colors',
-                form.language === option.value ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                'px-3 py-1 text-sm transition-colors',
+                form.language === option.value ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
             >
               {option.native}
@@ -215,29 +199,15 @@ export function AssistantPromptCard({
             <FieldLabel htmlFor="agent-first-message" hint="The first thing the agent says when a conversation starts.">
               First message
             </FieldLabel>
-            {aiToggle('firstMessage', 'Rewrite')}
           </div>
           <Input
             id="agent-first-message"
             value={form.firstMessage}
             onChange={(event) => setField('firstMessage', event.target.value)}
             lang={form.language}
-            className="h-11 rounded-xl border-border bg-muted/30 text-[15px] focus-visible:bg-background"
+            className="h-11 rounded-none border-border bg-muted/30 text-[15px] focus-visible:bg-background"
           />
           <p className="mt-1.5 text-right text-xs tabular-nums text-muted-foreground">{form.firstMessage.length} chars</p>
-          {aiOpen.firstMessage ? (
-            <div className="mt-2">
-              <AgentAiEditor
-                compact
-                agentId={assistant.id}
-                field="firstMessage"
-                value={form.firstMessage}
-                language={form.language}
-                systemPromptContext={form.systemPrompt}
-                onApply={(text) => setField('firstMessage', text)}
-              />
-            </div>
-          ) : null}
         </section>
 
         <section id="prompt-system" className="rounded-xl">
@@ -245,7 +215,6 @@ export function AssistantPromptCard({
             <FieldLabel htmlFor="agent-system-prompt" hint="Who the agent is, what it knows, and the rules it follows every time.">
               System prompt
             </FieldLabel>
-            {aiToggle('systemPrompt', 'Edit with AI')}
           </div>
           {outline.length > 1 ? (
             <div className="mb-2 flex flex-wrap gap-1" aria-label="Jump to section">
@@ -261,24 +230,13 @@ export function AssistantPromptCard({
               ))}
             </div>
           ) : null}
-          {aiOpen.systemPrompt ? (
-            <div className="mb-3">
-              <AgentAiEditor
-                agentId={assistant.id}
-                field="systemPrompt"
-                value={form.systemPrompt}
-                language={form.language}
-                onApply={(text) => setField('systemPrompt', text)}
-              />
-            </div>
-          ) : null}
           <Textarea
             id="agent-system-prompt"
             ref={promptRef}
             value={form.systemPrompt}
             onChange={(event) => setField('systemPrompt', event.target.value)}
             lang={form.language}
-            className="h-[300px] resize-y rounded-xl border-border bg-muted/30 p-4 text-[14px] leading-relaxed focus-visible:bg-background md:h-[380px] lg:h-[460px]"
+            className="h-[300px] resize-y rounded-none border-border bg-muted/30 p-4 text-[14px] leading-relaxed focus-visible:bg-background md:h-[380px] lg:h-[460px]"
           />
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
             {issues.length > 0 ? (
@@ -304,7 +262,7 @@ export function AssistantPromptCard({
             </span>
           </div>
           {checksOpen && issues.length > 0 ? (
-            <ul className="mt-2 space-y-1.5 rounded-xl border border-border bg-muted/20 p-3" aria-label="Checks">
+            <ul className="mt-2 space-y-1.5 border border-border bg-muted/20 p-3" aria-label="Checks">
               {issues.map((issue) => (
                 <li key={issue.message} className="flex items-start gap-2 text-xs">
                   {issue.level === 'warn' ? (

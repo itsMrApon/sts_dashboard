@@ -1,10 +1,12 @@
 import 'server-only'
 import { prismaClient } from '@/lib/prismaClient'
 import type { CreatorBusiness } from '@/lib/business/creatorBusiness'
-import { getWebsiteConnection } from '@/lib/embed/websiteConnection'
+import { getWebsiteOrigins } from '@/lib/embed/websiteConnection'
 import { getBusinessServices } from '@/lib/services/serviceConfig'
 import { draftPageTourSteps } from '@/lib/wizard/draftSteps'
-import { readTourPage } from '@/lib/wizard/tourPageRead'
+import { readTourPage, rememberPageSections } from '@/lib/wizard/tourPageRead'
+import { WIZARD_LIMITS } from '@/lib/wizard/types'
+import type { PageSection } from '@/lib/wizard/pageSections'
 import { isPagePattern, normalizePagePath, pageLabel, pageMatches } from '@/lib/wizard/tourPages'
 import { createWizardRecord } from '@/lib/wizard/wizardRepo'
 import { pregenerateClips } from '@/lib/wizard/wizardAudio'
@@ -22,13 +24,23 @@ export const WEBSITE_TOUR_LIMIT = 30
 const MIN_SECTION_TEXT = 20
 
 export type BuildTourPageResult =
-  | { ok: true; slug: string; pagePath: string; sections: number; recorded: boolean; note: string | null }
+  | {
+      ok: true
+      slug: string
+      pagePath: string
+      sections: number
+      recorded: boolean
+      note: string | null
+      /** What the guide says: the greeting (no section), then one line per section and its "welcome back" line. */
+      lines: { section: string; says: string; back: string }[]
+      live: boolean
+    }
   | { ok: false; error: string }
 
 const bareHost = (host: string) => host.toLowerCase().replace(/^www\./u, '')
 
-/** A link the creator pasted (full address or `/path`) as a page of their connected website. */
-export function pagePathOnWebsite(origin: string, link: string): { ok: true; path: string } | { ok: false; error: string } {
+/** A link the creator pasted (full address or `/path`) as a page of one of their website addresses. */
+export function pagePathOnWebsite(origins: string[], link: string): { ok: true; path: string } | { ok: false; error: string } {
   const value = link.trim()
   if (/^https?:\/\//iu.test(value)) {
     let url: URL
@@ -37,14 +49,36 @@ export function pagePathOnWebsite(origin: string, link: string): { ok: true; pat
     } catch {
       return { ok: false, error: 'That link is not a valid address.' }
     }
-    if (bareHost(url.host) !== bareHost(new URL(origin).host)) {
-      return { ok: false, error: `That page is not on your website (${new URL(origin).host}).` }
+    const hosts = origins.map((origin) => bareHost(new URL(origin).host))
+    if (!hosts.includes(bareHost(url.host))) {
+      return { ok: false, error: `That page is not on your website (${hosts.join(', ')}).` }
     }
   }
   const path = normalizePagePath(value)
   if (!path) return { ok: false, error: 'Paste a page of your website, like https://yoursite.com/pricing' }
   if (isPagePattern(path)) return { ok: false, error: 'Paste one real page. Each page gets its own sections.' }
   return { ok: true, path }
+}
+
+/** Most sections a page can bring, and the words kept per section (the model reads them all). */
+const MAX_GIVEN_SECTIONS = 40
+const MAX_SECTION_TEXT = 4000
+
+/** Sections the CLI or an AI agent sent: a valid data-sts-step name and the section's own text. */
+export function cleanGivenSections(value: unknown): PageSection[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const sections: PageSection[] = []
+  for (const item of value.slice(0, MAX_GIVEN_SECTIONS)) {
+    const record = item && typeof item === 'object' ? (item as Record<string, unknown>) : {}
+    const name = typeof record.name === 'string' ? record.name.trim().slice(0, WIZARD_LIMITS.target) : ''
+    // Kept as written (Bangla and every script), whitespace folded.
+    const text = typeof record.text === 'string' ? record.text.replace(/\s+/gu, ' ').trim().slice(0, MAX_SECTION_TEXT) : ''
+    if (!/^[\p{L}\p{N}][\p{L}\p{N}_-]*$/u.test(name) || seen.has(name)) continue
+    seen.add(name)
+    sections.push({ name, text })
+  }
+  return sections
 }
 
 /**
@@ -55,13 +89,18 @@ export function pagePathOnWebsite(origin: string, link: string): { ok: true; pat
 export async function buildTourPage(
   business: CreatorBusiness,
   link: string,
-  options: { replace: boolean; record: boolean },
+  options: {
+    replace: boolean
+    record: boolean
+    /** The page's sections as the CLI / AI agent read them (dev server or repo). Without it, the live page is read. */
+    sections?: PageSection[]
+  },
 ): Promise<BuildTourPageResult> {
-  const [connection, services] = await Promise.all([getWebsiteConnection(business.roomName), getBusinessServices(business.workspaceId)])
+  const [origins, services] = await Promise.all([getWebsiteOrigins(business.roomName), getBusinessServices(business.workspaceId)])
   const tourAgent = services.tour.agent
   if (!tourAgent) return { ok: false, error: 'Make a Tour assistant first (AI Agents → New assistant → Tour).' }
-  if (!connection.origin) return { ok: false, error: 'Connect your website first (Services → Connection).' }
-  const target = pagePathOnWebsite(connection.origin, link)
+  if (!origins.length) return { ok: false, error: 'Connect your website first (Services → Connection).' }
+  const target = pagePathOnWebsite(origins, link)
   if (!target.ok) return target
   const pagePath = target.path
 
@@ -74,7 +113,13 @@ export async function buildTourPage(
   if (existing && !options.replace) return { ok: false, error: `${pageLabel(pagePath)} is already in your tour. Pick it to edit its sections.` }
   if (!existing && tours.length >= WEBSITE_TOUR_LIMIT) return { ok: false, error: `Up to ${WEBSITE_TOUR_LIMIT} pages.` }
 
-  const read = await readTourPage(business, pagePath)
+  let read: { ok: true; sections: PageSection[] } | { ok: false; error: string }
+  if (options.sections) {
+    read = { ok: true, sections: options.sections }
+    await rememberPageSections(business, pagePath, options.sections)
+  } else {
+    read = await readTourPage(business, pagePath)
+  }
   if (!read.ok) return { ok: false, error: `Could not read ${pageLabel(pagePath)}: ${read.error}` }
   const sections = read.sections.filter((section) => section.text.length >= MIN_SECTION_TEXT)
   if (!sections.length) {
@@ -128,7 +173,16 @@ export async function buildTourPage(
     if (clips.missingKey) note = [note, 'Add a Cartesia key in AI Agents → Config to record the voice; until then the browser voice reads it.'].filter(Boolean).join(' ')
     else if (clips.failed) note = [note, `${clips.failed} line(s) didn't record; they'll record on first play.`].filter(Boolean).join(' ')
   }
-  return { ok: true, slug: updated.slug, pagePath, sections: sections.length, recorded, note }
+  return {
+    ok: true,
+    slug: updated.slug,
+    pagePath,
+    sections: sections.length,
+    recorded,
+    note,
+    lines: draft.steps.map((step) => ({ section: step.target, says: step.narration, back: step.returnNarration })),
+    live: updated.isPublished,
+  }
 }
 
 /**

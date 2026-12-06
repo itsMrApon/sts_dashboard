@@ -12,13 +12,15 @@ import { prismaClient } from '@/lib/prismaClient'
  * Only hashes are stored: a leaked database row can't be used as a token or to finish a login.
  */
 
-export const CLI_CLIENTS = ['claude', 'codex', 'cursor'] as const
+export const CLI_CLIENTS = ['claude', 'codex', 'cursor', 'antigravity', 'terminal'] as const
 export type CliClient = (typeof CLI_CLIENTS)[number]
 
 export const CLI_CLIENT_LABEL: Record<CliClient, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   cursor: 'Cursor',
+  antigravity: 'Antigravity',
+  terminal: 'the sts-ai CLI',
 }
 
 const LOGIN_TTL_MS = 10 * 60 * 1000

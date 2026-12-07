@@ -5,6 +5,7 @@ import { Check, Copy } from 'lucide-react'
 import type { AssistantSummary } from '@/actions/assistants'
 import { ASSISTANT_SERVICE_META, type AssistantService } from '@/lib/agents/assistantServices'
 import { cn } from '@/lib/utils'
+import { STS_CLI_INSTALL_COMMAND } from '@/lib/social/library/buildPrompt'
 
 /** Where the creator works on an assistant besides this page: their AI agent, or the terminal. */
 export const CONNECT_CLIENTS = [
@@ -52,8 +53,8 @@ function stepsFor(client: ConnectClient, assistant: AssistantSummary, service: A
     const steps: Step[] = [
       {
         label: 'Connect this computer',
-        note: 'Run it in your website folder. It opens sts-ai once to approve.',
-        code: 'npx @sts-ai/cli init --no-agent',
+        note: 'Run it in your website folder and pick "This website only". It opens sts-ai once to approve.',
+        code: STS_CLI_INSTALL_COMMAND,
         kind: 'command',
       },
     ]
@@ -77,8 +78,8 @@ function stepsFor(client: ConnectClient, assistant: AssistantSummary, service: A
   return [
     {
       label: `Connect ${agent}`,
-      note: `Once per computer. Run it in your website folder, then restart ${agent}.`,
-      code: `npx --yes @sts-ai/cli@1 init --client ${client} --write`,
+      note: `Once per computer. Run it in your website folder, pick ${agent}, then restart ${agent}.`,
+      code: STS_CLI_INSTALL_COMMAND,
       kind: 'command',
     },
     {

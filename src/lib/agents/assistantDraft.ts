@@ -106,7 +106,7 @@ const BEHAVIOUR_BRIEF: Record<AssistantService, string> = {
   form: `behaviour = a lead form. ${FORM_DRAFT_BRIEF}`,
   tour: 'behaviour = {} (the tour steps are written later from this prompt). The prompt describes how the guide narrates: warm, short sentences, one idea per step.',
   whatsapp:
-    'behaviour = {}. The prompt is for WhatsApp messages: plain text, no markdown, short paragraphs, links pasted as plain URLs, one clear next step. firstMessage is a short WhatsApp hello.',
+    'behaviour = {}. WhatsApp formatting and when to share links are built in, so the prompt only says who the assistant is and how it sounds. firstMessage is a short WhatsApp hello.',
   email:
     'behaviour = {}. The prompt is for answering emails: plain text, a short greeting line, a few short paragraphs, links as plain URLs, no subject line and no placeholder signature. firstMessage is a one-line email opening.',
   project: 'behaviour = {}. The prompt is for one project only: answer about it and help people order it.',

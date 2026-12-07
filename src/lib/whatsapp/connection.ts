@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { prismaClient } from '@/lib/prismaClient'
 import { decryptToken, encryptToken } from '@/lib/messages/encrypt'
+import { publicBaseUrl } from '@/lib/offers/publicBaseUrl'
+import { ensureNumberWebhook } from '@/lib/whatsapp/kapso'
 
 /** Each creator's WhatsApp (Kapso) connection: saving, looking up by webhook token, verifying. */
 
@@ -12,11 +14,29 @@ export function webhookUrl(baseUrl: string, token: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/api/whatsapp/webhook/${token}`
 }
 
+/**
+ * Where Kapso reaches this app. In development the public tunnel (NEXT_PUBLIC_APP_URL, https)
+ * wins over the Wi-Fi address publicBaseUrl gives phones, which Kapso cannot reach.
+ */
+export function webhookBaseUrl(): string {
+  const tunnel = process.env.NEXT_PUBLIC_APP_URL || ''
+  if (process.env.NODE_ENV !== 'production' && tunnel.startsWith('https://')) return tunnel
+  return publicBaseUrl() || tunnel
+}
+
+/** The STS button's AI switch for WhatsApp: off, paused until a time, or answering. */
+export type WhatsAppAiState = { answering: boolean; pausedUntil: string | null }
+
+export function whatsAppAiState(row: { aiReplies: boolean; aiPausedUntil: Date | null }, now = new Date()): WhatsAppAiState {
+  if (!row.aiReplies) return { answering: false, pausedUntil: null }
+  if (row.aiPausedUntil && row.aiPausedUntil > now) return { answering: false, pausedUntil: row.aiPausedUntil.toISOString() }
+  return { answering: true, pausedUntil: null }
+}
+
 export type WhatsAppConnectionView = {
   connected: boolean
   phoneNumberId: string | null
   displayPhone: string | null
-  aiReplies: boolean
   webhookToken: string | null
   lastInboundAt: string | null
   /** "name|language" of the templates sent to project sign-ups. */
@@ -31,7 +51,6 @@ export async function loadWhatsAppConnectionView(userId: string): Promise<WhatsA
       connected: false,
       phoneNumberId: null,
       displayPhone: null,
-      aiReplies: true,
       webhookToken: null,
       lastInboundAt: null,
       greetingTemplate: null,
@@ -42,7 +61,6 @@ export async function loadWhatsAppConnectionView(userId: string): Promise<WhatsA
     connected: true,
     phoneNumberId: row.phoneNumberId,
     displayPhone: row.displayPhone,
-    aiReplies: row.aiReplies,
     webhookToken: decryptToken(row.webhookTokenEnc),
     lastInboundAt: row.lastInboundAt?.toISOString() ?? null,
     greetingTemplate: row.greetingTemplate,
@@ -57,7 +75,6 @@ export async function saveWhatsAppConnection(input: {
   phoneNumberId: string
   webhookSecret?: string
   displayPhone: string | null
-  aiReplies: boolean
 }) {
   const existing = await prismaClient.whatsAppConnection.findUnique({ where: { userId: input.userId } })
   if (!existing) {
@@ -72,7 +89,6 @@ export async function saveWhatsAppConnection(input: {
         webhookTokenEnc: encryptToken(token),
         webhookTokenHash: hashToken(token),
         displayPhone: input.displayPhone,
-        aiReplies: input.aiReplies,
       },
     })
   }
@@ -81,7 +97,6 @@ export async function saveWhatsAppConnection(input: {
     data: {
       phoneNumberId: input.phoneNumberId,
       displayPhone: input.displayPhone ?? existing.displayPhone,
-      aiReplies: input.aiReplies,
       ...(input.apiKey ? { apiKeyEnc: encryptToken(input.apiKey) } : {}),
       ...(input.webhookSecret ? { webhookSecretEnc: encryptToken(input.webhookSecret) } : {}),
     },
@@ -94,7 +109,8 @@ export type ResolvedConnection = {
   apiKey: string
   phoneNumberId: string
   webhookSecret: string
-  aiReplies: boolean
+  /** False while the AI is switched off or paused (the STS button). */
+  aiAnswering: boolean
 }
 
 /** The connection a webhook URL token belongs to, with its secrets decrypted. */
@@ -105,7 +121,14 @@ export async function findConnectionByToken(token: string): Promise<ResolvedConn
   const apiKey = decryptToken(row.apiKeyEnc)
   const webhookSecret = decryptToken(row.webhookSecretEnc)
   if (!apiKey || !webhookSecret) return null
-  return { id: row.id, userId: row.userId, apiKey, phoneNumberId: row.phoneNumberId, webhookSecret, aiReplies: row.aiReplies }
+  return {
+    id: row.id,
+    userId: row.userId,
+    apiKey,
+    phoneNumberId: row.phoneNumberId,
+    webhookSecret,
+    aiAnswering: whatsAppAiState(row).answering,
+  }
 }
 
 export async function decryptedApiKey(userId: string) {
@@ -113,6 +136,27 @@ export async function decryptedApiKey(userId: string) {
   if (!row) return null
   const apiKey = decryptToken(row.apiKeyEnc)
   return apiKey ? { apiKey, phoneNumberId: row.phoneNumberId } : null
+}
+
+/**
+ * Puts this connection's webhook on the number in Kapso (both events), so nobody has to run a
+ * command. Returns why it could not, in words, instead of throwing.
+ */
+export async function connectNumberWebhook(userId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const row = await prismaClient.whatsAppConnection.findUnique({ where: { userId } })
+  if (!row) return { ok: false, error: 'Connect WhatsApp first.' }
+  const apiKey = decryptToken(row.apiKeyEnc)
+  const secret = decryptToken(row.webhookSecretEnc)
+  const token = decryptToken(row.webhookTokenEnc)
+  const base = webhookBaseUrl()
+  if (!apiKey || !secret || !token) return { ok: false, error: 'The saved keys could not be read. Save them again.' }
+  if (!base.startsWith('https://')) return { ok: false, error: `Kapso needs a public https address, and this app runs at ${base || 'no address'}.` }
+  try {
+    await ensureNumberWebhook({ apiKey, phoneNumberId: row.phoneNumberId, url: webhookUrl(base, token), secret })
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Kapso did not answer.' }
+  }
 }
 
 /** Kapso signs the raw body: hex HMAC-SHA256 with the webhook's secret_key, no prefix. */

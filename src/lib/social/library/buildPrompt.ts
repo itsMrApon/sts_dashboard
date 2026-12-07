@@ -2,9 +2,14 @@ import { NEEDS } from './needs'
 import type { AgentClient, SocialItem, SocialKind } from './types'
 
 /** The one setup command every prompt starts with. */
-// Pinned to the release line (not '1'): npx reuses any cached copy that matches, so '1' could keep
-// running an older 1.0 on a computer that ran it before. Bump with each CLI release.
-export const STS_CLI_VERSION = '1.1'
+// `latest`, not a range: npx reuses any cached copy that matches a range, but a tag is looked up
+// on every run, so every copied command runs the newest CLI without bumping this per release.
+export const STS_CLI_VERSION = 'latest'
+/**
+ * The setup command every page shows and copies. It asks what to connect (the AI agent, the
+ * website, or both). Prompts an AI agent runs use stsInitCommand: it has no terminal to answer in.
+ */
+export const STS_CLI_INSTALL_COMMAND = 'npx @sts-ai/cli init'
 export function stsInitCommand(client: AgentClient): string {
   return `npx --yes @sts-ai/cli@${STS_CLI_VERSION} init --client ${client} --write`
 }

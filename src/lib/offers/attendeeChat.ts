@@ -7,6 +7,7 @@ import { buildOfferBrief } from './offerAiBrief'
 import { contactContext } from '@/lib/leads/personBrief'
 import { attendeeEmailFor } from './offerAttendance'
 import { loadPublicOffer, type PublicOfferRecord } from './publicOffer'
+import { WHATSAPP_FORMAT } from '@/lib/whatsapp/assistantRules'
 
 /**
  * A project attendee talks to the project's AI over three channels: the project page, email and
@@ -83,8 +84,9 @@ export async function projectChatSetup(offer: PublicOfferRecord, contactId?: str
   return { instruction, persona }
 }
 
+/** What each channel needs technically (formatting only), added to every project reply on it. */
 export const CHANNEL_STYLE: Record<AttendeeVia, string> = {
-  whatsapp: 'You are replying on WhatsApp. Write plain text (no markdown, no headings), short paragraphs, and paste links as plain URLs.',
+  whatsapp: WHATSAPP_FORMAT,
   email:
     'You are replying by email. Write plain text (no markdown), a short greeting line, a few short paragraphs, and paste links as plain URLs. Do not write a subject line and do not sign with a placeholder name.',
 }
@@ -96,13 +98,17 @@ export async function projectConversation(chat: ProjectChat) {
   })
 }
 
-/** Adds messages to the person's project chat (creating it), leaving take-over as it is. */
-export async function appendToProjectChat(chat: ProjectChat, messages: StoredMessage[]) {
+/**
+ * Adds messages to the person's project chat (creating it). `pause: true` takes it over (the
+ * creator wrote), `false` hands it back; left out, take-over stays as it is.
+ */
+export async function appendToProjectChat(chat: ProjectChat, messages: StoredMessage[], opts: { pause?: boolean } = {}) {
   return appendToConversation({
     roomName: chat.roomName,
     userId: chat.offer.creatorUserId,
     externalId: chat.sessionId,
     messages,
+    pause: opts.pause,
   })
 }
 

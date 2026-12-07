@@ -24,6 +24,7 @@ import {
 import { approveAgentRequests, denyAgentRequests, revokeAgentToolGrant } from '@/actions/agentRequests'
 import { deleteScheduleAction, runScheduleNowAction, setScheduleEnabledAction } from '@/actions/aiSchedules'
 import { getCreatorNotifications } from '@/actions/notifications'
+import { setWhatsAppAi } from '@/actions/whatsapp'
 import { openMessages } from '@/components/messages/openMessages'
 import PackagesDialog from '@/components/ReusableComponent/PlatformPackages/PackagesDialog'
 import PurpleIcon from '@/components/ReusableComponent/PurpleIcon'
@@ -33,6 +34,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { guardAction } from '@/lib/clientActionErrors'
 import type { AlwaysAllowed, ChangeApproval, CreatorNotification, CreatorNotifications, EmailApproval, NotificationIcon } from '@/lib/notifications/creatorNotifications'
 import type { ScheduleView } from '@/lib/operator/schedules'
+import type { WhatsAppAiState } from '@/lib/whatsapp/connection'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
@@ -198,7 +200,12 @@ export function NotificationCenter({ logo, subscribed }: { logo: ReactNode; subs
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label={badge > 0 ? `Notifications: ${badge} new` : 'Notifications'}
+            aria-label={[
+              badge > 0 ? `Notifications: ${badge} new` : 'Notifications',
+              data?.whatsAppAi ? (data.whatsAppAi.answering ? 'AI answering WhatsApp' : 'AI paused on WhatsApp') : null,
+            ]
+              .filter(Boolean)
+              .join(', ')}
             className="focus-visible:ring-primary relative flex rounded-md transition-transform hover:scale-[1.03] focus-visible:ring-2 focus-visible:outline-none"
           >
             <PurpleIcon className="flex">{logo}</PurpleIcon>
@@ -216,6 +223,16 @@ export function NotificationCenter({ logo, subscribed }: { logo: ReactNode; subs
               // Free plan and nothing else: the small dot that used to say "Subscribe".
               <span aria-hidden className="ring-background absolute -top-1 -right-1 size-2.5 rounded-full bg-violet-500 ring-2" />
             ) : null}
+            {data?.whatsAppAi ? (
+              // The AI on WhatsApp: green while it answers, amber while it is paused or off.
+              <span
+                aria-hidden
+                className={cn(
+                  'ring-background absolute -right-1 -bottom-1 size-2.5 rounded-full ring-2',
+                  data.whatsAppAi.answering ? 'bg-emerald-400' : 'bg-amber-400',
+                )}
+              />
+            ) : null}
           </button>
         </PopoverTrigger>
         <PopoverContent align="end" sideOffset={10} className="w-[min(440px,calc(100vw-24px))] p-0">
@@ -231,6 +248,13 @@ export function NotificationCenter({ logo, subscribed }: { logo: ReactNode; subs
                 Lead automation
               </Link>
             </div>
+
+            {data?.whatsAppAi ? (
+              <AiStatusRow
+                state={data.whatsAppAi}
+                onChange={(whatsAppAi) => setData((current) => (current ? { ...current, whatsAppAi } : current))}
+              />
+            ) : null}
 
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
               {!data ? (
@@ -334,6 +358,83 @@ export function NotificationCenter({ logo, subscribed }: { logo: ReactNode; subs
       </Popover>
       {!subscribed ? <PackagesDialog open={plansOpen} onOpenChange={setPlansOpen} /> : null}
     </>
+  )
+}
+
+/** The next 9:00 on this device's clock (today if it is still before 9). */
+function nextNineAm(now = new Date()): Date {
+  const at = new Date(now)
+  at.setHours(9, 0, 0, 0)
+  if (at <= now) at.setDate(at.getDate() + 1)
+  return at
+}
+
+function clock(iso: string): string {
+  const at = new Date(iso)
+  const sameDay = at.toDateString() === new Date().toDateString()
+  const time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return sameDay ? time : `${at.toLocaleDateString([], { weekday: 'short' })} ${time}`
+}
+
+/**
+ * The one AI switch: whether the AI answers WhatsApp now. Pause for an hour, until 9 am, or until
+ * turned on again; Resume answers again. Chats the creator answers themselves are theirs anyway.
+ */
+function AiStatusRow({ state, onChange }: { state: WhatsAppAiState; onChange: (next: WhatsAppAiState) => void }) {
+  const [choosing, setChoosing] = useState(false)
+  const [pending, startPending] = useTransition()
+
+  const apply = (input: Parameters<typeof setWhatsAppAi>[0], next: WhatsAppAiState) =>
+    startPending(
+      guardAction(async () => {
+        const result = await setWhatsAppAi(input)
+        if (!result.ok) {
+          toast.error(result.error)
+          return
+        }
+        setChoosing(false)
+        onChange(next)
+      }),
+    )
+
+  const pauseUntil = (until: Date) => apply({ mode: 'until', until: until.toISOString() }, { answering: false, pausedUntil: until.toISOString() })
+  const label = state.answering
+    ? 'AI is answering WhatsApp'
+    : state.pausedUntil
+      ? `AI paused until ${clock(state.pausedUntil)}`
+      : 'AI is off on WhatsApp'
+
+  return (
+    <div className="border-border border-b px-4 py-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <p className="flex min-w-0 items-center gap-2 text-sm">
+          <span aria-hidden className={cn('size-2 shrink-0 rounded-full', state.answering ? 'bg-emerald-400' : 'bg-amber-400')} />
+          <span className="truncate">{label}</span>
+        </p>
+        {state.answering ? (
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={pending} aria-expanded={choosing} onClick={() => setChoosing((open) => !open)}>
+            Pause
+          </Button>
+        ) : (
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={pending} onClick={() => apply({ mode: 'on' }, { answering: true, pausedUntil: null })}>
+            Resume
+          </Button>
+        )}
+      </div>
+      {state.answering && choosing ? (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={pending} onClick={() => pauseUntil(new Date(Date.now() + 60 * 60 * 1000))}>
+            1 hour
+          </Button>
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={pending} onClick={() => pauseUntil(nextNineAm())}>
+            Until 9 am
+          </Button>
+          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={pending} onClick={() => apply({ mode: 'off' }, { answering: false, pausedUntil: null })}>
+            Until I turn it on
+          </Button>
+        </div>
+      ) : null}
+    </div>
   )
 }
 

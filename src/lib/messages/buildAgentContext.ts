@@ -445,7 +445,6 @@ export async function buildAgentContext(
       [
         '## Conversation Rules',
         '- Keep replies concise — 1 to 3 sentences unless asked for more',
-        '- When relevant share product links or buy now links naturally',
         '- If asked about social accounts (Instagram, YouTube, etc.), share the business links',
         '- If the user wants to talk about a specific product, share that product\'s page link',
         '- Do not use excessive markdown or bullet points',

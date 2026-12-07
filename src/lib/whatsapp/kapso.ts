@@ -83,6 +83,31 @@ export async function getBusinessAccountId(apiKey: string, phoneNumberId: string
   return body.data?.business_account_id ?? null
 }
 
+/**
+ * The events sts-ai needs on the number: customers' messages, and messages sent from the number
+ * (so a reply from the WhatsApp Business app on the creator's phone takes the chat over).
+ */
+export const WEBHOOK_EVENTS = ['whatsapp.message.received', 'whatsapp.message.sent'] as const
+
+type NumberWebhook = { id: string; url?: string; kind?: string; events?: string[]; active?: boolean }
+
+/**
+ * Puts sts-ai's webhook on the number (Kapso's phone-number webhooks, not the project ones):
+ * updates the one already pointing at `url` (events, secret, on), or creates it.
+ */
+export async function ensureNumberWebhook(input: { apiKey: string; phoneNumberId: string; url: string; secret: string }) {
+  const base = `/whatsapp/phone_numbers/${encodeURIComponent(input.phoneNumberId)}/webhooks`
+  const listed = await kapsoFetch<{ data?: NumberWebhook[] }>(input.apiKey, `${base}?kind=kapso&per_page=100`, {}, KAPSO_PLATFORM_BASE)
+  const existing = (listed.data ?? []).find((hook) => hook.url === input.url)
+  const body = { url: input.url, secret_key: input.secret, events: [...WEBHOOK_EVENTS], active: true }
+  if (existing) {
+    await kapsoFetch(input.apiKey, `${base}/${encodeURIComponent(existing.id)}`, { method: 'PATCH', body: JSON.stringify({ whatsapp_webhook: body }) }, KAPSO_PLATFORM_BASE)
+    return 'updated' as const
+  }
+  await kapsoFetch(input.apiKey, base, { method: 'POST', body: JSON.stringify({ whatsapp_webhook: { kind: 'kapso', ...body } }) }, KAPSO_PLATFORM_BASE)
+  return 'created' as const
+}
+
 /** An approved template sts-ai can send as it is: text only, with blanks to fill in the body. */
 export type WhatsAppTemplate = {
   name: string

@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { onAuthenticateUser } from '@/actions/auth'
 import { prismaClient } from '@/lib/prismaClient'
-import { decryptedApiKey, saveWhatsAppConnection } from '@/lib/whatsapp/connection'
+import { connectNumberWebhook, decryptedApiKey, saveWhatsAppConnection } from '@/lib/whatsapp/connection'
 import { getPhoneNumber, KapsoError } from '@/lib/whatsapp/kapso'
 import { whatsAppTemplatesFor } from '@/lib/whatsapp/templates'
 
@@ -27,7 +27,6 @@ export async function saveWhatsApp(input: {
   apiKey: string
   phoneNumberId: string
   webhookSecret: string
-  aiReplies: boolean
 }): Promise<Result> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
@@ -54,11 +53,15 @@ export async function saveWhatsApp(input: {
     phoneNumberId,
     webhookSecret: input.webhookSecret.trim() || undefined,
     displayPhone,
-    aiReplies: input.aiReplies,
   })
+  // The webhook on the number (messages in, and your replies from the phone) is set up here too.
+  const hook = await connectNumberWebhook(userId)
   revalidatePath('/integrations/whatsapp')
   revalidatePath('/integrations')
-  return { ok: true, message: displayPhone ? `Connected ${displayPhone}` : 'WhatsApp connected' }
+  const connected = displayPhone ? `Connected ${displayPhone}` : 'WhatsApp connected'
+  return hook.ok
+    ? { ok: true, message: `${connected}. Messages come in.` }
+    : { ok: true, message: `${connected}, but the Kapso webhook was not set: ${hook.error}` }
 }
 
 export async function testWhatsApp(): Promise<Result> {
@@ -68,7 +71,9 @@ export async function testWhatsApp(): Promise<Result> {
   if (!saved) return { ok: false, error: 'Connect WhatsApp first.' }
   try {
     const number = await getPhoneNumber(saved.apiKey, saved.phoneNumberId)
-    return { ok: true, message: `Kapso answered for ${number.display_phone_number ?? saved.phoneNumberId}.` }
+    const hook = await connectNumberWebhook(userId)
+    if (!hook.ok) return { ok: false, error: `Kapso answered, but the webhook could not be set: ${hook.error}` }
+    return { ok: true, message: `Kapso answered for ${number.display_phone_number ?? saved.phoneNumberId}, and the webhook is on.` }
   } catch (error) {
     return { ok: false, error: kapsoMessage(error) }
   }
@@ -109,4 +114,27 @@ export async function saveWhatsAppProjectTemplates(input: { greeting: string; re
   if (!updated.count) return { ok: false, error: 'Connect WhatsApp first.' }
   revalidatePath('/integrations/whatsapp')
   return { ok: true, message: 'Project messages saved' }
+}
+
+/**
+ * The STS button's AI switch for WhatsApp. `until` pauses until that time (at most 30 days on),
+ * 'off' until turned on again, 'on' answers again.
+ */
+export async function setWhatsAppAi(input: { mode: 'on' | 'off' } | { mode: 'until'; until: string }): Promise<Result> {
+  const userId = await currentUserId()
+  if (!userId) return { ok: false, error: 'Sign in again.' }
+  let data: { aiReplies: boolean; aiPausedUntil: Date | null }
+  if (input.mode === 'until') {
+    const until = new Date(input.until)
+    const now = Date.now()
+    if (Number.isNaN(until.getTime()) || until.getTime() <= now || until.getTime() > now + 30 * 24 * 60 * 60 * 1000) {
+      return { ok: false, error: 'Pick a time in the next 30 days.' }
+    }
+    data = { aiReplies: true, aiPausedUntil: until }
+  } else if (input.mode === 'off') data = { aiReplies: false, aiPausedUntil: null }
+  else if (input.mode === 'on') data = { aiReplies: true, aiPausedUntil: null }
+  else return { ok: false, error: 'Unknown choice.' }
+  const updated = await prismaClient.whatsAppConnection.updateMany({ where: { userId }, data })
+  if (!updated.count) return { ok: false, error: 'Connect WhatsApp first.' }
+  return { ok: true }
 }

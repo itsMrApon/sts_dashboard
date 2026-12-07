@@ -4,7 +4,6 @@ import { useRouter } from 'next/navigation'
 import { useState, useTransition, type ReactNode } from 'react'
 import { Copy, KeyRound, PlugZap, Users, Webhook } from 'lucide-react'
 import { toast } from '@/lib/toast'
-import { Switch } from '@/components/ui/switch'
 import type { FeatureCard } from '@/components/ui/dev-tool-landing-page'
 import { disconnectWhatsApp, saveWhatsApp, testWhatsApp } from '@/actions/whatsapp'
 import type { IntegrationSetupLink } from '@/lib/integrations/setupLinks'
@@ -31,7 +30,6 @@ export function WhatsAppSettings({
   const [apiKey, setApiKey] = useState('')
   const [phoneNumberId, setPhoneNumberId] = useState(view.phoneNumberId ?? '')
   const [webhookSecret, setWebhookSecret] = useState('')
-  const [aiReplies, setAiReplies] = useState(view.aiReplies)
 
   const run = (action: () => ReturnType<typeof testWhatsApp>, fallback: string, after?: () => void) =>
     startTransition(
@@ -59,7 +57,7 @@ export function WhatsAppSettings({
     {
       id: 'kapso',
       title: 'Your Kapso project',
-      description: 'From kapso.ai: a project API key, and the number’s Phone number ID. The webhook secret is any long text you also put on the Kapso webhook.',
+      description: 'From kapso.ai: a project API key, and the number’s Phone number ID (step 1). The webhook secret is any long random text you make (step 2); the same one goes on the Kapso webhook.',
       icon: KeyRound,
       accent: 'text-emerald-400',
       glow: CARD_GLOW.emerald,
@@ -77,7 +75,7 @@ export function WhatsAppSettings({
             className="space-y-3"
             onSubmit={(event) => {
               event.preventDefault()
-              run(() => saveWhatsApp({ apiKey, phoneNumberId, webhookSecret, aiReplies }), 'WhatsApp saved', () => {
+              run(() => saveWhatsApp({ apiKey, phoneNumberId, webhookSecret }), 'WhatsApp saved', () => {
                 setApiKey('')
                 setWebhookSecret('')
               })
@@ -112,17 +110,10 @@ export function WhatsAppSettings({
                 autoComplete="off"
                 value={webhookSecret}
                 onChange={(event) => setWebhookSecret(event.target.value)}
-                placeholder={view.connected ? 'Leave blank to keep the saved secret' : 'The secret key on your Kapso webhook'}
+                placeholder={view.connected ? 'Leave blank to keep the saved secret' : 'Any long random text (openssl rand -hex 32)'}
                 className={landingFieldClass}
               />
             </LandingField>
-            <label className="flex max-w-md items-center justify-between gap-3 rounded-lg bg-[#0d0d0f] p-3">
-              <span>
-                <span className="font-medium text-zinc-100">Chat AI answers on WhatsApp</span>
-                <span className="block text-xs text-zinc-500">Turn off to only collect the messages. Take over in a pipeline still pauses one chat.</span>
-              </span>
-              <Switch checked={aiReplies} onCheckedChange={setAiReplies} aria-label="Chat AI answers on WhatsApp" />
-            </label>
             <div className="flex flex-wrap gap-2">
               <button type="submit" className={landingButton.primary} disabled={pending}>
                 {view.connected ? 'Save' : 'Connect'}
@@ -148,14 +139,14 @@ export function WhatsAppSettings({
     {
       id: 'webhook',
       title: 'Webhook address',
-      description: 'In Kapso, add a webhook for this number with this address, the event whatsapp.message.received, and the same secret key you saved.',
+      description: 'Connect puts this address on your number in Kapso for you: customers’ messages come in, and your replies from the WhatsApp app on your phone take that chat over from the AI.',
       icon: Webhook,
       accent: 'text-amber-400',
       glow: CARD_GLOW.amber,
       proof: {
         label: 'Webhook',
         lines: [
-          { text: 'event: whatsapp.message.received', dim: true },
+          { text: 'events: message.received, message.sent', dim: true },
           { text: webhookAddress ? `POST ${webhookAddress}` : 'POST (after you connect)', dim: false },
           { text: view.lastInboundAt ? `last: ${new Date(view.lastInboundAt).toLocaleDateString()}` : 'last: none yet', dim: true },
         ],
@@ -175,7 +166,7 @@ export function WhatsAppSettings({
               </CardHint>
             </>
           ) : (
-            <CardHint>Connect your Kapso project first. Your address shows here.</CardHint>
+            <CardHint>Connect your Kapso project first. The webhook is set up for you.</CardHint>
           )}
         </CardBody>
       ),

@@ -4,8 +4,9 @@ import { generateRoomChatReply } from '@/lib/services/chatReply'
 import { channelAssistant } from '@/lib/agents/ownAssistants'
 import { claimDelivery, type ResolvedConnection } from '@/lib/whatsapp/connection'
 import { sendText } from '@/lib/whatsapp/kapso'
-import { appendToConversation } from '@/lib/messages/conversationStore'
+import { appendToConversation, type StoredMessage } from '@/lib/messages/conversationStore'
 import { sendOfferChatAlert } from '@/lib/telegram/telegramAlerts'
+import { WHATSAPP_RULES, withWhatsAppRules } from '@/lib/whatsapp/assistantRules'
 import {
   appendToProjectChat,
   CHANNEL_STYLE,
@@ -16,22 +17,28 @@ import {
   type ProjectChat,
 } from '@/lib/offers/attendeeChat'
 
-/** One customer message as Kapso sends it (payload v2). Fields may be missing; read defensively. */
+/** One message as Kapso sends it (payload v2). Fields may be missing; read defensively. */
 type KapsoMessageEvent = {
   message?: {
     id?: string
     type?: string
     from?: string
     from_user_id?: string
+    /** Who an outgoing message went to. */
+    to?: string
     text?: { body?: string }
-    kapso?: { direction?: string; content?: string }
+    /** origin: business_app (the WhatsApp Business app on the creator's phone), cloud_api (sent by sts-ai)… */
+    kapso?: { direction?: string; content?: string; origin?: string }
   }
   conversation?: { id?: string; phone_number?: string; contact_name?: string }
   phone_number_id?: string
 }
 
-const WHATSAPP_STYLE =
-  'You are replying on WhatsApp. Write plain text (no markdown, no headings), short paragraphs, and paste links as plain URLs.'
+/**
+ * A chat the creator took over (a reply from their phone or from Messages, or Take over) goes back
+ * to the AI after this long without anything from them: when the customer writes again, it answers.
+ */
+const HAND_BACK_MS = 30 * 60 * 1000
 
 /** Single event or a buffered batch ({ batch: true, data: [...] }). */
 export function eventsFromBody(body: unknown): KapsoMessageEvent[] {
@@ -41,10 +48,84 @@ export function eventsFromBody(body: unknown): KapsoMessageEvent[] {
   return [body as KapsoMessageEvent]
 }
 
+/** A message the number sent (Kapso's message.sent, or an outbound copy of one). */
+export function isOutgoing(event: KapsoMessageEvent, eventName: string | null): boolean {
+  return eventName === 'whatsapp.message.sent' || event.message?.kapso?.direction === 'outbound'
+}
+
+/** True while the creator still holds the chat; false once it was never taken or has gone back. */
+function stillTakenOver(pausedAt: Date | null | undefined, now = Date.now()): boolean {
+  return Boolean(pausedAt && now - pausedAt.getTime() < HAND_BACK_MS)
+}
+
+/** True when the creator took the chat over after `since` (while the AI was writing). */
+function takenOverSince(pausedAt: Date | null | undefined, since: Date): boolean {
+  return Boolean(pausedAt && pausedAt.getTime() >= since.getTime())
+}
+
+function messageText(message: NonNullable<KapsoMessageEvent['message']>): string {
+  return ((message.type === 'text' ? message.text?.body : message.kapso?.content) ?? '').trim()
+}
+
+async function businessConversation(roomName: string, sessionId: string) {
+  return prismaClient.messageConversation.findFirst({
+    where: { externalId: sessionId, channel: { roomName } },
+    select: { id: true, aiPausedAt: true },
+  })
+}
+
+async function handBack(conversationId: string) {
+  await prismaClient.messageConversation.update({ where: { id: conversationId }, data: { aiPausedAt: null } })
+}
+
 /**
- * Answers one inbound WhatsApp text with the creator's Chat AI assistant and sends the reply
- * back through their Kapso number. Skipped when the creator took the chat over in the pipeline,
- * when AI replies are off, or when this message was already handled (Kapso retries).
+ * The creator answered from the WhatsApp Business app on their phone: the message joins the chat
+ * (so Messages shows it) and that chat is theirs, so the AI stays quiet in it. Messages sts-ai
+ * sent itself (origin cloud_api: the AI, or a reply from Messages) are already stored and skipped.
+ */
+export async function handleOutgoingMessage(connection: ResolvedConnection, event: KapsoMessageEvent) {
+  const message = event.message
+  if (!message?.id) return
+  if (event.phone_number_id && event.phone_number_id !== connection.phoneNumberId) return
+  const origin = message.kapso?.origin
+  if (origin !== 'business_app') {
+    // Anything other than our own sends is worth seeing while phone replies are new.
+    if (origin && origin !== 'cloud_api') console.info('[whatsapp] outgoing message not handled, origin:', origin)
+    return
+  }
+  if (!(await claimDelivery(`whatsapp-out:${message.id}`, 'whatsapp'))) return
+
+  const phone = message.to || event.conversation?.phone_number || null
+  if (!phone) return
+  const reply: StoredMessage = {
+    role: 'assistant',
+    from: 'creator',
+    content: messageText(message) || '(sent from the WhatsApp app)',
+    timestamp: new Date().toISOString(),
+  }
+
+  const contact = await contactByPhone(connection.userId, phone)
+  const project = contact ? await latestProjectChat(connection.userId, contact) : null
+  if (project) {
+    await appendToProjectChat(project, [{ ...reply, via: 'whatsapp' }], { pause: true })
+  } else {
+    const business = await getCreatorBusiness(connection.userId)
+    if (!business) return
+    await appendToConversation({
+      roomName: business.roomName,
+      userId: connection.userId,
+      externalId: `whatsapp:${phone}`.slice(0, 128),
+      messages: [reply],
+      pause: true,
+    })
+  }
+  console.info('[whatsapp] creator replied from the phone app: the AI is quiet in that chat')
+}
+
+/**
+ * Answers one inbound WhatsApp text with the creator's WhatsApp assistant and sends the reply
+ * back through their Kapso number. Quiet while the creator holds the chat (until 30 minutes after
+ * their last word), while the AI is paused (the STS button), or for a retry already handled.
  */
 export async function handleInboundMessage(connection: ResolvedConnection, event: KapsoMessageEvent, deliveryKey: string | null) {
   const message = event.message
@@ -59,7 +140,7 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
 
   await prismaClient.whatsAppConnection.update({ where: { id: connection.id }, data: { lastInboundAt: new Date() } })
 
-  const text = (message.type === 'text' ? message.text?.body : message.kapso?.content)?.trim()
+  const text = messageText(message)
   if (!text) return
   const phone = message.from || event.conversation?.phone_number || null
   const senderKey = phone || message.from_user_id
@@ -76,34 +157,40 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
   const business = await getCreatorBusiness(connection.userId)
   if (!business) return
   const sessionId = `whatsapp:${senderKey}`.slice(0, 128)
+  const incoming: StoredMessage = { role: 'user', content: text, timestamp: new Date().toISOString() }
+  const store = (messages: StoredMessage[]) =>
+    appendToConversation({ roomName: business.roomName, userId: connection.userId, externalId: sessionId, messages })
 
-  // The creator pressed Take over in the pipeline: the AI stays quiet in this chat.
-  const paused = await prismaClient.messageConversation.findFirst({
-    where: { externalId: sessionId, channel: { roomName: business.roomName }, aiPausedAt: { not: null } },
-    select: { id: true },
-  })
-  if (paused || !connection.aiReplies) {
+  const conversation = await businessConversation(business.roomName, sessionId)
+  if (stillTakenOver(conversation?.aiPausedAt) || !connection.aiAnswering) {
     // No AI reply, but keep the message so it shows in Messages for the creator to answer.
-    await appendToConversation({
-      roomName: business.roomName,
-      userId: connection.userId,
-      externalId: sessionId,
-      messages: [{ role: 'user', content: text, timestamp: new Date().toISOString() }],
-    })
+    await store([incoming])
     return
   }
+  if (conversation?.aiPausedAt) await handBack(conversation.id)
 
-  // The WhatsApp assistant answers (made the first time it is needed), never the website chat's.
-  const persona = await channelAssistant(business, 'whatsapp')
+  // The WhatsApp assistant answers (made the first time it is needed), never the website chat's,
+  // with its built-in rules first and the creator's prompt after.
+  const startedAt = new Date()
+  const assistant = await channelAssistant(business, 'whatsapp')
   const result = await generateRoomChatReply({
     roomName: business.roomName,
     message: text,
     sessionId,
-    extraInstruction: WHATSAPP_STYLE,
-    persona,
+    persona: assistant ? withWhatsAppRules(assistant) : null,
+    // No WhatsApp assistant (it could not be made): the rules still apply.
+    extraInstruction: assistant ? undefined : WHATSAPP_RULES,
+    // Stored below, once it is known whether the reply went out.
+    store: 'none',
   })
   if (!result.ok) {
     console.warn('[whatsapp] no reply generated', result.status, result.error)
+    await store([incoming])
+    return
+  }
+  // The creator answered while the AI was writing: theirs goes, the AI's does not.
+  if (takenOverSince((await businessConversation(business.roomName, sessionId))?.aiPausedAt, startedAt)) {
+    await store([incoming])
     return
   }
   await sendText({
@@ -113,11 +200,12 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
     body: result.reply,
     replyTo: message.id,
   })
+  await store([incoming, { role: 'assistant', content: result.reply, timestamp: new Date().toISOString() }])
 }
 
 /**
  * A project attendee on WhatsApp: the message joins their project chat (with the page chat and
- * emails), and the project's AI answers unless the creator took that chat over.
+ * emails), and the project's AI answers unless the creator holds that chat or the AI is paused.
  */
 async function answerProjectMessage(
   connection: ResolvedConnection,
@@ -133,11 +221,16 @@ async function answerProjectMessage(
     contactId: chat.contactId,
     message: incoming.text,
   }
-  if (conversation?.aiPausedAt || !connection.aiReplies) {
-    await appendToProjectChat(chat, [{ role: 'user', content: incoming.text, via: 'whatsapp', timestamp: new Date().toISOString() }])
-    if (conversation?.aiPausedAt) await sendOfferChatAlert({ ...alert, reason: 'waiting' })
+  const theirs: StoredMessage = { role: 'user', content: incoming.text, via: 'whatsapp', timestamp: new Date().toISOString() }
+  const heldByCreator = stillTakenOver(conversation?.aiPausedAt)
+  if (heldByCreator || !connection.aiAnswering) {
+    await appendToProjectChat(chat, [theirs])
+    if (heldByCreator) await sendOfferChatAlert({ ...alert, reason: 'waiting' })
     return
   }
+  if (conversation?.aiPausedAt) await handBack(conversation.id)
+
+  const startedAt = new Date()
   const setup = await projectChatSetup(chat.offer, chat.contactId)
   const result = await generateRoomChatReply({
     roomName: chat.roomName,
@@ -147,10 +240,15 @@ async function answerProjectMessage(
     persona: setup.persona,
     projectId: chat.offer.id,
     via: 'whatsapp',
+    store: 'none',
   })
   if (!result.ok) {
     console.warn('[whatsapp] no project reply generated', result.status, result.error)
-    await appendToProjectChat(chat, [{ role: 'user', content: incoming.text, via: 'whatsapp', timestamp: new Date().toISOString() }])
+    await appendToProjectChat(chat, [theirs])
+    return
+  }
+  if (takenOverSince((await projectConversation(chat))?.aiPausedAt, startedAt)) {
+    await appendToProjectChat(chat, [theirs])
     return
   }
   await sendText({
@@ -160,5 +258,6 @@ async function answerProjectMessage(
     body: result.reply,
     replyTo: incoming.messageId,
   })
+  await appendToProjectChat(chat, [theirs, { role: 'assistant', content: result.reply, via: 'whatsapp', timestamp: new Date().toISOString() }])
   if (!conversation) await sendOfferChatAlert({ ...alert, reason: 'new' })
 }

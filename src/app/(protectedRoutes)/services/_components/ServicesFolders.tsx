@@ -7,12 +7,8 @@ import { cn } from '@/lib/utils'
 import Riffle from '@/components/ui/hairline-riffle'
 import { PageViewport } from '@/components/ReusableComponent/PageViewport'
 import { ConnectAgentButton } from '@/components/agent/ConnectAgentButton'
-import { STS_CLI_VERSION } from '@/lib/social/library/buildPrompt'
 
 export type HubStatus = { label: string; on: boolean }
-
-/** The command that asks: connect the AI agent, set up the website, or both. */
-const SETUP_COMMAND = `npx --yes @sts-ai/cli@${STS_CLI_VERSION} init`
 
 export type ServiceKey = 'chat' | 'speak' | 'form' | 'wizard'
 
@@ -38,7 +34,7 @@ export function ServicesFolders({ status }: { status: Record<ServiceKey, HubStat
     <PageViewport bottomPad={16}>
       <div className="flex h-full min-h-0 flex-col">
         <div className="flex shrink-0 justify-center">
-          <ConnectAgentButton command={SETUP_COMMAND} />
+          <ConnectAgentButton />
         </div>
         <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto overscroll-contain pb-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="flex w-full max-w-xl flex-col items-center">

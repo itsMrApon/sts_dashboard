@@ -1,14 +1,12 @@
 'use client'
 
 import HoverTerminal from '@/components/ui/hover-terminal'
-import { stsInitCommand } from '@/lib/social/library/buildPrompt'
-import { useAgentClient } from '@/app/(protectedRoutes)/social/_lib/useSocialPrefs'
+import { STS_CLI_INSTALL_COMMAND } from '@/lib/social/library/buildPrompt'
 
 /**
- * "Install": the hover-terminal button with the sts-ai CLI command. By default the agent-only
- * command for the creator's agent; Services passes the one that asks (agent, website or both).
+ * "Install": the hover-terminal button on every page. It copies `init` from the newest release,
+ * which asks what to connect (the AI agent, this website, or both).
  */
-export function ConnectAgentButton({ command }: { command?: string }) {
-  const [client] = useAgentClient()
-  return <HoverTerminal command={command ?? stsInitCommand(client)} />
+export function ConnectAgentButton() {
+  return <HoverTerminal command={STS_CLI_INSTALL_COMMAND} />
 }

@@ -4,7 +4,7 @@ import { Check, Copy } from 'lucide-react'
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
 import { toast } from '@/lib/toast'
-import { AGENT_CLIENT_LABEL, stsInitCommand } from '@/lib/social/library/buildPrompt'
+import { AGENT_CLIENT_LABEL, STS_CLI_INSTALL_COMMAND } from '@/lib/social/library/buildPrompt'
 import type { AgentClient } from '@/lib/social/library/types'
 import { copyText, useAgentClient } from '@/app/(protectedRoutes)/social/_lib/useSocialPrefs'
 import { ConnectedAgents, type ConnectedAgent } from './ConnectedAgents'
@@ -16,7 +16,7 @@ import { ConnectedAgents, type ConnectedAgent } from './ConnectedAgents'
 export function CliCommand({ className, agents = [] }: { className?: string; agents?: ConnectedAgent[] }) {
   const [client, setClient] = useAgentClient()
   const [copied, setCopied] = useState(false)
-  const command = stsInitCommand(client)
+  const command = STS_CLI_INSTALL_COMMAND
 
   return (
     <section className={cn('w-full rounded-xl border border-border', className)} aria-labelledby="sts-cli-heading">

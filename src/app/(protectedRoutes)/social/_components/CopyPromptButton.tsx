@@ -14,7 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { AGENT_CLIENT_LABEL, buildSocialPrompt, stsInitCommand } from '@/lib/social/library/buildPrompt'
+import { AGENT_CLIENT_LABEL, STS_CLI_INSTALL_COMMAND, buildSocialPrompt } from '@/lib/social/library/buildPrompt'
 import type { AgentClient, SocialItem } from '@/lib/social/library/types'
 import { copyText, useAgentClient } from '../_lib/useSocialPrefs'
 
@@ -63,7 +63,7 @@ export function CopyPromptButton({ item, className }: { item: SocialItem; classN
             ))}
           </DropdownMenuRadioGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => copy(stsInitCommand(client), 'CLI command')}>Copy CLI command</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => copy(STS_CLI_INSTALL_COMMAND, 'CLI command')}>Copy CLI command</DropdownMenuItem>
           {item.workflowUrl ? (
             <DropdownMenuItem onSelect={() => copy(item.workflowUrl!, 'Workflow link')}>Copy workflow JSON link</DropdownMenuItem>
           ) : null}

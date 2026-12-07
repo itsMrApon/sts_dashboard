@@ -100,35 +100,37 @@ export const CHANNEL_GUIDES: Record<ChannelKind, ChannelGuide> = {
   whatsapp: {
     label: 'WhatsApp',
     heroDescription:
-      'Click a walkthrough step, then copy the steps. Step 1 sets up your Kapso project. Step 2 pastes its keys into Your Kapso project. Step 3 adds the webhook so messages come in.',
+      'Click a walkthrough step, then copy the steps, or paste them into Claude Code or your terminal: they hold the exact commands. Step 1 gets your Kapso key and Phone number ID. Step 2 connects them here and sets up the webhook for you. Step 3 tries it.',
     featuresDescription:
       'Customers message your own WhatsApp number and your Chat AI answers them. Businesses can reply freely for 24 hours after the customer writes; after that only approved templates. Kapso’s free plan covers 2,000 messages a month, and Meta may charge per message too.',
     steps: [
       {
         title: 'Set up Kapso',
-        walkthrough: 'Make a Kapso project and connect your WhatsApp number to it.',
+        walkthrough: 'Connect your number in Kapso, make an API key, and find the Phone number ID.',
         steps: [
-          'Sign up at https://kapso.ai and create a project.',
-          'Connect your WhatsApp number (Kapso walks you through Meta).',
-          'Copy the number’s Phone number ID, and make a project API key.',
+          'Sign up at https://kapso.ai, create a project and connect your WhatsApp number (Kapso walks you through Meta).',
+          'In the Kapso project, make an API key and keep it private (never paste it into a chat).',
+          'Find the Phone number ID (a long ID, not your phone number). In a terminal run: printf "Kapso API key: "; read -rs KAPSO_KEY; echo; curl -s https://api.kapso.ai/platform/v1/whatsapp/phone_numbers -H "X-API-Key: $KAPSO_KEY" | grep -oE \'"(phone_number_id|display_phone_number|kind)":"[^"]*"\'',
+          'Use the phone_number_id next to your own number (kind "production"), not the Kapso sandbox number.',
         ],
       },
       {
         title: 'Connect',
-        walkthrough: 'Paste the API key and Phone number ID into Your Kapso project, then Connect.',
+        walkthrough: 'Make a webhook secret, then paste the key, ID and secret into Your Kapso project.',
         steps: [
-          'Paste the Kapso API key and the Phone number ID into Your Kapso project.',
-          'Make up a webhook secret key (any long random text) and paste it too.',
-          'Press Connect. sts-ai checks the key with Kapso before it saves.',
+          'Make a webhook secret in a terminal: openssl rand -hex 32',
+          'Here in sts-ai, under Your Kapso project, paste the Kapso API key, the Phone number ID and the secret, then press Connect.',
+          'Connect checks the key and puts the webhook on your number in Kapso for you. It says "Messages come in" when that worked.',
         ],
       },
       {
-        title: 'Add the webhook',
-        walkthrough: 'Add the webhook in Kapso, then message your number to try it.',
+        title: 'Try it',
+        walkthrough: 'Message your number from another phone; reply from your phone to take a chat over.',
         steps: [
-          'Copy the address under Webhook address.',
-          'In Kapso → Webhooks, add it with the event whatsapp.message.received and the same secret key.',
-          'Send your number a WhatsApp message: your Chat AI answers, and the chat shows in Messages.',
+          'From another phone, send your number a WhatsApp message: the AI answers, the chat shows in Messages, and Last message received updates here.',
+          'Reply from the WhatsApp app on your phone: that chat is yours, and the AI stays quiet in it. After 30 minutes without a reply from you, the AI answers again when they write.',
+          'To pause the AI everywhere for a while, use the dot at the top of the STS button.',
+          'If Connect said the webhook was not set, press Test connection to try again.',
         ],
       },
     ],

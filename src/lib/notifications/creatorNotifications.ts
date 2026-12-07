@@ -5,6 +5,7 @@ import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { getWebsiteConnection } from '@/lib/embed/websiteConnection'
 import { listSchedules, type ScheduleView } from '@/lib/operator/schedules'
 import { prismaClient } from '@/lib/prismaClient'
+import { whatsAppAiState, type WhatsAppAiState } from '@/lib/whatsapp/connection'
 
 /**
  * What the STS button tells a creator: what needs them (approvals, drafts, reviews, questions, setup),
@@ -60,6 +61,8 @@ export type CreatorNotifications = {
   /** Items in "Needs you", approvals included: they stay until handled. */
   needsCount: number
   subscribed: boolean
+  /** The AI on WhatsApp (the dot on the STS button); null when WhatsApp is not connected. */
+  whatsAppAi: WhatsAppAiState | null
 }
 
 const CLIENT_LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', app: 'STS AI' }
@@ -90,7 +93,7 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
   const now = Date.now()
   const since = new Date(now - RECENT_DAYS * 24 * 60 * 60 * 1000)
 
-  const [user, pending, grants, draftCount, reviewsWaiting, openQuestions, soon, orders, forms, connection, memoriesWaiting, schedules] = await Promise.all([
+  const [user, pending, grants, draftCount, reviewsWaiting, openQuestions, soon, orders, forms, connection, memoriesWaiting, schedules, whatsApp] = await Promise.all([
     prismaClient.user.findUnique({ where: { id: userId }, select: { subscription: true } }),
     loadPendingRequests(userId),
     loadToolGrants(userId),
@@ -152,6 +155,7 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
     }),
     // Scheduled /ai jobs: listed with their controls, and their runs of the last day below.
     listSchedules(userId),
+    prismaClient.whatsAppConnection.findUnique({ where: { userId }, select: { aiReplies: true, aiPausedUntil: true } }),
   ])
   const scheduleRuns = schedules.filter((row) => row.lastRunAt && new Date(row.lastRunAt).getTime() >= now - 24 * 60 * 60 * 1000)
 
@@ -338,5 +342,6 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
     needsCount: needsItems + emailApprovals.length + changeApprovals.length,
     schedules,
     subscribed: Boolean(user?.subscription),
+    whatsAppAi: whatsApp ? whatsAppAiState(whatsApp) : null,
   }
 }

@@ -1429,6 +1429,8 @@ model WhatsAppConnection {
   greetingTemplate String?   @db.VarChar(200)
   /// Approved template for project reminders a day and an hour before ("name|language").
   reminderTemplate String?   @db.VarChar(200)
+  /// The STS button's "Pause": the AI stays quiet on WhatsApp until then (aiReplies false = until turned on).
+  aiPausedUntil    DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 

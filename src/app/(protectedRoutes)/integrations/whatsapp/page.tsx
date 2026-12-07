@@ -1,8 +1,7 @@
 import { redirect } from 'next/navigation'
 import { onAuthenticateUser } from '@/actions/auth'
 import { SETUP_LINKS } from '@/lib/integrations/setupLinks'
-import { publicBaseUrl } from '@/lib/offers/publicBaseUrl'
-import { loadWhatsAppConnectionView, webhookUrl } from '@/lib/whatsapp/connection'
+import { loadWhatsAppConnectionView, webhookBaseUrl, webhookUrl } from '@/lib/whatsapp/connection'
 import { WhatsAppSettings } from '../_components/WhatsAppSettings'
 import { WhatsAppProjectTemplates } from '../_components/WhatsAppProjectTemplates'
 
@@ -11,7 +10,7 @@ export default async function WhatsAppIntegrationPage() {
   const auth = await onAuthenticateUser()
   if (!auth.user) redirect('/sign-in')
   const view = await loadWhatsAppConnectionView(auth.user.id)
-  const baseUrl = publicBaseUrl() || process.env.NEXT_PUBLIC_APP_URL || ''
+  const baseUrl = webhookBaseUrl()
 
   return (
     <WhatsAppSettings

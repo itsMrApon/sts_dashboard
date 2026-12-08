@@ -16,6 +16,7 @@ import {
 } from '@/lib/agents/assistantWrites'
 import { SERVICE_KIND, linkedAgentId } from '@/lib/services/serviceConfig'
 import { TONES, sanitizeChatConfig } from '@/lib/services/types'
+import { sanitizeWhatsAppBehaviour, withCustomRequests, type WhatsAppBehaviour } from '@/lib/whatsapp/behaviour'
 import {
   isAssistantGoal,
   isAssistantLanguage,
@@ -46,6 +47,8 @@ export type AssistantSummary = {
   firstMessage: string
   systemPrompt: string
   updatedAt: string
+  /** WhatsApp assistants: their Behaviour (opening options, sales, leads, hand-off). */
+  whatsapp: WhatsAppBehaviour | null
 }
 
 const NAME_MAX = ASSISTANT_LIMITS.name
@@ -69,7 +72,7 @@ export async function listAssistants(): Promise<AssistantSummary[]> {
     prismaClient.liveKitAgent.findMany({
       where: myAssistantsWhere(me.userId),
       orderBy: { createdAt: 'asc' },
-      select: { id: true, name: true, service: true, language: true, firstMessage: true, systemPrompt: true, updatedAt: true },
+      select: { id: true, name: true, service: true, language: true, firstMessage: true, systemPrompt: true, updatedAt: true, serviceSettings: true },
     }),
     prismaClient.serviceConfig.findMany({
       where: { workspaceId: me.business.workspaceId },
@@ -98,6 +101,7 @@ export async function listAssistants(): Promise<AssistantSummary[]> {
     firstMessage: agent.firstMessage ?? '',
     systemPrompt: agent.systemPrompt ?? '',
     updatedAt: agent.updatedAt.toISOString(),
+    whatsapp: agent.service === 'whatsapp' ? sanitizeWhatsAppBehaviour(record(agent.serviceSettings).whatsapp) : null,
   }))
   // Assistants that run something come first (the rest keep their creation order).
   return [...summaries.filter((item) => item.inUse.length > 0), ...summaries.filter((item) => item.inUse.length === 0)]
@@ -155,6 +159,9 @@ export async function createAssistantFromSteps(input: {
   goals: string[]
   note: string
   useNow: boolean
+  /** WhatsApp only: its Behaviour and the custom-request questions (written into its prompt). */
+  whatsapp?: WhatsAppBehaviour
+  customRequests?: string
 }): Promise<Result<{ id: string; linked: boolean }>> {
   const me = await signedInBusiness()
   if (!me) return { ok: false, error: 'UNAUTHENTICATED' }
@@ -168,7 +175,14 @@ export async function createAssistantFromSteps(input: {
     {
       name: typeof input.name === 'string' ? input.name : '',
       service: input.service,
-      systemPrompt: personaPrompt({ businessName: me.business.name, service: input.service, tone, goals, note, language }),
+      systemPrompt:
+        input.service === 'whatsapp'
+          ? withCustomRequests(
+              personaPrompt({ businessName: me.business.name, service: input.service, tone, goals, note, language }),
+              typeof input.customRequests === 'string' ? input.customRequests.slice(0, 2000) : '',
+            )
+          : personaPrompt({ businessName: me.business.name, service: input.service, tone, goals, note, language }),
+      behaviour: input.service === 'whatsapp' ? sanitizeWhatsAppBehaviour(input.whatsapp) : undefined,
       firstMessage: personaFirstMessage(me.business.name, input.service, language),
       language: language === 'bn' ? 'bn' : 'en',
       link: input.useNow ? true : 'if-free',

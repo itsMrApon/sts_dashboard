@@ -7,6 +7,7 @@ import type { WorkflowApp, WorkflowGraph, WorkflowNode } from '@/components/ui/i
 import type WorkflowBlueprintComponent from '@/components/ui/interactive-workflow-blueprint'
 import { ASSISTANT_SERVICE_META, SLOT_SERVICES, type AssistantService } from '@/lib/agents/assistantServices'
 import { estimateTokens } from '@/lib/agents/promptLint'
+import { describeWhatsAppBehaviour } from '@/lib/whatsapp/behaviour'
 
 // React Flow is ~100 kB: load it on the client only, after the page shell.
 const WorkflowBlueprint = dynamic(() => import('@/components/ui/interactive-workflow-blueprint'), {
@@ -104,6 +105,16 @@ function graphFor(assistant: AssistantSummary, assistants: AssistantSummary[], b
       })
       link('trigger-voice', 'stt', on)
       link('stt', agentId, on)
+    } else if (service === 'whatsapp' && assistant.whatsapp && own) {
+      // A new number's first reply: hello by name and options to pick from.
+      nodes.push({
+        id: 'wa-opening',
+        type: 'blueprint',
+        position: { x: COL, y },
+        data: { label: 'First reply', detail: 'A hello by name and a numbered list to pick from.', kind: 'agent', tool: describeWhatsAppBehaviour(assistant.whatsapp).opening, status: status(on), configKey: 'behaviour:whatsapp:opening' },
+      })
+      link('trigger-whatsapp', 'wa-opening', on)
+      link('wa-opening', agentId, on)
     } else {
       link(`trigger-${service}`, agentId, on)
     }
@@ -164,17 +175,72 @@ function graphFor(assistant: AssistantSummary, assistants: AssistantSummary[], b
     })
     link('agent-voice', 'tts', on('voice'))
   }
+  // A WhatsApp assistant's own steps, from its Behaviour: sales talk before the reply, hand-off,
+  // the lead every number becomes (researched after approval) and what it remembers about them.
+  const whatsAppRunner = has('whatsapp') ? runnerOf('whatsapp') : null
+  const whatsapp = has('whatsapp') && assistant.whatsapp && (!whatsAppRunner || whatsAppRunner.id === assistant.id) ? assistant.whatsapp : null
+  if (whatsapp) {
+    const words = describeWhatsAppBehaviour(whatsapp)
+    const live = on('whatsapp')
+    const y = rowY('whatsapp')
+    nodes.push(
+      {
+        id: 'wa-sales',
+        type: 'blueprint',
+        position: { x: COL * 3, y },
+        data: { label: 'Sales talk', detail: 'Whether it shares prices and sells, or leaves that to you.', kind: 'review', tool: words.sales, status: status(live), configKey: 'behaviour:whatsapp:sales' },
+      },
+      {
+        id: 'wa-handoff',
+        type: 'blueprint',
+        position: { x: COL * 3, y: y + ROW },
+        data: {
+          label: 'Hand to you',
+          detail: 'Passes the chat to you and alerts you. A reply from your phone takes it over too.',
+          kind: 'review',
+          tool: words.handOff,
+          status: status(live && (whatsapp.handOff.length > 0 || whatsapp.sales !== 'sell')),
+          configKey: 'behaviour:whatsapp:handoff',
+        },
+      },
+      {
+        id: 'wa-lead',
+        type: 'blueprint',
+        position: { x: COL * 3, y: y + ROW * 2 },
+        data: { label: 'Save lead', detail: 'Every number becomes a lead, with what they tell it.', kind: 'delivery', tool: words.leads, status: status(live), configKey: 'behaviour:whatsapp:leads' },
+      },
+      {
+        id: 'wa-research',
+        type: 'blueprint',
+        position: { x: COL * 4, y: y + ROW * 2 },
+        data: { label: 'Research', detail: 'Looks the lead up once you approve it on Lead → Automation.', kind: 'integration', tool: 'after you approve', status: status(live), configKey: 'lead-automation' },
+      },
+      {
+        id: 'wa-memory',
+        type: 'blueprint',
+        position: { x: COL * 2, y: below },
+        data: { label: 'Who they are', detail: 'Their lead, approved research and past chats: returning customers are welcomed back.', kind: 'knowledge', tool: 'Leads', status: status(live), configKey: 'behaviour:whatsapp:leads' },
+      },
+    )
+    link('agent-whatsapp', 'wa-sales', live)
+    link('agent-whatsapp', 'wa-handoff', live)
+    link('agent-whatsapp', 'wa-lead', live)
+    link('wa-lead', 'wa-research', live)
+    link('wa-research', 'wa-memory', live)
+    link('wa-memory', 'agent-whatsapp', live)
+  }
   const replyRows = (['chat', 'tour', 'whatsapp', 'email', 'project'] as const).filter(has)
   if (replyRows.length) {
     const replyOn = replyRows.some(on)
     nodes.push({
       id: 'reply',
       type: 'blueprint',
-      // On the first reply row: between rows it would sit on Voice reply / Save lead.
-      position: { x: COL * 3, y: rowY(replyRows[0]) },
+      // On the first reply row: between rows it would sit on Voice reply / Save lead. WhatsApp's
+      // reply comes after its sales step.
+      position: { x: whatsapp ? COL * 4 : COL * 3, y: rowY(replyRows[0]) },
       data: { label: 'Reply', detail: has('email') && replyRows.length === 1 ? 'A drafted reply waits in Messages for you to send.' : 'The answer goes back to the person.', kind: 'delivery', tool: replyRows.map((service) => ASSISTANT_SERVICE_META[service].label).join(' · '), status: status(replyOn) },
     })
-    for (const service of replyRows) link(`agent-${service}`, 'reply', on(service))
+    for (const service of replyRows) link(whatsapp && service === 'whatsapp' ? 'wa-sales' : `agent-${service}`, 'reply', on(service))
   }
   if (has('form')) {
     nodes.push({
@@ -239,6 +305,41 @@ const APPS: WorkflowApp[] = [
   },
 ]
 
+/**
+ * "Add to canvas" for a WhatsApp assistant: every action is a real step of its own (A: how it talks,
+ * L: leads, P: people). Picking one shows its node on the canvas and opens its setting.
+ */
+function whatsAppApps(assistant: AssistantSummary): WorkflowApp[] {
+  const words = assistant.whatsapp ? describeWhatsAppBehaviour(assistant.whatsapp) : null
+  return [
+    {
+      id: 'ai',
+      name: 'AI steps',
+      actions: [
+        { label: 'First reply options', detail: 'A hello by name and a numbered list to pick from.', kind: 'agent', nodeId: 'wa-opening', configKey: 'behaviour:whatsapp:opening', hint: words?.opening },
+        { label: 'Welcome back', detail: 'Returning customers are greeted by name, with what you know.', kind: 'knowledge', nodeId: 'wa-memory', configKey: 'behaviour:whatsapp:leads', hint: 'returning customers' },
+        { label: 'Custom request intake', detail: 'What to collect for made-to-order requests (in the prompt).', kind: 'agent', configKey: 'behaviour:whatsapp:custom', nodeId: 'prompt', hint: 'questions in the prompt' },
+      ],
+    },
+    {
+      id: 'leads',
+      name: 'Leads',
+      actions: [
+        { label: 'Ask company or email', detail: 'Asks once, after helping, so the lead can be researched.', kind: 'delivery', nodeId: 'wa-lead', configKey: 'behaviour:whatsapp:leads', hint: words?.leads },
+        { label: 'Research after approval', detail: 'Looks the lead up once you approve it.', kind: 'integration', nodeId: 'wa-research', configKey: 'lead-automation', hint: 'Lead → Automation' },
+      ],
+    },
+    {
+      id: 'people',
+      name: 'People',
+      actions: [
+        { label: 'Talk about sales?', detail: 'Sell, prices only, or leave sales to you.', kind: 'review', nodeId: 'wa-sales', configKey: 'behaviour:whatsapp:sales', hint: words?.sales },
+        { label: 'Hand to me when…', detail: 'Pass the chat to you on the moments you tick.', kind: 'review', nodeId: 'wa-handoff', configKey: 'behaviour:whatsapp:handoff', hint: words?.handOff },
+      ],
+    },
+  ]
+}
+
 /** Matches the app's violet accent; live steps use the same green as the live dots. */
 const BRAND_STYLE = {
   '--color-primary': 'oklch(0.68 0.19 293)',
@@ -273,20 +374,23 @@ export function AssistantWorkflow({ assistant, assistants, businessName, engine,
     () => graphFor(assistant, assistants, businessName, engine, emailReady),
     [assistant, assistants, businessName, engine, emailReady],
   )
-  const storageKey = `${STORAGE_PREFIX}${assistant.id}`
-  const [loaded, setLoaded] = useState<{ graph: WorkflowGraph; stackOpen: boolean } | null>(null)
+  // WhatsApp assistants got their own steps (wa-*): drafts saved before them start over once.
+  const storageKey = `${STORAGE_PREFIX}${assistant.id}${assistant.whatsapp ? ':wa1' : ''}`
+  const [loaded, setLoaded] = useState<{ graph: WorkflowGraph; stackOpen: boolean; version: string } | null>(null)
 
   useEffect(() => {
     const saved = readJson<WorkflowGraph>(storageKey)
     const graph = saved && Array.isArray(saved.nodes) && Array.isArray(saved.edges) ? withCurrentState(saved, starting) : starting
-    setLoaded({ graph, stackOpen: readJson<boolean>(STACK_KEY) ?? true })
+    // The canvas reads its graph once, so a saved setting (sales, hand-off…) redraws it.
+    const version = starting.nodes.map((node) => `${node.id}:${node.data.label}:${node.data.tool ?? ''}:${node.data.status ?? ''}`).join('|')
+    setLoaded({ graph, stackOpen: readJson<boolean>(STACK_KEY) ?? true, version })
   }, [storageKey, starting])
 
   if (!loaded) return <div className="h-full animate-pulse bg-muted/30" />
 
   return (
     <WorkflowBlueprint
-      key={storageKey}
+      key={`${storageKey}|${loaded.version}`}
       fill
       nodeSize="compact"
       title={`How ${assistant.name} works`}
@@ -296,7 +400,8 @@ export function AssistantWorkflow({ assistant, assistants, businessName, engine,
       markAction={markAction}
       eyebrow="Full stack · draft canvas"
       initialGraph={loaded.graph}
-      apps={APPS}
+      apps={assistant.whatsapp ? whatsAppApps(assistant) : APPS}
+      onActionPick={(action) => (action.configKey ? onConfigure(action.configKey) : undefined)}
       stackTitle="Config stack"
       stackWidth={288}
       stackTop={stackTop}

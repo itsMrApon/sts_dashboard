@@ -17,6 +17,7 @@ import { isAgentLanguage } from '@/lib/agents/engineOptions'
 import { getEngineForUser } from '@/lib/agents/engineSettings'
 import { SERVICE_KIND, getBusinessServices } from '@/lib/services/serviceConfig'
 import { sanitizeChatConfig, sanitizeFormConfig, sanitizeSpeakConfig } from '@/lib/services/types'
+import { sanitizeWhatsAppBehaviour } from '@/lib/whatsapp/behaviour'
 
 /**
  * Assistant writes shared by AI Agents (server actions, signed in with Clerk) and the agent bridge
@@ -44,7 +45,9 @@ export function generateAssistantRoomName(name: string): string {
 
 /** Behaviour part of a service config, cleaned by the same sanitizer the service uses. */
 export function cleanAssistantBehaviour(service: AssistantService, raw: unknown): Prisma.InputJsonObject {
-  // Tour, channels and projects keep their behaviour in the prompt (and the tour's steps).
+  // WhatsApp: opening options, sales, leads and hand-off (src/lib/whatsapp/behaviour.ts).
+  if (service === 'whatsapp') return sanitizeWhatsAppBehaviour(raw) as unknown as Prisma.InputJsonObject
+  // Tour, email and projects keep their behaviour in the prompt (and the tour's steps).
   if (service !== 'chat' && service !== 'voice' && service !== 'form') return {}
   const sanitized =
     service === 'chat' ? sanitizeChatConfig(raw) : service === 'voice' ? sanitizeSpeakConfig(raw) : sanitizeFormConfig(raw)
@@ -121,7 +124,7 @@ export async function saveAssistantBehaviourForOwner(
   service: AssistantService,
   settings: unknown,
 ): Promise<AssistantWriteResult<{ settings: Record<string, unknown> }>> {
-  if (service !== 'chat' && service !== 'voice' && service !== 'form') return { ok: false, error: 'Unknown service' }
+  if (service !== 'chat' && service !== 'voice' && service !== 'form' && service !== 'whatsapp') return { ok: false, error: 'Unknown service' }
   const access = await ensureAgentEditAccess(agentId, userId)
   if (!access.ok) return { ok: false, error: 'Assistant not found' }
   const agent = await prismaClient.liveKitAgent.findUnique({

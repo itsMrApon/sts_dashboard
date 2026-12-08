@@ -33,6 +33,7 @@ import { AssistantRail } from './AssistantRail'
 import { ConfigDrawer, ConfigStack, parseConfigKey, type ConfigTarget } from './AssistantConfig'
 import { AssistantWorkflow, servicesFor, type EngineSummary } from './AssistantWorkflow'
 import { NewAssistantWizard } from './NewAssistantWizard'
+import { WhatsAppBehaviourEditor } from './WhatsAppBehaviour'
 
 export type AssistantBehaviour = { chat: ChatServiceConfig; voice: SpeakServiceConfig; form: FormServiceConfig }
 
@@ -244,6 +245,11 @@ function AssistantDetail({
       router.push(`/ai-agents/assistants?assistant=${encodeURIComponent(configKey.slice('assistant:'.length))}`)
       return
     }
+    if (configKey === 'lead-automation') {
+      if (promptDirty && !window.confirm('You have unsaved changes to this prompt. Leave without saving?')) return
+      router.push('/lead/automation#from-whatsapp')
+      return
+    }
     if (configKey === 'engine') {
       if (promptDirty && !window.confirm('You have unsaved changes to this prompt. Leave without saving?')) return
       router.push('/ai-agents/config#ai-engine')
@@ -336,7 +342,16 @@ function AssistantDetail({
         ownerEmail={ownerEmail}
         emailReady={emailReady}
       />
-    ) : service === 'whatsapp' || service === 'email' || service === 'project' ? (
+    ) : service === 'whatsapp' ? (
+      <WhatsAppBehaviourEditor
+        key={`whatsapp-${assistant.id}`}
+        assistant={assistant}
+        live={live('whatsapp')}
+        pending={pending}
+        onUse={() => runFor('whatsapp')}
+        onEditPrompt={() => openConfig({ group: 'prompt', section: 'system' })}
+      />
+    ) : service === 'email' || service === 'project' ? (
       <ChannelBehaviour
         service={service}
         assistant={assistant}
@@ -424,13 +439,12 @@ function AssistantDetail({
   )
 }
 
-const CHANNEL_NOTES: Record<'whatsapp' | 'email' | 'project', string> = {
-  whatsapp: 'Answers people who message your WhatsApp number. It writes short, plain messages; edit how it sounds in its prompt (P).',
+const CHANNEL_NOTES: Record<'email' | 'project', string> = {
   email: 'Drafts a reply to every email that is not about a project. The draft waits in Messages: you check it and press Send.',
   project: 'Answers about this project only, on its page, on calls, on WhatsApp and by email. Its price, dates and details come from the project itself, so they are never out of date here.',
 }
 
-/** WhatsApp, Email and project assistants: everything they do is in their prompt. */
+/** Email and project assistants: everything they do is in their prompt. */
 function ChannelBehaviour({
   service,
   assistant,
@@ -438,7 +452,7 @@ function ChannelBehaviour({
   pending,
   onUse,
 }: {
-  service: 'whatsapp' | 'email' | 'project'
+  service: 'email' | 'project'
   assistant: AssistantSummary
   live: boolean
   pending: boolean
@@ -459,7 +473,7 @@ function ChannelBehaviour({
           </Button>
         ) : null}
         <Button variant="outline" asChild>
-          <Link href={href}>{service === 'project' ? 'Open the project' : service === 'email' ? 'Open Messages' : 'WhatsApp settings'}</Link>
+          <Link href={href}>{service === 'project' ? 'Open the project' : 'Open Messages'}</Link>
         </Button>
       </div>
     </div>

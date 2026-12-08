@@ -27,6 +27,8 @@ import { ScoreResultPanel } from './ScoreResultPanel'
 import { MeetingChat } from './MeetingChat'
 import { LeadCaseFile } from './LeadCaseFile'
 import { LeadBackground } from './LeadBackground'
+import { LeadWhatsApp } from './LeadWhatsApp'
+import { LeadApproach } from './LeadApproach'
 import type { LeadProfileData } from './leadProfileTypes'
 import { guardAction } from '@/lib/clientActionErrors'
 
@@ -229,6 +231,10 @@ export function LeadProfile(props: Props) {
           )
         }
       />
+
+      <LeadApproach key={lead.approach?.approvedAt ?? 'new'} lead={lead} />
+
+      <LeadWhatsApp lead={lead} />
 
       <LeadBackground
         lead={lead}

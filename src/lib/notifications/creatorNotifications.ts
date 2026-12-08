@@ -93,6 +93,29 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
   const now = Date.now()
   const since = new Date(now - RECENT_DAYS * 24 * 60 * 60 * 1000)
 
+  // WhatsApp chats the AI handed over (or a customer wrote into while the creator held it) in the
+  // last 30 minutes, the time a held chat stays the creator's.
+  const heldWhatsApp = business
+    ? prismaClient.messageConversation.findMany({
+        where: {
+          channel: { roomName: business.roomName },
+          externalId: { startsWith: 'whatsapp:' },
+          aiPausedAt: { gte: new Date(now - 30 * 60 * 1000) },
+        },
+        orderBy: { aiPausedAt: 'desc' },
+        select: { id: true, externalId: true, messages: true, aiPausedAt: true },
+        take: 10,
+      })
+    : Promise.resolve([])
+
+  // Leads who clicked a follow-up email in the last two days and aren't booked yet: call them now.
+  const hotLeads = prismaClient.callIntelLead.findMany({
+    where: { userId, hotAt: { gte: new Date(now - 48 * 60 * 60 * 1000) }, approachAt: null, approachedAt: null, outcome: null },
+    orderBy: { hotAt: 'desc' },
+    select: { id: true, name: true, hotAt: true },
+    take: 5,
+  })
+
   const [user, pending, grants, draftCount, reviewsWaiting, openQuestions, soon, orders, forms, connection, memoriesWaiting, schedules, whatsApp] = await Promise.all([
     prismaClient.user.findUnique({ where: { id: userId }, select: { subscription: true } }),
     loadPendingRequests(userId),
@@ -162,6 +185,37 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
   const items: CreatorNotification[] = []
 
   // Needs you: things that stay until the creator does them.
+  for (const chat of await heldWhatsApp) {
+    const messages = Array.isArray(chat.messages) ? (chat.messages as Record<string, unknown>[]) : []
+    const last = messages.at(-1)
+    // The creator wrote last: they are on it.
+    if (!last || last.from === 'creator') continue
+    const handoff = [...messages].reverse().find((message) => typeof message.handoff === 'string')
+    const number = chat.externalId.slice('whatsapp:'.length)
+    items.push({
+      id: `whatsapp-handoff:${chat.id}:${text(last.timestamp)}`,
+      section: 'needs',
+      icon: 'question',
+      title: `WhatsApp · ${/^\d+$/.test(number) ? `+${number}` : 'a customer'} needs you`,
+      detail: handoff
+        ? `The AI handed this chat to you: ${text(handoff.handoff)}. Reply from your phone or here.`
+        : 'They wrote while the chat is yours. Reply from your phone or here.',
+      at: (chat.aiPausedAt ?? new Date(now)).toISOString(),
+      opensMessages: true,
+      threadId: chat.id,
+    })
+  }
+  for (const lead of await hotLeads) {
+    items.push({
+      id: `lead-hot:${lead.id}:${lead.hotAt?.toISOString() ?? ''}`,
+      section: 'needs',
+      icon: 'lead',
+      title: `${lead.name} clicked your follow-up`,
+      detail: 'They came to look. They are first in Ready to approach on your calendar: call them while it’s fresh.',
+      at: (lead.hotAt ?? new Date(now)).toISOString(),
+      href: `/lead/${lead.id}`,
+    })
+  }
   if (draftCount > 0) {
     items.push({
       id: 'drafts',

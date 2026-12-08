@@ -6,7 +6,7 @@ import { onAuthenticateUser } from '@/actions/auth'
 import { randomUUID } from 'node:crypto'
 import { prismaClient } from '@/lib/prismaClient'
 import { myAssistantsWhere } from '@/lib/agents/agentAccess'
-import { loadBusinessPlaybook, NO_PLAYBOOK_ERROR } from '@/lib/leads/businessPlaybook'
+import { scoreLeadFit } from '@/lib/leads/playbookFit'
 import { CALL_NOTES_MAX, CALL_NOTES_MIN, IMPORTED_CALL_PREFIX, parseCallNotes } from '@/lib/leads/importedCall'
 import { decryptToken, encryptToken } from '@/lib/messages/encrypt'
 import {
@@ -18,10 +18,12 @@ import {
 } from '@/lib/fathom/client'
 import { ingestFathomMeetingForUser, purgeOwnerSelfLeads } from '@/lib/leads/ingestFathomMeeting'
 import { isSyntheticImportEmail } from '@/lib/leads/import/importLeadRows'
+import { loadAutomationRules } from '@/lib/leads/automation/rulesStore'
+import { isSyntheticBusinessEmail } from '@/lib/leads/serperMaps'
 import { isSyntheticProjectEmail, PROJECT_LEAD_SOURCE, syncProjectLeads } from '@/lib/leads/projectLeads'
+import { whatsAppChatForLead } from '@/lib/whatsapp/leadChat'
 import {
   scoreMeetingAndSave,
-  scoreScrapeVsAgent,
   isFailedApiScore,
 } from '@/lib/leads/scoreSummaryVsAgent'
 import {
@@ -452,105 +454,11 @@ export async function runLeadPlaybookScore(
 ): Promise<ActionResult> {
   const user = await requireUser()
   if (!user) return { ok: false, error: 'UNAUTHENTICATED' }
-
-  const lead = await prismaClient.callIntelLead.findFirst({
-    where: { id: leadId, userId: user.id },
-    select: {
-      id: true,
-      webResearchJson: true,
-      website: true,
-    },
-  })
-  if (!lead) return { ok: false, error: 'Lead not found' }
-
-  const playbook = await loadBusinessPlaybook(user.id)
-  if (!playbook) return { ok: false, error: NO_PLAYBOOK_ERROR }
-
-  const research = (lead.webResearchJson || {}) as Record<string, unknown>
-  const enrichment = research.websiteEnrichment as
-    | Record<string, unknown>
-    | undefined
-  const scrapeParts = [
-    enrichment?.companySummary,
-    Array.isArray(enrichment?.services)
-      ? `Services: ${(enrichment.services as string[]).join(', ')}`
-      : null,
-    Array.isArray(enrichment?.highlights)
-      ? `Highlights: ${(enrichment.highlights as string[]).join('; ')}`
-      : null,
-    Array.isArray(enrichment?.flags)
-      ? `Flags: ${(enrichment.flags as string[]).join('; ')}`
-      : null,
-    lead.website ? `Website: ${lead.website}` : null,
-  ]
-    .filter(Boolean)
-    .join('\n')
-  // No website: judge the fit from what web research found instead.
-  const webParts = !lead.website
-    ? [
-        Array.isArray(research.highlights) ? `Found on the web: ${(research.highlights as string[]).join('; ')}` : null,
-        Array.isArray(research.flags) ? `Concerns: ${(research.flags as string[]).join('; ')}` : null,
-      ]
-        .filter(Boolean)
-        .join('\n')
-    : ''
-
-  const evidence = [scrapeParts, webParts].filter((part) => part.trim()).join('\n')
-  if (!evidence.trim()) {
-    return { ok: false, error: lead.website ? 'Their website has not been read yet.' : 'Nothing is known about them yet.' }
-  }
-
-  try {
-    const apiKey = await resolveUserGeminiApiKey(user.id)
-    if (!apiKey) {
-      return {
-        ok: false,
-        error:
-          'Gemini API key missing. Add it in Config Agent (/ai-agents/config).',
-      }
-    }
-
-    const raw = await scoreScrapeVsAgent({
-      scrapeText: evidence,
-      systemPrompt: playbook.text,
-      apiKey,
-      accountUserId: user.id,
-    })
-
-    const detail = buildMeetingScoreDetail({
-      id: `playbook-${lead.id}`,
-      agentId: playbook.agentId,
-      agentName: playbook.name,
-      scoredAt: new Date(),
-      covered: raw.covered,
-      missed: raw.missed,
-      issues: raw.issues,
-      nextSteps: raw.nextSteps,
-      rawJson: {
-        ...raw.raw,
-        source: 'scrape_vs_prompt',
-      },
-    })
-
-    await prismaClient.callIntelLead.update({
-      where: { id: lead.id },
-      data: {
-        webResearchJson: {
-          ...research,
-          playbookScore: detail,
-        } as Prisma.InputJsonValue,
-      },
-    })
-
-    revalidateLeadPages()
-    revalidatePath(`/lead/${lead.id}`)
-    return { ok: true }
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Playbook score failed',
-    }
-  }
+  const result = await scoreLeadFit(user.id, leadId)
+  if (!result.ok) return result
+  revalidateLeadPages()
+  revalidatePath(`/lead/${leadId}`)
+  return { ok: true }
 }
 
 export async function refreshLeadResearch(leadId: string): Promise<ActionResult> {
@@ -1147,7 +1055,7 @@ export async function prepareLeadOnOpen(
   const load = () =>
     prismaClient.callIntelLead.findFirst({
       where: { id: leadId, userId: user.id },
-      select: { id: true, source: true, website: true, webResearchJson: true },
+      select: { id: true, source: true, website: true, webResearchJson: true, researchReview: true },
     })
   let lead = await load()
   if (!lead) return { ok: false, error: 'Lead not found' }
@@ -1162,7 +1070,9 @@ export async function prepareLeadOnOpen(
   const enrichment = () => research().websiteEnrichment as { scrapedAt?: string; companySummary?: string } | undefined
   const isBusiness = lead.source === 'BUSINESS'
 
-  if (!research().generatedAt) {
+  // A WhatsApp lead is researched only once the creator approves it (Lead → Automation).
+  const waitsForApproval = lead.source === 'WHATSAPP' && lead.researchReview !== 'APPROVED'
+  if (!research().generatedAt && !waitsForApproval) {
     if (note(await refreshLeadResearch(lead.id))) ran.push('research')
     lead = (await load()) ?? lead
   }
@@ -1686,6 +1596,8 @@ async function buildLeadListRows(
       isBusiness || isSyntheticFathomEmail(lead.email) || isSyntheticImportEmail(lead.email) || isSyntheticProjectEmail(lead.email)
     const kind = isBusiness
       ? ('Business' as const)
+      : lead.source === 'WHATSAPP'
+        ? ('WhatsApp' as const)
       : isProject
         ? ('Project' as const)
         : isImported
@@ -1748,12 +1660,34 @@ async function buildLeadCalendarMonth(userId: string, ownerEmail?: string | null
   const now = new Date()
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
   const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999)
+  // Approach slots: a week either side, so a week that crosses the month still shows them all.
+  const approachFrom = new Date(monthStart.getTime() - 7 * 24 * 60 * 60 * 1000)
+  const approachTo = new Date(monthEnd.getTime() + 7 * 24 * 60 * 60 * 1000)
+  const approachSelect = {
+    id: true,
+    name: true,
+    company: true,
+    phone: true,
+    email: true,
+    outboundStatus: true,
+    approachChannel: true,
+    approachNote: true,
+    approachPriority: true,
+    approachAt: true,
+    approachedAt: true,
+    approvedAt: true,
+    followUpRound: true,
+    hotAt: true,
+  } as const
 
-  const [activities, followUps, todayBatch, meetings, settings, gcal, latestImport] =
+  const [activities, followUps, meetings, settings, gcal, ready, approaches, rules] =
     await Promise.all([
       prismaClient.leadActivity.findMany({
         where: {
           userId,
+          // APPROACH lines are history (written when a message goes out or a slot is done); the
+          // slot itself is drawn from the lead. EMAIL_EVENT lines (Mautic follow-ups) stay on the lead page.
+          type: { notIn: ['APPROACH', 'EMAIL_EVENT'] },
           OR: [
             { scheduledAt: { gte: monthStart, lte: monthEnd } },
             {
@@ -1782,27 +1716,6 @@ async function buildLeadCalendarMonth(userId: string, ownerEmail?: string | null
         },
         take: 100,
       }),
-      prismaClient.leadSearchBatch.findFirst({
-        where: {
-          userId,
-          createdAt: {
-            gte: new Date(now.getFullYear(), now.getMonth(), now.getDate()),
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-        include: {
-          leads: {
-            select: {
-              id: true,
-              name: true,
-              company: true,
-              outboundStatus: true,
-              website: true,
-              phone: true,
-            },
-          },
-        },
-      }),
       prismaClient.callIntelMeeting.findMany({
         where: {
           userId,
@@ -1830,21 +1743,29 @@ async function buildLeadCalendarMonth(userId: string, ownerEmail?: string | null
         },
         select: { credentials: true, status: true },
       }),
-      prismaClient.leadImportBatch.findFirst({
-        where: { userId, leads: { some: {} } },
-        orderBy: { createdAt: 'desc' },
-        select: {
-          id: true,
-          app: true,
-          label: true,
-          createdAt: true,
-          leads: {
-            orderBy: { createdAt: 'desc' },
-            take: 24,
-            select: { id: true, name: true, company: true, outboundStatus: true, website: true, phone: true },
-          },
-        },
+      // Ready to approach: approved, not reached yet, and no slot booked (missed slots come back
+      // through the slots query below).
+      prismaClient.callIntelLead.findMany({
+        where: { userId, approvedAt: { not: null }, approachedAt: null, approachAt: null, outboundStatus: { not: 'DONE' } },
+        orderBy: [{ approachPriority: { sort: 'asc', nulls: 'last' } }, { approvedAt: 'asc' }],
+        take: 200,
+        select: approachSelect,
       }),
+      prismaClient.callIntelLead.findMany({
+        where: {
+          userId,
+          approvedAt: { not: null },
+          OR: [
+            { approachAt: { gte: approachFrom, lte: approachTo } },
+            // A missed slot from before the window still belongs back in the strip.
+            { approachAt: { lt: approachFrom }, approachedAt: null, outboundStatus: { not: 'DONE' } },
+          ],
+        },
+        orderBy: { approachAt: 'asc' },
+        take: 300,
+        select: approachSelect,
+      }),
+      loadAutomationRules(userId),
     ])
 
   let googleEvents: Array<{
@@ -1898,33 +1819,35 @@ async function buildLeadCalendarMonth(userId: string, ownerEmail?: string | null
 
   void ownerEmail
 
+  const approachRow = (lead: (typeof ready)[number]) => ({
+    id: lead.id,
+    name: lead.name,
+    company: lead.company,
+    phone: lead.phone,
+    // Placeholder addresses (Maps, imports, Fathom, WhatsApp/project) are not a way to reach them.
+    email:
+      isSyntheticBusinessEmail(lead.email) ||
+      isSyntheticImportEmail(lead.email) ||
+      isSyntheticFathomEmail(lead.email) ||
+      isSyntheticProjectEmail(lead.email)
+        ? null
+        : lead.email,
+    outboundStatus: lead.outboundStatus,
+    channel: lead.approachChannel,
+    note: lead.approachNote,
+    priority: lead.approachPriority,
+    approvedAt: lead.approvedAt?.toISOString() ?? null,
+    approachAt: lead.approachAt?.toISOString() ?? null,
+    approachedAt: lead.approachedAt?.toISOString() ?? null,
+    followUpRound: lead.followUpRound,
+    hotAt: lead.hotAt?.toISOString() ?? null,
+  })
+
   return {
     month: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`,
-    todayBatch: todayBatch
-      ? {
-          id: todayBatch.id,
-          location: todayBatch.location,
-          niche: todayBatch.niche,
-          createdAt: todayBatch.createdAt.toISOString(),
-          leads: todayBatch.leads.map((l) => ({
-            id: l.id,
-            name: l.name,
-            company: l.company,
-            outboundStatus: l.outboundStatus,
-            website: l.website,
-            phone: l.phone,
-          })),
-        }
-      : null,
-    latestImport: latestImport
-      ? {
-          id: latestImport.id,
-          app: latestImport.app,
-          label: latestImport.label,
-          createdAt: latestImport.createdAt.toISOString(),
-          leads: latestImport.leads,
-        }
-      : null,
+    ready: ready.map(approachRow),
+    approaches: approaches.map(approachRow),
+    sortSettings: rules.sort,
     activities: activities.map((a) => ({
       id: a.id,
       type: a.type,
@@ -1953,6 +1876,7 @@ async function buildLeadCalendarMonth(userId: string, ownerEmail?: string | null
   }
 }
 
+
 const getLeadListRowsCached = unstable_cache(
   async (userId: string, defaultAgentId: string | null) =>
     buildLeadListRows(userId, defaultAgentId),
@@ -1963,7 +1887,7 @@ const getLeadListRowsCached = unstable_cache(
 const getLeadCalendarMonthCached = unstable_cache(
   async (userId: string, ownerEmail: string) =>
     buildLeadCalendarMonth(userId, ownerEmail),
-  ['lead-calendar-month-v2'],
+  ['lead-calendar-month-v10'],
   { revalidate: 30, tags: ['lead-dashboard'] },
 )
 
@@ -2024,7 +1948,8 @@ export async function getCallIntelLeadDetail(leadId: string) {
     const score = meetingScores[0] || null
     const isBusiness = lead.source === 'BUSINESS'
     const emailIsSynthetic =
-      isBusiness || isSyntheticFathomEmail(lead.email) || isSyntheticImportEmail(lead.email)
+      isBusiness || isSyntheticFathomEmail(lead.email) || isSyntheticImportEmail(lead.email) || isSyntheticProjectEmail(lead.email)
+    const whatsapp = await whatsAppChatForLead(user.id, lead.phone)
     const status = isBusiness
       ? ('No summary' as const)
       : !meeting?.summary
@@ -2062,6 +1987,24 @@ export async function getCallIntelLeadDetail(leadId: string) {
         status,
         outboundStatus: lead.outboundStatus as LeadOutboundStatus,
         research: lead.webResearchJson,
+        researchReview: lead.researchReview,
+        approach: {
+          approvedAt: lead.approvedAt?.toISOString() ?? null,
+          channel: lead.approachChannel,
+          note: lead.approachNote,
+          priority: lead.approachPriority,
+          approachAt: lead.approachAt?.toISOString() ?? null,
+          approachedAt: lead.approachedAt?.toISOString() ?? null,
+          outcome: lead.outcome === 'WON' || lead.outcome === 'NOT_A_FIT' ? lead.outcome : null,
+          outcomeAt: lead.outcomeAt?.toISOString() ?? null,
+          repliedAt: lead.repliedAt?.toISOString() ?? null,
+          followUpRound: lead.followUpRound,
+          hotAt: lead.hotAt?.toISOString() ?? null,
+          mauticFollowUpAt: lead.mauticFollowUpAt?.toISOString() ?? null,
+          mauticOpenedAt: lead.mauticOpenedAt?.toISOString() ?? null,
+          mauticStopReason: lead.mauticStopReason,
+        },
+        whatsapp,
         form,
         activities: lead.activities.map((a) => ({
           id: a.id,

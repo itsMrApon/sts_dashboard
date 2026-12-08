@@ -16,6 +16,8 @@ export type StoredMessage = {
   timestamp?: string
   /** 'creator' when typed by the creator; 'agent' when sent after an AI-agent request was approved. */
   from?: 'creator' | 'agent'
+  /** WhatsApp: the AI passed the chat to the creator here, and why (shown in Notifications). */
+  handoff?: string
   /** Emails only. */
   subject?: string
   /** A project chat message that went over email or WhatsApp (the project page when unset). */

@@ -1,5 +1,6 @@
 import type { MeetingScoreDetail } from '@/lib/leads/scoreTypes'
 import type { ProjectFormSnapshot } from '@/lib/leads/projectFormByEmail'
+import type { LeadWhatsAppChat } from '@/lib/whatsapp/leadChat'
 
 export type LeadMeetingScore = MeetingScoreDetail
 
@@ -35,6 +36,30 @@ export type LeadProfileData = {
   status: 'Scored' | 'Needs score' | 'No summary'
   outboundStatus?: 'NEW' | 'ON_PROCESS' | 'DONE'
   research: unknown
+  /** WhatsApp leads: WAITING for the creator's approval to research, APPROVED or SKIPPED. */
+  researchReview?: string | null
+  /** Approved to approach (Lead → Calendar): the plan and its slot. */
+  approach?: {
+    approvedAt: string | null
+    channel: string | null
+    note: string | null
+    priority: number | null
+    approachAt: string | null
+    approachedAt: string | null
+    /** How it ended (Lead → Automation's Won / Not a fit). */
+    outcome: 'WON' | 'NOT_A_FIT' | null
+    outcomeAt: string | null
+    /** They wrote back after the approach. */
+    repliedAt: string | null
+    followUpRound: number
+    /** Clicked a follow-up email. */
+    hotAt: string | null
+    mauticFollowUpAt: string | null
+    mauticOpenedAt: string | null
+    mauticStopReason: string | null
+  }
+  /** Their WhatsApp chat with the business, when they messaged. */
+  whatsapp?: LeadWhatsAppChat | null
   form: ProjectFormSnapshot | null
   activities?: Array<{
     id: string

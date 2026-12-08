@@ -1011,6 +1011,42 @@ model CallIntelLead {
   /// Set on leads brought in from /lead/intel: the app (N8N, SELLBIRD, CSV, GOOGLE_DRIVE) and its batch.
   importApp         String?            @db.VarChar(20)
   importBatchId     String?            @db.Uuid
+  /// WhatsApp leads: research waits for the creator. WAITING (on Lead → Automation), APPROVED or SKIPPED.
+  researchReview    String?            @db.VarChar(12)
+  /// Ready to approach: the creator studied the lead and approved it (it then waits on the calendar).
+  approvedAt        DateTime?
+  /// How to approach them: call | whatsapp | email | visit.
+  approachChannel   String?            @db.VarChar(12)
+  /// The creator's plan: what to say or offer when the slot comes.
+  approachNote      String?
+  /// 1 high, 2 normal, 3 low: Sort books high first.
+  approachPriority  Int?               @db.SmallInt
+  /// The calendar slot booked to approach them (one at a time).
+  approachAt        DateTime?
+  /// When the creator marked the slot done; a slot in the past without it counts as missed.
+  approachedAt      DateTime?
+  /// How it ended: WON or NOT_A_FIT (outboundStatus is DONE then). Not a fit stays out of To review.
+  outcome           String?            @db.VarChar(12)
+  outcomeAt         DateTime?
+  /// They wrote back (email or WhatsApp in Messages) after the approach: follow-ups stop.
+  repliedAt         DateTime?
+  /// How many times the lead came back to Ready to approach for a follow-up.
+  followUpRound     Int                @default(0)
+  /// They clicked a follow-up email: back in Ready as High priority, and a Needs-you alert.
+  hotAt             DateTime?
+  /// They unsubscribed from email (Mautic): never added to a follow-up again.
+  emailOptOutAt     DateTime?
+  /// Mautic follow-up: the contact, the campaign it was added to and when, and why it stopped.
+  mauticContactId   Int?
+  mauticCampaignId  Int?
+  mauticFollowUpAt  DateTime?
+  /// replied | won | not_a_fit | booked | clicked | unsubscribed | removed
+  mauticStopReason  String?            @db.VarChar(16)
+  /// Set once the contact is out of the campaign in Mautic (a stop waiting for it is retried).
+  mauticStoppedAt   DateTime?
+  /// The newest Mautic activity already read (opens, clicks).
+  mauticSeenUntil   DateTime?
+  mauticOpenedAt    DateTime?
   nextFollowUpAt    DateTime?
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
@@ -1031,6 +1067,8 @@ model CallIntelLead {
   @@index([searchBatchId])
   @@index([importBatchId])
   @@index([userId, nextFollowUpAt])
+  @@index([userId, approvedAt])
+  @@index([userId, approachedAt])
   @@index([selectedAgentId])
 }
 
@@ -1128,6 +1166,8 @@ enum LeadActivityType {
   APPROACH
   FOLLOW_UP
   MEET_SCHEDULED
+  /// A follow-up email event from Mautic (sent, opened, clicked, unsubscribed): history only.
+  EMAIL_EVENT
 }
 
 model CallIntelMeeting {
@@ -1219,6 +1259,8 @@ model CallIntelSettings {
   businessNiche         String?   @db.VarChar(255)
   /// /lead/intel board: which app each lead field comes from, e.g. { "email": "SELLBIRD" }.
   leadFieldSources      Json?
+  /// Lead → Automation rules: find, research, shortlist, Sort and follow-up (see src/lib/leads/automation/rules.ts).
+  automationRules       Json?
   setupCompletedAt      DateTime?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt

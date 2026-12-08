@@ -1,6 +1,6 @@
 {
   "name": "@sts-ai/cli",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Connect your AI agent (Claude Code, Antigravity, Codex, Cursor) and your website to sts-ai, and build your website tour from the terminal.",
   "license": "MIT",
   "type": "module",

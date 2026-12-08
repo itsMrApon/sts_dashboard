@@ -7,6 +7,7 @@ import { credentialsPath, forgetLogin, loadLogin, saveLogin } from './store.js'
 import { installOpenReply, OPENREPLY_PORT } from './openreply.js'
 import { runTour } from './tour.js'
 import { runAssistant } from './assistant.js'
+import { runWhatsAppIntake } from './whatsapp.js'
 import { bold, cyan, dim, green, prompter, red, tty, type Ask } from './ui.js'
 import { VERSION } from './version.js'
 
@@ -21,6 +22,7 @@ ${bold('Usage')}
   npx --yes @sts-ai/cli@1 init --client claude --write                     AI agent only
   npx --yes @sts-ai/cli@1 init --client claude --site https://you.com --write   agent + website
   npx @sts-ai/cli website              build your website tour, page by page (asks everything)
+  npx @sts-ai/cli init --whatsapp      what your WhatsApp AI collects for custom requests
   npx @sts-ai/cli assistant [id]       edit an assistant's prompt, first message or language
   npx @sts-ai/cli openreply            Instagram comment-to-DM (OpenReply) on your own Docker
   npx @sts-ai/cli whoami
@@ -30,6 +32,7 @@ ${bold('init options')}
   --client <name>   claude (default), antigravity, codex or cursor
   --site [url]      also set up the website in this folder (url = where it runs; localhost always works)
   --no-agent        only the website
+  --whatsapp        only the WhatsApp custom-request questions (init with a website asks them too)
   --write           do it without questions (without it, a terminal asks; elsewhere it only shows the plan)
   --replace-key     make a new website key even if one is in use (the old site stops until updated)
   --relogin         ask for a new approval even if this computer is already connected
@@ -86,10 +89,11 @@ type Flags = {
   tag: boolean
   on: boolean
   replace: boolean
+  whatsapp: boolean
 }
 
 function parse(argv: string[]): Flags {
-  const flags: Flags = { _: [], agent: true, write: false, replaceKey: false, relogin: false, browser: true, help: false, tag: true, on: false, replace: false }
+  const flags: Flags = { _: [], agent: true, write: false, replaceKey: false, relogin: false, browser: true, help: false, tag: true, on: false, replace: false, whatsapp: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     const [key, inline] = arg.startsWith('--') ? arg.slice(2).split('=', 2) : [null, null]
@@ -115,6 +119,7 @@ function parse(argv: string[]): Flags {
     else if (key === 'no-tag') flags.tag = false
     else if (key === 'on') flags.on = true
     else if (key === 'replace') flags.replace = true
+    else if (key === 'whatsapp') flags.whatsapp = true
     else if (key === 'help' || arg === '-h') flags.help = true
     else if (key === 'version' || arg === '-v') {
       console.log(VERSION)
@@ -265,6 +270,8 @@ async function plan(flags: Flags, ask: Ask | null): Promise<Plan> {
 }
 
 async function init(flags: Flags) {
+  // `init --whatsapp` alone: only the WhatsApp custom-request questions.
+  if (flags.whatsapp && flags.site === undefined && flags.client === undefined) return whatsapp(flags)
   const baseUrl = baseUrlFrom(flags)
   const ask = flags.write ? null : prompter()
   try {
@@ -318,6 +325,13 @@ async function init(flags: Flags) {
     }
 
     const allowedOrigins = todo.site ? await connectSite(baseUrl, saved.token, todo.site, todo.siteUrl, flags, ask) : []
+
+    // With the website (or --whatsapp), the WhatsApp AI's custom-request questions too.
+    if (ask && (todo.site || flags.whatsapp)) {
+      await runWhatsAppIntake({ baseUrl }, ask, async () => saved).catch((error: unknown) =>
+        console.log(`  ${red('✗')} WhatsApp: ${error instanceof Error ? error.message : String(error)}`),
+      )
+    }
 
     console.log(`\n${bold('Next')}`)
     let n = 1
@@ -501,6 +515,19 @@ async function assistant(flags: Flags) {
   try {
     console.log(`\n${bold('sts-ai')} ${dim(`v${VERSION}`)}  ${dim(baseUrl)}`)
     await runAssistant({ baseUrl, id: flags._[1] }, ask, () => ensureLogin(baseUrl, 'terminal', flags))
+  } finally {
+    ask.close()
+  }
+}
+
+async function whatsapp(flags: Flags) {
+  const baseUrl = baseUrlFrom(flags)
+  const ask = prompter()
+  if (!ask) throw new Error('Run this in a terminal: it asks what your WhatsApp AI should collect.')
+  try {
+    console.log(`\n${bold('sts-ai')} ${dim(`v${VERSION}`)}  ${dim(baseUrl)}  ${dim('WhatsApp')}`)
+    await runWhatsAppIntake({ baseUrl }, ask, () => ensureLogin(baseUrl, 'terminal', flags))
+    console.log('')
   } finally {
     ask.close()
   }

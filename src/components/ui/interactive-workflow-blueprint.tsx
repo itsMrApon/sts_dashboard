@@ -21,6 +21,13 @@ export interface WorkflowAction extends Record<string, unknown> {
   status?: "live" | "off";
   /** When set (and the host passes onNodeConfigure), the node shows a configure button. */
   configKey?: string;
+  /**
+   * "Add to canvas" only: the node this action stands for. When it is already on the canvas it is
+   * selected instead of added twice; when it was removed it comes back with this id.
+   */
+  nodeId?: string;
+  /** "Add to canvas" only: the small line under the action (defaults to its kind). */
+  hint?: string;
 }
 export interface WorkflowApp {
   id: string;
@@ -77,6 +84,8 @@ export interface WorkflowBlueprintProps {
   stackWidth?: number;
   /** Drawn over the canvas column (e.g. an editor drawer); the side panel stays visible. */
   overlay?: ReactNode;
+  /** An "Add to canvas" action with a configKey was picked (after it is added or selected). */
+  onActionPick?: (action: WorkflowAction) => void;
 }
 
 const NodeUi = createContext<{ compact: boolean; onConfigure?: (configKey: string) => void }>({ compact: false });
@@ -172,7 +181,7 @@ function normalizeGraph(graph: WorkflowGraph): WorkflowGraph {
   };
 }
 
-export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflow editor", eyebrow = "Build canvas", titleSlot, headerActions, primaryAction, markAction, className = "", style, animated = true, fill = false, defaultStackOpen = true, onStackOpenChange, agentTemplate, onChange, nodeSize = "full", onNodeConfigure, stackTitle = "Connection stack", stackTop, stackMarks = [], stackWidth, overlay }: WorkflowBlueprintProps) {
+export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflow editor", eyebrow = "Build canvas", titleSlot, headerActions, primaryAction, markAction, className = "", style, animated = true, fill = false, defaultStackOpen = true, onStackOpenChange, agentTemplate, onChange, nodeSize = "full", onNodeConfigure, stackTitle = "Connection stack", stackTop, stackMarks = [], stackWidth, overlay, onActionPick }: WorkflowBlueprintProps) {
   const [graph, setGraph] = useState(() => normalizeGraph(initialGraph));
   const [selected, setSelected] = useState(initialGraph.nodes[0]?.id ?? "");
   const [source, setSource] = useState("");
@@ -239,9 +248,18 @@ export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflo
     commit({ ...graph, edges: [...graph.edges, { id: `${uid}-edge-${++sequence.current}`, ...connection, type: "blueprint" }] }, "Connection added.");
   };
   const add = (action: WorkflowAction, editNow = false) => {
+    const existing = action.nodeId ? graph.nodes.find(n => n.id === action.nodeId) : undefined;
+    if (existing) {
+      setGraph(current => ({ ...current, nodes: current.nodes.map(n => ({ ...n, selected: n.id === existing.id })) }));
+      setSelected(existing.id);
+      setMessage(`${existing.data.label} is on the canvas.`);
+      void flow?.setCenter(existing.position.x + 98, existing.position.y + 40, { zoom: width < 600 ? 0.9 : 1 });
+      if (action.configKey) onActionPick?.(action);
+      return;
+    }
     if (graph.nodes.length >= 20) { setMessage("This canvas supports up to 20 nodes. Remove a node before adding another."); return; }
     const after = graph.nodes.find(n => n.id === selected);
-    const id = `${uid}-node-${++sequence.current}`;
+    const id = action.nodeId ?? `${uid}-node-${++sequence.current}`;
     const position = { x: after ? after.position.x + 260 : 30, y: after ? after.position.y : 80 };
     while (graph.nodes.some(n => Math.abs(n.position.x - position.x) < 212 && Math.abs(n.position.y - position.y) < 184)) position.y += 194;
     const node: WorkflowNode = { id, type: "blueprint", position, data: { ...action }, selected: true };
@@ -256,6 +274,7 @@ export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflo
     setSelected(id);
     setEditing(editNow ? { id, label: action.label, detail: action.detail, tool: action.tool ?? "" } : null);
     void flow?.setCenter(position.x + 98, position.y + 84, { zoom: width < 600 ? 0.9 : 1 });
+    if (action.configKey) onActionPick?.(action);
   };
   const remove = () => {
     const node = graph.nodes.find(n => n.id === selected);
@@ -395,7 +414,7 @@ export default function WorkflowBlueprint({ initialGraph, apps, title = "Workflo
           {stackTop ? <>{stackTop}<p className="wb-stack-label">Add to canvas</p></> : <p>Pick an action to add it after the selected node.</p>}
           {apps.map((app, index) => <details key={app.id} id={`${uid}-app-${app.id}`} open={!stackTop && index === 0} className="wb-app">
             <summary><span className="wb-app-mark" aria-hidden="true"><BrandMark key={app.logo} src={app.logo} fallback={app.name.slice(0, 1)} /></span><strong>{app.name}</strong><small>{app.actions.length}</small></summary>
-            <div className="wb-actions">{app.actions.map((action, i) => <button key={`${app.id}-${i}`} type="button" onClick={() => add({ ...action, logo: action.logo ?? app.logo })} disabled={graph.nodes.length >= 20} aria-label={`Add ${action.label} from ${app.name}`}><span>{action.label}<small>{labels[action.kind]}</small></span><b aria-hidden="true">+</b></button>)}</div>
+            <div className="wb-actions">{app.actions.map((action, i) => <button key={`${app.id}-${i}`} type="button" onClick={() => add({ ...action, logo: action.logo ?? app.logo })} disabled={graph.nodes.length >= 20} aria-label={`Add ${action.label} from ${app.name}`}><span>{action.label}<small>{action.hint ?? labels[action.kind]}</small></span><b aria-hidden="true">+</b></button>)}</div>
           </details>)}
         </div> : <div className="wb-stack-rail">
           <button type="button" className="wb-icon" onClick={() => setStackOpen(true)} aria-label={`Expand ${stackTitle.toLowerCase()}`} title={`Expand ${stackTitle.toLowerCase()}`}><PanelRightOpen aria-hidden="true" /></button>

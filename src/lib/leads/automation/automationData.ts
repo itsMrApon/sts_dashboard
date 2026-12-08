@@ -1,52 +1,74 @@
 import 'server-only'
-import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
+import { loadMauticConnection } from '@/lib/leads/mautic/mauticClient'
 import { prismaClient } from '@/lib/prismaClient'
+import { type AutomationRules } from './rules'
+import { loadAutomationRules } from './rulesStore'
 
 /**
- * Lead → Automation: where leads come from (sources), the segments worth acting on (presets) and
- * the creator's own apps they sync to (destinations). Every list is scoped to the signed-in creator.
+ * Lead → Automation: how many leads sit at each step (found → won), the ones worth studying (To
+ * review), the ones waiting for a reply after an approach, and the rules that run by themselves.
+ * Every list is scoped to the signed-in creator.
  */
 
-export type AutomationSourceId = 'maps' | 'meetings' | 'imports' | 'forms' | 'buyers'
-export type AutomationDestinationId = 'twenty' | 'listmonk' | 'mautic' | 'n8n'
-export type AutomationPresetId = 'high-fit' | 'follow-ups' | 'new-leads' | 'unpaid'
+export type FunnelStepId = 'found' | 'toReview' | 'ready' | 'booked' | 'waiting' | 'won' | 'notAFit'
+export type FunnelStep = { id: FunnelStepId; label: string; count: number; href: string }
 
-export type AutomationSource = { id: AutomationSourceId; name: string; category: string; count: number }
-export type AutomationDestination = {
-  id: AutomationDestinationId
+/** A lead worth studying: high fit from research, or matched to an offer by the AI. */
+export type ReviewLead = {
+  id: string
   name: string
-  category: string
-  /** What syncing a segment to it will do, in plain words. */
-  syncs: string
-  /** Connected in Integrations. */
-  connected: boolean
-  /** Sending a segment to this app from Automation is built yet (n8n only, so far). */
-  available: boolean
-  href: string
-}
-/** One person in a segment, and where clicking them goes. */
-export type AutomationPerson = { id: string; name: string; detail: string; href: string }
-export type AutomationPreset = {
-  id: AutomationPresetId
-  label: string
-  /** Natural-language query, with the important words bold. */
-  segments: { text: string; bold?: boolean }[]
-  people: AutomationPerson[]
-  total: number
-  sourceIds: AutomationSourceId[]
-  destinationIds: AutomationDestinationId[]
-}
-export type AutomationData = {
-  sources: AutomationSource[]
-  destinations: AutomationDestination[]
-  presets: AutomationPreset[]
+  detail: string
+  fit: number
+  /** Why it is here: research scored it, or the AI matched it (its email waits in Notifications). */
+  reason: 'fit' | 'match'
+  at: string
 }
 
-const HIGH_FIT = 80
-const NEW_LEAD_DAYS = 14
-const UNPAID_DAYS = 14
+/** A WhatsApp lead whose research waits for the creator (Approve / Not now). */
+export type ResearchWaiting = {
+  id: string
+  name: string
+  company: string | null
+  email: string | null
+  website: string | null
+  phone: string | null
+  at: string
+}
+
+export type WaitingState = 'waiting' | 'replied' | 'emailing' | 'opened' | 'stopped'
+/** Approached, no outcome yet. */
+export type WaitingLead = {
+  id: string
+  name: string
+  detail: string
+  channel: string | null
+  approachedAt: string
+  state: WaitingState
+  /** When the follow-up rule acts if nothing changes (null when it won't). */
+  followUpAt: string | null
+  followUpRound: number
+}
+
+export type AutomationData = {
+  funnel: FunnelStep[]
+  toReview: ReviewLead[]
+  toReviewTotal: number
+  researchWaiting: ResearchWaiting[]
+  waiting: WaitingLead[]
+  waitingTotal: number
+  rules: AutomationRules
+  /** The daily Maps search area and business type (set in Lead → Apps). */
+  area: { location: string | null; niche: string | null }
+  mauticConnected: boolean
+  /** Orders started but not paid in the last two weeks (handled in Projects). */
+  unpaidOrders: number
+}
+
+const FOUND_DAYS = 30
 const MATCH_WINDOW_DAYS = 30
-const PEOPLE = 5
+const UNPAID_DAYS = 14
+const LIST_SIZE = 30
+const DAY_MS = 86_400_000
 
 /** Lead matches keep their score in the request's reason: "Fit 86/100: …". */
 function fitOf(reason: string | null): number {
@@ -54,203 +76,193 @@ function fitOf(reason: string | null): number {
   return match ? Number(match[1]) : 0
 }
 
+function scoreOf(json: unknown): number | null {
+  const score = (json as { playbookScore?: { overallScore?: unknown } } | null)?.playbookScore?.overallScore
+  return typeof score === 'number' && Number.isFinite(score) ? Math.round(score) : null
+}
+
+/** A lead still open to study: not approved, not finished, no outcome. */
+const OPEN = { approvedAt: null, outcome: null, outboundStatus: { not: 'DONE' as const } }
+
 export async function loadAutomationData(userId: string): Promise<AutomationData> {
-  const business = await getCreatorBusiness(userId)
   const now = Date.now()
-  const endOfToday = new Date(now)
-  endOfToday.setHours(23, 59, 59, 999)
-
-  const [mapsCount, meetingsCount, importsCount, formsCount, buyerCount, matchRequests, dueLeads, dueCount, newLeads, newCount, unpaidOrders, connectors] =
-    await Promise.all([
-      prismaClient.callIntelLead.count({ where: { userId, source: 'BUSINESS' } }),
-      prismaClient.callIntelLead.count({ where: { userId, source: 'MEETING' } }),
-      prismaClient.callIntelLead.count({ where: { userId, importApp: { not: null } } }),
-      business ? prismaClient.formSubmission.count({ where: { workspaceId: business.workspaceId } }) : 0,
-      prismaClient.contact.count({ where: { userId, orders: { some: { status: { in: ['PAID', 'DEPOSIT_PAID'] } } } } }),
-      prismaClient.agentRequest.findMany({
-        where: { userId, tool: 'propose_lead_match', createdAt: { gte: new Date(now - MATCH_WINDOW_DAYS * 86_400_000) } },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true, reason: true, detail: true, status: true, input: true },
-        take: 200,
-      }),
-      // Follow-ups due: a follow-up date that is today or already past, on a lead not finished yet.
-      prismaClient.callIntelLead.findMany({
-        where: { userId, outboundStatus: { not: 'DONE' }, nextFollowUpAt: { lte: endOfToday } },
-        orderBy: { nextFollowUpAt: 'asc' },
-        select: { id: true, name: true, company: true, nextFollowUpAt: true },
-        take: PEOPLE,
-      }),
-      prismaClient.callIntelLead.count({ where: { userId, outboundStatus: { not: 'DONE' }, nextFollowUpAt: { lte: endOfToday } } }),
-      // New leads to contact: came in lately and still untouched.
-      prismaClient.callIntelLead.findMany({
-        where: { userId, outboundStatus: 'NEW', createdAt: { gte: new Date(now - NEW_LEAD_DAYS * 86_400_000) } },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true, name: true, company: true, mapsCategory: true },
-        take: PEOPLE,
-      }),
-      prismaClient.callIntelLead.count({ where: { userId, outboundStatus: 'NEW', createdAt: { gte: new Date(now - NEW_LEAD_DAYS * 86_400_000) } } }),
-      // Unpaid: started 1–14 days ago by someone who left an email or phone (an opened pay link with
-      // no details is nobody to follow up).
-      prismaClient.order.findMany({
-        where: {
-          userId,
-          status: 'PENDING',
-          createdAt: { lt: new Date(now - 86_400_000), gte: new Date(now - UNPAID_DAYS * 86_400_000) },
-          contact: { OR: [{ email: { not: null } }, { phone: { not: null } }] },
-        },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true, webinarId: true, webinar: { select: { title: true } }, contact: { select: { id: true, name: true, email: true, phone: true } } },
-        take: 200,
-      }),
-      business
-        ? prismaClient.workspacePartnerConnector.findMany({ where: { workspaceId: business.workspaceId, userId, enabled: true }, select: { kind: true } })
-        : [],
-    ])
-
-  const highFit = matchRequests
-    .map((r) => {
-      // The lead a match is about, for opening it: the request's payload keeps its id.
-      const payload = (r.input as { payload?: { leadId?: unknown } } | null)?.payload
-      return { ...r, fit: fitOf(r.reason), leadId: typeof payload?.leadId === 'string' ? payload.leadId : null }
-    })
-    .filter((r) => r.fit >= HIGH_FIT)
-  const connected = new Set(connectors.map((c) => c.kind.toLowerCase()))
-
-  // One chip per person (newest order first), named by what they gave: name, else email or phone.
-  const unpaidPeople: AutomationPerson[] = []
-  const seenContacts = new Set<string>()
-  for (const order of unpaidOrders) {
-    const contact = order.contact
-    if (!contact || seenContacts.has(contact.id)) continue
-    seenContacts.add(contact.id)
-    unpaidPeople.push({
-      id: contact.id,
-      name: contact.name?.trim() || contact.email || contact.phone || 'Customer',
-      detail: order.webinar?.title ?? 'an order',
-      href: order.webinarId ? `/projects?edit=${order.webinarId}` : '/projects',
-    })
+  const rules = await loadAutomationRules(userId)
+  const minFit = rules.shortlist.minFit
+  const highFitWhere = {
+    userId,
+    ...OPEN,
+    webResearchJson: { path: ['playbookScore', 'overallScore'], gte: minFit },
   }
 
-  const sources: AutomationSource[] = [
-    { id: 'maps', name: 'Google Maps crawl', category: 'Businesses found near you', count: mapsCount },
-    { id: 'meetings', name: 'Meetings', category: 'Fathom and calendar', count: meetingsCount },
-    { id: 'imports', name: 'Imports', category: 'n8n, files, Twenty, listmonk, Mautic', count: importsCount },
-    { id: 'forms', name: 'Website forms', category: 'Callback and lead forms', count: formsCount },
-    { id: 'buyers', name: 'Buyers', category: 'Paid orders', count: buyerCount },
-  ]
+  const [
+    foundCount,
+    readyCount,
+    bookedCount,
+    waitingCount,
+    wonCount,
+    notAFitCount,
+    highFitLeads,
+    highFitCount,
+    matchRequests,
+    researchRows,
+    waitingRows,
+    settings,
+    mautic,
+    unpaidOrders,
+  ] = await Promise.all([
+    prismaClient.callIntelLead.count({ where: { userId, createdAt: { gte: new Date(now - FOUND_DAYS * DAY_MS) } } }),
+    prismaClient.callIntelLead.count({ where: { userId, approvedAt: { not: null }, approachAt: null, approachedAt: null, outcome: null } }),
+    prismaClient.callIntelLead.count({ where: { userId, approvedAt: { not: null }, approachAt: { not: null }, approachedAt: null, outcome: null } }),
+    prismaClient.callIntelLead.count({ where: { userId, approachedAt: { not: null }, outcome: null } }),
+    prismaClient.callIntelLead.count({ where: { userId, outcome: 'WON' } }),
+    prismaClient.callIntelLead.count({ where: { userId, outcome: 'NOT_A_FIT' } }),
+    prismaClient.callIntelLead.findMany({
+      where: highFitWhere,
+      orderBy: { updatedAt: 'desc' },
+      take: LIST_SIZE,
+      select: { id: true, name: true, company: true, mapsCategory: true, webResearchJson: true, updatedAt: true },
+    }),
+    prismaClient.callIntelLead.count({ where: highFitWhere }),
+    prismaClient.agentRequest.findMany({
+      where: { userId, tool: 'propose_lead_match', status: 'PENDING', createdAt: { gte: new Date(now - MATCH_WINDOW_DAYS * DAY_MS) } },
+      orderBy: { createdAt: 'desc' },
+      select: { reason: true, input: true, createdAt: true },
+      take: 100,
+    }),
+    prismaClient.callIntelLead.findMany({
+      where: { userId, researchReview: 'WAITING' },
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, name: true, company: true, email: true, website: true, phone: true, updatedAt: true },
+      take: 50,
+    }),
+    prismaClient.callIntelLead.findMany({
+      where: { userId, approachedAt: { not: null }, outcome: null },
+      orderBy: { approachedAt: 'asc' },
+      take: LIST_SIZE,
+      select: {
+        id: true,
+        name: true,
+        company: true,
+        approachChannel: true,
+        approachedAt: true,
+        repliedAt: true,
+        followUpRound: true,
+        mauticFollowUpAt: true,
+        mauticStopReason: true,
+        mauticOpenedAt: true,
+      },
+    }),
+    prismaClient.callIntelSettings.findUnique({ where: { userId }, select: { businessLocation: true, businessNiche: true } }),
+    loadMauticConnection(userId),
+    prismaClient.order.count({
+      where: {
+        userId,
+        status: 'PENDING',
+        createdAt: { lt: new Date(now - DAY_MS), gte: new Date(now - UNPAID_DAYS * DAY_MS) },
+        contact: { OR: [{ email: { not: null } }, { phone: { not: null } }] },
+      },
+    }),
+  ])
 
-  const destinations: AutomationDestination[] = [
-    {
-      id: 'twenty',
-      name: 'Twenty',
-      category: 'Your CRM',
-      syncs: 'Each lead becomes a person (and company) in Twenty, each match a deal with its stage. When you move a deal there, the lead here follows.',
-      connected: connected.has('twenty'),
-      available: false,
-      href: '/integrations/twenty',
-    },
-    {
-      id: 'listmonk',
-      name: 'listmonk',
-      category: 'Your newsletter',
-      syncs: 'Buyers and people who asked you to keep in touch join a listmonk list for your newsletters. Cold leads never do: they did not sign up.',
-      connected: connected.has('listmonk'),
-      available: false,
-      href: '/integrations/listmonk',
-    },
-    {
-      id: 'mautic',
-      name: 'Mautic',
-      category: 'Your email sequences',
-      syncs: 'A segment goes into a Mautic campaign that sends follow-ups over days. Opens and clicks come back here and raise the lead’s score.',
-      connected: connected.has('mautic'),
-      available: false,
-      href: '/integrations/mautic',
-    },
-    {
-      id: 'n8n',
-      name: 'n8n',
-      category: 'Your workflows',
-      syncs: 'The people in a segment are sent to one of your n8n workflows, for anything the other apps don’t do.',
-      connected: connected.has('n8n'),
-      available: true,
-      href: '/integrations/partners?kind=n8n',
-    },
-  ]
+  // AI matches name their lead in the request's payload; keep the open ones at or above the bar.
+  const matchFit = new Map<string, { fit: number; at: Date }>()
+  for (const request of matchRequests) {
+    const payload = (request.input as { payload?: { leadId?: unknown } } | null)?.payload
+    const leadId = typeof payload?.leadId === 'string' ? payload.leadId : null
+    const fit = fitOf(request.reason)
+    if (!leadId || fit < minFit || (matchFit.get(leadId)?.fit ?? -1) >= fit) continue
+    matchFit.set(leadId, { fit, at: request.createdAt })
+  }
+  const scoredIds = new Set(highFitLeads.map((lead) => lead.id))
+  const matchOnlyIds = [...matchFit.keys()].filter((id) => !scoredIds.has(id))
+  const matchLeads = matchOnlyIds.length
+    ? await prismaClient.callIntelLead.findMany({
+        where: { id: { in: matchOnlyIds }, userId, ...OPEN },
+        select: { id: true, name: true, company: true, mapsCategory: true },
+      })
+    : []
 
-  const presets: AutomationPreset[] = [
-    {
-      id: 'high-fit',
-      label: 'High-fit leads',
-      segments: [
-        { text: 'Show leads with an ' },
-        { text: `offer fit of ${HIGH_FIT}% or more`, bold: true },
-        { text: ' and a ' },
-        { text: 'first email ready', bold: true },
-      ],
-      people: highFit.slice(0, PEOPLE).map((r) => ({
-        id: r.id,
-        name: (r.detail ?? 'Lead').split(' · ')[0] || 'Lead',
-        detail: `${r.fit}% fit`,
-        // A pending match opens in Notifications (to approve its email); a handled one opens the lead.
-        href: r.status === 'PENDING' || !r.leadId ? '/lead/automation?notifications=1' : `/lead/${r.leadId}`,
-      })),
-      total: highFit.length,
-      sourceIds: ['maps', 'meetings', 'imports'],
-      destinationIds: ['twenty', 'mautic', 'n8n'],
-    },
-    {
-      id: 'follow-ups',
-      label: 'Follow-ups due',
-      segments: [
-        { text: 'Show leads whose ' },
-        { text: 'follow-up is today', bold: true },
-        { text: ' or ' },
-        { text: 'already overdue', bold: true },
-      ],
-      people: dueLeads.map((lead) => ({
+  const toReview: ReviewLead[] = [
+    ...highFitLeads.map((lead) => {
+      const match = matchFit.get(lead.id)
+      return {
         id: lead.id,
         name: lead.name,
-        detail: lead.nextFollowUpAt && lead.nextFollowUpAt.getTime() < now - 86_400_000 ? 'overdue' : 'due today',
-        href: `/lead/${lead.id}`,
-      })),
-      total: dueCount,
-      sourceIds: ['maps', 'meetings', 'imports'],
-      destinationIds: ['twenty', 'n8n'],
-    },
-    {
-      id: 'new-leads',
-      label: 'New leads to contact',
-      segments: [
-        { text: 'List leads from the ' },
-        { text: `last ${NEW_LEAD_DAYS} days`, bold: true },
-        { text: ' that ' },
-        { text: 'nobody has contacted yet', bold: true },
-      ],
-      people: newLeads.map((lead) => ({ id: lead.id, name: lead.name, detail: lead.company ?? lead.mapsCategory ?? 'new', href: `/lead/${lead.id}` })),
-      total: newCount,
-      sourceIds: ['maps', 'meetings', 'imports'],
-      destinationIds: ['twenty', 'mautic', 'n8n'],
-    },
-    {
-      id: 'unpaid',
-      label: 'Unpaid orders',
-      segments: [
-        { text: 'List people who ' },
-        { text: 'started an order', bold: true },
-        { text: ' in the last two weeks but ' },
-        { text: 'never paid', bold: true },
-      ],
-      people: unpaidPeople.slice(0, PEOPLE),
-      total: unpaidPeople.length,
-      sourceIds: ['buyers', 'forms'],
-      destinationIds: ['mautic', 'n8n'],
-    },
-  ]
+        detail: [lead.company !== lead.name ? lead.company : null, lead.mapsCategory].filter(Boolean).join(' · '),
+        fit: Math.max(scoreOf(lead.webResearchJson) ?? 0, match?.fit ?? 0),
+        reason: match ? ('match' as const) : ('fit' as const),
+        at: lead.updatedAt.toISOString(),
+      }
+    }),
+    ...matchLeads.map((lead) => ({
+      id: lead.id,
+      name: lead.name,
+      detail: [lead.company !== lead.name ? lead.company : null, lead.mapsCategory].filter(Boolean).join(' · '),
+      fit: matchFit.get(lead.id)?.fit ?? 0,
+      reason: 'match' as const,
+      at: (matchFit.get(lead.id)?.at ?? new Date(now)).toISOString(),
+    })),
+  ].sort((a, b) => b.fit - a.fit)
+  const toReviewTotal = highFitCount + matchLeads.length
+
+  const researchWaiting: ResearchWaiting[] = researchRows.map((lead) => ({
+    id: lead.id,
+    name: lead.name,
+    company: lead.company,
+    // The stand-in address of a WhatsApp-only lead is not theirs to show.
+    email: /@lead\.invalid$/i.test(lead.email) ? null : lead.email,
+    website: lead.website,
+    phone: lead.phone,
+    at: lead.updatedAt.toISOString(),
+  }))
+
+  const waiting: WaitingLead[] = waitingRows.flatMap((lead) => {
+    if (!lead.approachedAt) return []
+    const emailing = Boolean(lead.mauticFollowUpAt && !lead.mauticStopReason)
+    const state: WaitingState = lead.repliedAt
+      ? 'replied'
+      : emailing
+        ? lead.mauticOpenedAt
+          ? 'opened'
+          : 'emailing'
+        : lead.mauticFollowUpAt
+          ? 'stopped'
+          : 'waiting'
+    // The follow-up rule acts after the wait, unless they replied or the emails already run.
+    const rule = rules.followUp
+    const canFollowUp = rule.on && state === 'waiting' && (lead.followUpRound < rule.maxRounds || (!lead.mauticFollowUpAt && mautic && rule.mauticCampaignId))
+    return [
+      {
+        id: lead.id,
+        name: lead.name,
+        detail: lead.company && lead.company !== lead.name ? lead.company : '',
+        channel: lead.approachChannel,
+        approachedAt: lead.approachedAt.toISOString(),
+        state,
+        followUpAt: canFollowUp ? new Date(lead.approachedAt.getTime() + rule.afterDays * DAY_MS).toISOString() : null,
+        followUpRound: lead.followUpRound,
+      },
+    ]
+  })
 
   return {
-    sources,
-    destinations,
-    presets,
+    funnel: [
+      { id: 'found', label: `Found · ${FOUND_DAYS}d`, count: foundCount, href: '/lead/list' },
+      { id: 'toReview', label: 'To review', count: toReviewTotal + researchWaiting.length, href: '#to-review' },
+      { id: 'ready', label: 'Ready', count: readyCount, href: '/lead/calendar' },
+      { id: 'booked', label: 'Booked', count: bookedCount, href: '/lead/calendar' },
+      { id: 'waiting', label: 'Waiting', count: waitingCount, href: '#waiting' },
+      { id: 'won', label: 'Won', count: wonCount, href: '/lead/list' },
+      { id: 'notAFit', label: 'Not a fit', count: notAFitCount, href: '/lead/list' },
+    ],
+    toReview,
+    toReviewTotal,
+    researchWaiting,
+    waiting,
+    waitingTotal: waitingCount,
+    rules,
+    area: { location: settings?.businessLocation ?? null, niche: settings?.businessNiche ?? null },
+    mauticConnected: Boolean(mautic),
+    unpaidOrders,
   }
 }

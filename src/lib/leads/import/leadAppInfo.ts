@@ -63,7 +63,7 @@ export const LEAD_APP_INFO: Record<LeadAppKind, LeadAppInfo> = {
       { name: 'username', label: 'Username', placeholder: 'Mautic username', secret: false },
       { name: 'password', label: 'Password', placeholder: 'Mautic password', secret: true },
     ],
-    help: 'In Mautic: Settings → Configuration → API Settings → turn on the API and HTTP basic auth. Use a user that can view contacts.',
+    help: 'In Mautic: Settings → Configuration → API Settings → turn on the API and HTTP basic auth. Use a user that can view and edit contacts and campaigns: Lead → Automation adds leads with no reply to your follow-up campaign.',
     imports: 'Every known contact (anonymous visitors are left out), with company, position and address.',
   },
 }

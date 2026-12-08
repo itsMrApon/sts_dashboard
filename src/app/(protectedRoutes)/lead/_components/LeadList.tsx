@@ -74,7 +74,7 @@ export type LeadListRow = {
   lastAppointmentAt: string | null
   updatedAt: string
   nextFollowUpAt?: string | null
-  kind: 'Instant' | 'Calendar' | 'Business' | 'Imported' | 'Project'
+  kind: 'Instant' | 'Calendar' | 'Business' | 'Imported' | 'Project' | 'WhatsApp'
   outboundStatus: OutboundStatus
   searchBatchId?: string | null
   /** Set when the lead came in (or was matched) through /lead/intel. */
@@ -111,6 +111,7 @@ const KIND_OPTIONS: Array<{ value: KindFilter; label: string }> = [
   { value: 'ALL', label: 'All' },
   { value: 'Business', label: 'Google Maps' },
   { value: 'Project', label: 'Project' },
+  { value: 'WhatsApp', label: 'WhatsApp' },
   { value: 'Instant', label: 'Fathom' },
   { value: 'Calendar', label: 'Calendar' },
   { value: 'Imported', label: 'Imported' },
@@ -165,7 +166,7 @@ const host = (url: string | null | undefined) =>
  */
 function canMessage(lead: LeadListRow): boolean {
   const realEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email) && !/\.(invalid|local)$/i.test(lead.email)
-  const whatsApp = lead.kind === 'Project' && (lead.phone ?? '').replace(/\D/g, '').length >= 8
+  const whatsApp = (lead.kind === 'Project' || lead.kind === 'WhatsApp') && (lead.phone ?? '').replace(/\D/g, '').length >= 8
   return realEmail || whatsApp
 }
 
@@ -180,6 +181,7 @@ function sourceOf(lead: LeadListRow): LeadsTableRow['source'] {
   if (lead.kind === 'Imported') return { label: IMPORT_APP_NAME[lead.importApp || ''] ?? 'Import', tone: 'imported' }
   if (lead.kind === 'Business') return { label: 'Google Maps', tone: 'found' }
   if (lead.kind === 'Project') return { label: 'Project', tone: 'found' }
+  if (lead.kind === 'WhatsApp') return { label: 'WhatsApp', tone: 'found' }
   if (lead.kind === 'Instant') return { label: 'Fathom', tone: 'found' }
   return { label: 'Calendar', tone: 'found' }
 }

@@ -9,6 +9,8 @@ import { ASSISTANT_SERVICE_META, type AssistantService, type SlotService } from 
 import { estimateTokens } from '@/lib/agents/promptLint'
 import { cn } from '@/lib/utils'
 import { CONNECT_CLIENTS, isConnectClient } from './AgentConnect'
+import { describeWhatsAppBehaviour } from '@/lib/whatsapp/behaviour'
+import { customRequestsIn } from './WhatsAppBehaviour'
 
 /** What the drawer shows: the prompt, or one service's behaviour, optionally at a subsection. */
 export type ConfigTarget =
@@ -48,8 +50,14 @@ export const SERVICE_SECTIONS: Record<AssistantService, { id: string; label: str
     { id: 'page', label: 'Page' },
     { id: 'steps', label: 'Sections' },
   ],
-  // Channels and projects: how they behave is all in the prompt.
-  whatsapp: [],
+  whatsapp: [
+    { id: 'opening', label: 'First reply' },
+    { id: 'sales', label: 'Sales' },
+    { id: 'leads', label: 'Leads' },
+    { id: 'handoff', label: 'Hand to me' },
+    { id: 'custom', label: 'Custom requests' },
+  ],
+  // Email and projects: how they behave is all in the prompt.
   email: [],
   project: [],
 }
@@ -154,6 +162,8 @@ export function ConfigStack({ assistant, services, promptDirty, active, focusSer
         </div>
       </details>
 
+      {assistant.whatsapp ? <WhatsAppStack assistant={assistant} isActive={isActive} onOpen={onOpen} /> : null}
+
       <details className="wb-app" open>
         <summary>
           <span className="wb-app-mark" aria-hidden>
@@ -180,7 +190,8 @@ export function ConfigStack({ assistant, services, promptDirty, active, focusSer
                   </span>
                   <b aria-hidden>›</b>
                 </button>
-                {focused ? (
+                {/* WhatsApp's sections have their own group above, with what each is set to. */}
+                {focused && service !== 'whatsapp' ? (
                   <div className="wb-subs" aria-label={`${ASSISTANT_SERVICE_META[service].label} sections`}>
                     {SERVICE_SECTIONS[service].map((section) => (
                       <button
@@ -200,6 +211,57 @@ export function ConfigStack({ assistant, services, promptDirty, active, focusSer
         </div>
       </details>
     </>
+  )
+}
+
+/**
+ * A WhatsApp assistant's choices, one row each with what is set now: the first reply's options,
+ * sales talk, leads, hand-off and custom requests. Each opens the Behaviour drawer at its card.
+ */
+function WhatsAppStack({
+  assistant,
+  isActive,
+  onOpen,
+}: {
+  assistant: AssistantSummary
+  isActive: (target: ConfigTarget) => boolean
+  onOpen: (target: ConfigTarget) => void
+}) {
+  const words = describeWhatsAppBehaviour(assistant.whatsapp!)
+  const custom = customRequestsIn(assistant.systemPrompt)
+  const values: Record<string, string> = {
+    opening: words.opening,
+    sales: words.sales,
+    leads: words.leads,
+    handoff: words.handOff,
+    custom: custom ? `${custom.split('\n').length} lines in prompt` : 'none yet',
+  }
+  return (
+    <details className="wb-app" open>
+      <summary>
+        <span className="wb-app-mark" aria-hidden>
+          W
+        </span>
+        <strong>WhatsApp</strong>
+        <small>{assistant.inUse.includes('whatsapp') ? 'live' : 'off'}</small>
+      </summary>
+      <div className="wb-actions">
+        {SERVICE_SECTIONS.whatsapp.map((section) => (
+          <button
+            key={section.id}
+            type="button"
+            data-active={isActive({ group: 'behaviour', service: 'whatsapp', section: section.id })}
+            onClick={() => onOpen({ group: 'behaviour', service: 'whatsapp', section: section.id })}
+          >
+            <span>
+              {section.label}
+              <small>{values[section.id]}</small>
+            </span>
+            <b aria-hidden>›</b>
+          </button>
+        ))}
+      </div>
+    </details>
   )
 }
 
@@ -302,6 +364,8 @@ export function ConfigDrawer({ open, target, nonce, live, pending, onUseFor, onS
         </div>
         {service ? (
           live ? (
+            // Website services have a look and a code snippet; channels and projects do not.
+            service === 'whatsapp' || service === 'email' || service === 'project' ? null : (
             <Link
               href={ASSISTANT_SERVICE_META[service].servicePath}
               className="hidden h-8 items-center gap-1 border border-border px-2.5 text-xs font-medium text-emerald-400 transition-colors hover:bg-muted sm:flex"
@@ -309,6 +373,7 @@ export function ConfigDrawer({ open, target, nonce, live, pending, onUseFor, onS
               Look &amp; website code
               <ArrowUpRight className="h-3 w-3" />
             </Link>
+            )
           ) : service !== 'tour' && service !== 'project' ? (
             <Button size="sm" variant="outline" className="h-8" disabled={pending} onClick={() => onUseFor(service)}>
               {pending ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}

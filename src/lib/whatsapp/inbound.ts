@@ -4,8 +4,13 @@ import { generateRoomChatReply } from '@/lib/services/chatReply'
 import { channelAssistant } from '@/lib/agents/ownAssistants'
 import { claimDelivery, type ResolvedConnection } from '@/lib/whatsapp/connection'
 import { sendText } from '@/lib/whatsapp/kapso'
-import { appendToConversation, type StoredMessage } from '@/lib/messages/conversationStore'
+import { appendToConversation, readStoredMessages, type StoredMessage } from '@/lib/messages/conversationStore'
 import { sendOfferChatAlert } from '@/lib/telegram/telegramAlerts'
+import { personContext } from '@/lib/leads/personBrief'
+import { sanitizeWhatsAppBehaviour } from '@/lib/whatsapp/behaviour'
+import { readReplyActions, replyInstruction } from '@/lib/whatsapp/replyPlan'
+import { ensureWhatsAppLead, missingDetails, saveCollectedDetails, type WhatsAppLead } from '@/lib/whatsapp/whatsappLeads'
+import { sendHandOffAlert } from '@/lib/whatsapp/handOffAlert'
 import { WHATSAPP_RULES, withWhatsAppRules } from '@/lib/whatsapp/assistantRules'
 import {
   appendToProjectChat,
@@ -40,6 +45,9 @@ type KapsoMessageEvent = {
  */
 const HAND_BACK_MS = 30 * 60 * 1000
 
+/** Someone whose last message was longer ago than this is welcomed back, not answered cold. */
+const RETURNING_AFTER_MS = 12 * 60 * 60 * 1000
+
 /** Single event or a buffered batch ({ batch: true, data: [...] }). */
 export function eventsFromBody(body: unknown): KapsoMessageEvent[] {
   if (!body || typeof body !== 'object') return []
@@ -70,8 +78,22 @@ function messageText(message: NonNullable<KapsoMessageEvent['message']>): string
 async function businessConversation(roomName: string, sessionId: string) {
   return prismaClient.messageConversation.findFirst({
     where: { externalId: sessionId, channel: { roomName } },
-    select: { id: true, aiPausedAt: true },
+    select: { id: true, aiPausedAt: true, messages: true },
   })
+}
+
+/** The WhatsApp assistant's Behaviour (AI Agents → WhatsApp), with defaults for what is unset. */
+async function behaviourOf(assistantId: string | null | undefined) {
+  const row = assistantId
+    ? await prismaClient.liveKitAgent.findUnique({ where: { id: assistantId }, select: { serviceSettings: true } })
+    : null
+  const settings = row?.serviceSettings && typeof row.serviceSettings === 'object' ? (row.serviceSettings as Record<string, unknown>) : {}
+  return sanitizeWhatsAppBehaviour(settings.whatsapp)
+}
+
+function firstNameOf(lead: WhatsAppLead | null, profileName: string | null | undefined): string | null {
+  const name = [lead?.name, profileName].find((value) => value && /\p{L}/u.test(value) && !/^\+?\d/.test(value))
+  return name?.trim().split(/\s+/)[0] ?? null
 }
 
 async function handBack(conversationId: string) {
@@ -158,8 +180,13 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
   if (!business) return
   const sessionId = `whatsapp:${senderKey}`.slice(0, 128)
   const incoming: StoredMessage = { role: 'user', content: text, timestamp: new Date().toISOString() }
-  const store = (messages: StoredMessage[]) =>
-    appendToConversation({ roomName: business.roomName, userId: connection.userId, externalId: sessionId, messages })
+  const store = (messages: StoredMessage[], pause?: boolean) =>
+    appendToConversation({ roomName: business.roomName, userId: connection.userId, externalId: sessionId, messages, pause })
+
+  // Every number is a lead (Lead → List), made on its first message. A failure here must not
+  // cost the customer their answer.
+  const profileName = event.conversation?.contact_name ?? null
+  let lead = phone ? await ensureWhatsAppLead(connection.userId, phone, profileName).catch(() => null) : null
 
   const conversation = await businessConversation(business.roomName, sessionId)
   if (stillTakenOver(conversation?.aiPausedAt) || !connection.aiAnswering) {
@@ -170,16 +197,29 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
   if (conversation?.aiPausedAt) await handBack(conversation.id)
 
   // The WhatsApp assistant answers (made the first time it is needed), never the website chat's,
-  // with its built-in rules first and the creator's prompt after.
+  // with its built-in rules first and the creator's prompt after, then this chat's moment: how to
+  // open, sales, what to collect, when to hand over, and what the business knows about them.
   const startedAt = new Date()
   const assistant = await channelAssistant(business, 'whatsapp')
+  const behaviour = await behaviourOf(assistant?.id)
+  const history = readStoredMessages(conversation?.messages)
+  const lastAt = history.at(-1)?.timestamp ? new Date(history.at(-1)!.timestamp!) : null
+  const moment = replyInstruction({
+    behaviour,
+    businessName: business.name,
+    firstName: firstNameOf(lead, profileName),
+    firstContact: history.length === 0,
+    returningSince: lastAt && startedAt.getTime() - lastAt.getTime() > RETURNING_AFTER_MS ? lastAt : null,
+    missing: missingDetails(lead),
+  })
+  const known = lead ? await personContext(connection.userId, lead.email).catch(() => null) : null
   const result = await generateRoomChatReply({
     roomName: business.roomName,
     message: text,
     sessionId,
     persona: assistant ? withWhatsAppRules(assistant) : null,
     // No WhatsApp assistant (it could not be made): the rules still apply.
-    extraInstruction: assistant ? undefined : WHATSAPP_RULES,
+    extraInstruction: [assistant ? null : WHATSAPP_RULES, moment, known].filter(Boolean).join('\n\n'),
     // Stored below, once it is known whether the reply went out.
     store: 'none',
   })
@@ -193,14 +233,42 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
     await store([incoming])
     return
   }
+
+  const actions = readReplyActions(result.reply)
+  if (lead && actions.save) {
+    lead = await saveCollectedDetails(connection.userId, lead, actions.save).catch((error) => {
+      console.warn('[whatsapp] could not save lead details', error instanceof Error ? error.message : error)
+      return lead
+    })
+  }
+  const reply = actions.text || (actions.handOff ? 'Thanks! Someone from the team will reply here soon.' : '')
+  if (!reply) {
+    await store([incoming])
+    return
+  }
   await sendText({
     apiKey: connection.apiKey,
     phoneNumberId: connection.phoneNumberId,
     to: { phone, userId: message.from_user_id },
-    body: result.reply,
+    body: reply,
     replyTo: message.id,
   })
-  await store([incoming, { role: 'assistant', content: result.reply, timestamp: new Date().toISOString() }])
+  const answer: StoredMessage = { role: 'assistant', content: reply, timestamp: new Date().toISOString() }
+  if (!actions.handOff) {
+    await store([incoming, answer])
+    return
+  }
+  // Handed over: the chat is the creator's now (the AI stays quiet until 30 minutes after their
+  // last word), and they hear about it on the STS button and Telegram.
+  const saved = await store([incoming, { ...answer, handoff: actions.handOff }], true)
+  await sendHandOffAlert({
+    userId: connection.userId,
+    conversationId: saved.id,
+    who: lead?.name ?? phone ?? 'A customer',
+    phone,
+    reason: actions.handOff,
+    lastMessage: text,
+  })
 }
 
 /**

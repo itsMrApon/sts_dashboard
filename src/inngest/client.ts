@@ -12,6 +12,7 @@ export const inngest = new Inngest({ id: 'sts-ai' })
 export const JOB_EVENTS = {
   leadIntelCreator: 'sts/lead-intel.creator',
   mapsBatchCreator: 'sts/maps-batch.creator',
+  newLeadResearchCreator: 'sts/new-lead-research.creator',
   leadIntelRunAll: 'sts/lead-intel.run-all',
   questionsCreator: 'sts/questions.creator',
   memoryCreator: 'sts/memory.creator',

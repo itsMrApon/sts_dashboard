@@ -13,6 +13,7 @@ import {
   LeadCalendar,
   type LeadCalendarMonth,
 } from './calendar/LeadCalendar'
+import { DEFAULT_SORT_SETTINGS } from '@/lib/leads/approach'
 import { openLeadIntegration } from './leadIntegrationLinks'
 
 /** The two Lead pages this dashboard draws. */
@@ -120,10 +121,11 @@ export function CallIntelDashboard(props: CallIntelDashboardProps) {
 
   const emptyCalendar: LeadCalendarMonth = {
     month: new Date().toISOString().slice(0, 7),
-    todayBatch: null,
+    ready: [],
+    approaches: [],
+    sortSettings: DEFAULT_SORT_SETTINGS,
     activities: [],
     followUps: [],
-    latestImport: null,
     fathomMeetings: [],
     googleEvents: [],
   }

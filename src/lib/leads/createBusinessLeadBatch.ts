@@ -77,6 +77,8 @@ export async function createBusinessLeadBatch(options: {
   defaultAgentId?: string | null
   /** Default true. Manual Business refresh should set false. */
   scrape?: boolean
+  /** How many new businesses to keep (Lead → Automation → Find), up to the 20 Maps returns. */
+  batchSize?: number
 }): Promise<CreateBusinessLeadBatchResult> {
   const location = options.location.trim()
   const niche = options.niche.trim()
@@ -117,7 +119,7 @@ export async function createBusinessLeadBatch(options: {
 
   const selected: typeof places = []
   for (const place of places) {
-    if (selected.length >= BUSINESS_BATCH_SIZE) break
+    if (selected.length >= Math.min(20, Math.max(1, options.batchSize ?? BUSINESS_BATCH_SIZE))) break
     const prior = byPlace.get(place.placeId)
     if (!prior) {
       selected.push(place)

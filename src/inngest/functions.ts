@@ -3,10 +3,13 @@ import { isActiveJobProvider, jobsAppUrl, recordInngestPing } from '@/lib/jobs/j
 import {
   listLeadIntelCreators,
   listMapsBatchCreators,
+  listNewLeadResearchCreators,
+  researchNewLeadsForCreator,
   runLeadIntelForCreator,
   runMapsBatchForCreator,
   type MapsBatchCreator,
 } from '@/lib/leads/leadIntelJobs'
+import { runFollowUpsForAll } from '@/lib/leads/automation/followUps'
 import { listQuestionCreators, runQuestionsForCreator } from '@/lib/questions/collectQuestions'
 import { listMemoryCreators, runMemoryForCreator } from '@/lib/brain/memory/learnMemories'
 import { cleanupOldRows, expirePaymentRequests, sendMorningSummaries, sendWebinarReminders } from '@/lib/jobs/maintenance'
@@ -53,6 +56,18 @@ const mapsBatchForCreator = inngest.createFunction(
   },
 )
 
+const newLeadResearchForCreator = inngest.createFunction(
+  { id: 'new-lead-research-creator', concurrency: 2, retries: 1, triggers: [{ event: JOB_EVENTS.newLeadResearchCreator }] },
+  async ({ event, step, logger }) => {
+    const { userId } = event.data as { userId: string }
+    // After the Maps batch has had time to land: research picks up today's new businesses too.
+    await step.sleep('after-maps-batch', '30m')
+    const summary = await step.run('research', () => researchNewLeadsForCreator(userId))
+    if (summary.errors.length > 0) logger.warn('Some new leads were not researched', { userId, errors: summary.errors })
+    return summary
+  },
+)
+
 const questionsForCreator = inngest.createFunction(
   { id: 'questions-creator', concurrency: 2, retries: 1, triggers: [{ event: JOB_EVENTS.questionsCreator }] },
   async ({ event, logger }) => {
@@ -69,16 +84,19 @@ type StepTools = { run: <T>(id: string, fn: () => Promise<T>) => Promise<unknown
 
 /** One event per creator for the lead jobs and the Maps batch. */
 async function startDailyLeadJobs(step: StepTools) {
-  const [creators, mapsCreators] = (await step.run('list-creators', () =>
-    Promise.all([listLeadIntelCreators(), listMapsBatchCreators()]),
-  )) as [string[], MapsBatchCreator[]]
+  const [creators, mapsCreators, researchCreators] = (await step.run('list-creators', () =>
+    Promise.all([listLeadIntelCreators(), listMapsBatchCreators(), listNewLeadResearchCreators()]),
+  )) as [string[], MapsBatchCreator[], string[]]
   if (creators.length > 0) {
     await step.sendEvent('start-lead-intel', creators.map((userId) => ({ name: JOB_EVENTS.leadIntelCreator, data: { userId } })))
   }
   if (mapsCreators.length > 0) {
     await step.sendEvent('start-maps-batches', mapsCreators.map((creator) => ({ name: JOB_EVENTS.mapsBatchCreator, data: creator })))
   }
-  return { creators: creators.length, mapsBatches: mapsCreators.length }
+  if (researchCreators.length > 0) {
+    await step.sendEvent('start-new-lead-research', researchCreators.map((userId) => ({ name: JOB_EVENTS.newLeadResearchCreator, data: { userId } })))
+  }
+  return { creators: creators.length, mapsBatches: mapsCreators.length, research: researchCreators.length }
 }
 
 const leadIntelDaily = inngest.createFunction(
@@ -154,6 +172,18 @@ const webinarReminders = inngest.createFunction(
   async () => (await skippedUnlessInngest()) ?? { ...(await sendWebinarReminders(jobsAppUrl())), ...(await sendDueEmailReplies()) },
 )
 
+/** Lead → Automation → Follow-up, every 30 minutes, all creators in one run (no steps). */
+const leadFollowUps = inngest.createFunction(
+  { id: 'lead-follow-ups', retries: 1, triggers: [{ cron: '*/30 * * * *' }] },
+  async ({ logger }) => {
+    const skipped = await skippedUnlessInngest()
+    if (skipped) return skipped
+    const totals = await runFollowUpsForAll()
+    if (totals.errors.length > 0) logger.warn('Some follow-ups failed', { errors: totals.errors })
+    return totals
+  },
+)
+
 const morningSummary = inngest.createFunction(
   { id: 'morning-summary', retries: 1, triggers: [{ cron: '30 1 * * *' }] },
   async () => (await skippedUnlessInngest()) ?? sendMorningSummaries(jobsAppUrl()),
@@ -184,6 +214,7 @@ const jobsPing = inngest.createFunction(
 export const jobFunctions = [
   leadIntelForCreator,
   mapsBatchForCreator,
+  newLeadResearchForCreator,
   questionsForCreator,
   leadIntelDaily,
   leadIntelRunAll,
@@ -193,6 +224,7 @@ export const jobFunctions = [
   aiScheduleRun,
   aiSchedulesDue,
   webinarReminders,
+  leadFollowUps,
   morningSummary,
   reviewRequestsDaily,
   dailyCleanup,

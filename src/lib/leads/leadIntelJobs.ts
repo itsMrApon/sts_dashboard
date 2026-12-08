@@ -9,6 +9,11 @@ import { projectFormByEmail, upsertLeadFromEmail } from '@/lib/leads/projectForm
 import { resolveUserGeminiApiKey } from '@/lib/leads/resolveUserLlmKey'
 import { createBusinessLeadBatch, hasCronBatchToday } from '@/lib/leads/createBusinessLeadBatch'
 import { canUseScrapeAgent } from '@/lib/leads/scrapeAgentSupervisor'
+import { sanitizeAutomationRules } from '@/lib/leads/automation/rules'
+import { loadAutomationRules } from '@/lib/leads/automation/rulesStore'
+import { scoreLeadFit } from '@/lib/leads/playbookFit'
+import { isSyntheticImportEmail } from '@/lib/leads/import/importLeadRows'
+import { isSyntheticBusinessEmail } from '@/lib/leads/serperMaps'
 import {
   eventStartDate,
   googleOAuthClientMismatch,
@@ -298,18 +303,24 @@ export type MapsBatchCreator = {
   location: string
   niche: string
   defaultAgentId: string | null
+  /** Businesses to keep from today's search (Lead → Automation → Find). */
+  perDay?: number
 }
 
 /** Creators who set a business niche and location for the daily Google Maps lead batch. */
 export async function listMapsBatchCreators(): Promise<MapsBatchCreator[]> {
   const rows = await prismaClient.callIntelSettings.findMany({
     where: { businessLocation: { not: null }, businessNiche: { not: null } },
-    select: { userId: true, businessLocation: true, businessNiche: true, defaultAgentId: true },
+    select: { userId: true, businessLocation: true, businessNiche: true, defaultAgentId: true, automationRules: true },
   })
   return rows.flatMap((row) => {
     const location = row.businessLocation?.trim() || ''
     const niche = row.businessNiche?.trim() || ''
-    return location && niche ? [{ userId: row.userId, location, niche, defaultAgentId: row.defaultAgentId }] : []
+    // Lead → Automation → Find: off means no daily search; on sets how many a day.
+    const find = sanitizeAutomationRules(row.automationRules).find
+    return location && niche && find.on
+      ? [{ userId: row.userId, location, niche, defaultAgentId: row.defaultAgentId, perDay: find.perDay }]
+      : []
   })
 }
 
@@ -330,6 +341,74 @@ export async function runMapsBatchForCreator(creator: MapsBatchCreator): Promise
     source: 'CRON',
     defaultAgentId: creator.defaultAgentId,
     scrape: true,
+    batchSize: creator.perDay,
   })
   return { status: 'done', leads: batch.count, scraped: batch.scraped, scrapeAgent: canUseScrapeAgent() }
+}
+
+/* ------------------------------------------------------------------ Automation → Research */
+
+const NEW_LEAD_RESEARCH_DAYS = 14
+
+export type NewLeadResearchSummary = { researched: number; scored: number; skipped: string | null; errors: string[] }
+
+/** Creators whose Research rule is on (Lead → Automation). */
+export async function listNewLeadResearchCreators(): Promise<string[]> {
+  const rows = await prismaClient.callIntelSettings.findMany({ select: { userId: true, automationRules: true } })
+  return rows.filter((row) => sanitizeAutomationRules(row.automationRules).research.on).map((row) => row.userId)
+}
+
+/**
+ * New Maps and import leads nobody has touched: look them up when nothing is known yet, then score
+ * them against the business, so the good ones reach To review. Up to the rule's per-day number.
+ */
+export async function researchNewLeadsForCreator(userId: string, now = new Date()): Promise<NewLeadResearchSummary> {
+  const summary: NewLeadResearchSummary = { researched: 0, scored: 0, skipped: null, errors: [] }
+  const rules = await loadAutomationRules(userId)
+  if (!rules.research.on || rules.research.perDay === 0) return { ...summary, skipped: 'rule-off' }
+  const geminiApiKey = await resolveUserGeminiApiKey(userId)
+  if (!geminiApiKey) return { ...summary, skipped: 'no-ai-key' }
+
+  const candidates = await prismaClient.callIntelLead.findMany({
+    where: {
+      userId,
+      source: { in: ['BUSINESS', 'IMPORT'] },
+      outboundStatus: 'NEW',
+      approvedAt: null,
+      outcome: null,
+      createdAt: { gte: new Date(now.getTime() - NEW_LEAD_RESEARCH_DAYS * 86_400_000) },
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 80,
+    select: { id: true, name: true, email: true, company: true, webResearchJson: true },
+  })
+  const unscored = candidates
+    .filter((lead) => !(lead.webResearchJson as { playbookScore?: unknown } | null)?.playbookScore)
+    .slice(0, rules.research.perDay)
+
+  for (const lead of unscored) {
+    try {
+      const known = (lead.webResearchJson ?? {}) as { websiteEnrichment?: unknown; highlights?: unknown[] }
+      if (!known.websiteEnrichment && !known.highlights?.length) {
+        const dossier = await webResearchLead({
+          name: lead.name,
+          email: isSyntheticImportEmail(lead.email) || isSyntheticBusinessEmail(lead.email) ? '' : lead.email,
+          company: lead.company,
+          userId,
+          geminiApiKey,
+        })
+        await prismaClient.callIntelLead.update({
+          where: { id: lead.id },
+          data: { webResearchJson: { ...(lead.webResearchJson as object | null), ...dossier } as unknown as Prisma.InputJsonValue },
+        })
+        summary.researched++
+      }
+      const fit = await scoreLeadFit(userId, lead.id)
+      if (fit.ok) summary.scored++
+      else summary.errors.push(`fit ${lead.name}: ${fit.error}`)
+    } catch (err) {
+      summary.errors.push(`research-new ${lead.name}: ${message(err)}`)
+    }
+  }
+  return summary
 }

@@ -3,30 +3,41 @@ import {
   LucideArrowRight,
   LucideCheckCircle2,
 } from 'lucide-react'
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { onAuthenticateUser } from '@/actions/auth'
-import { getStripeAuthLink } from '@/lib/stripe/utils'
 import { getPackageCards } from '@/actions/platformBilling'
 import PackagesPanel from '@/components/ReusableComponent/PlatformPackages/PackagesPanel'
 
-export default async function SettingsPage() {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ success?: string; message?: string }> }) {
+  const { success, message } = await searchParams
+  // The Stripe connection's result (from /api/stripe-connect); plain text, never HTML.
+  const notice = typeof message === 'string' && message.trim() ? { ok: success === 'true', text: message.trim().slice(0, 160) } : null
   const userExist = await onAuthenticateUser()
   if (!userExist.user) {
     redirect('/sign-in')
   }
   const isConnected = !!userExist?.user?.stripeConnectId
 
-  const stripelink = getStripeAuthLink(
-    '/api/stripe-connect',
-    userExist.user.id,
-  )
+  // Signs the return marker at click time and checks it against the signed-in creator on return.
+  const stripelink = '/api/stripe-connect/start'
 
   const packageCards = await getPackageCards()
 
   return (
     <div className="mx-auto w-full px-4 py-8">
       <h1 className="mb-6 text-2xl font-bold">Payment Integration</h1>
+
+      {notice ? (
+        <p
+          role="status"
+          className={`mb-4 flex items-center gap-2 rounded-md border px-4 py-3 text-sm ${
+            notice.ok ? 'border-green-500/30 text-green-600 dark:text-green-400' : 'border-amber-500/30 text-amber-700 dark:text-amber-400'
+          }`}
+        >
+          {notice.ok ? <LucideCheckCircle2 className="size-4 shrink-0" aria-hidden /> : <LucideAlertCircle className="size-4 shrink-0" aria-hidden />}
+          {notice.text}
+        </p>
+      ) : null}
 
       <div className="border-input bg-background w-full rounded-lg border p-6 shadow-sm">
         <div className="mb-4 flex items-center">
@@ -49,7 +60,7 @@ export default async function SettingsPage() {
               Stripe Connect
             </h2>
             <p className="text-muted-foreground text-sm">
-              Connect your Stripe account to start accepting webinars payments
+              Connect your Stripe account to start accepting projects payments
             </p>
           </div>
         </div>
@@ -82,7 +93,7 @@ export default async function SettingsPage() {
               ? 'You can reconnect anytime if needed'
               : "You'll be redirected to Stripe to complete the connection process"}
           </div>
-          <Link
+          <a
             href={stripelink}
             className={`flex items-center gap-2 rounded-md px-5 py-2.5 text-sm font-medium transition-colors ${
               isConnected
@@ -92,7 +103,7 @@ export default async function SettingsPage() {
           >
             {isConnected ? 'Reconnect' : 'Connect with Stripe'}
             <LucideArrowRight size={16} />
-          </Link>
+          </a>
         </div>
 
         {!isConnected ? (

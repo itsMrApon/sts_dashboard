@@ -14,6 +14,7 @@ import { startOfferCheckout } from '@/lib/offers/offerOrders'
 import { createOfferVoiceSession, loadOfferChatHistory, replyToOfferChat } from '@/lib/offers/offerAi'
 import { registerContactOnOffer } from '@/lib/offers/offerAttendance'
 import { upsertProjectLead } from '@/lib/leads/projectLeads'
+import { noteLeadLinkActivity } from '@/lib/leads/projectLink/leadProjectLink'
 import { greetNewAttendee } from '@/lib/offers/attendeeGreeting'
 import type { ConnectionDetails } from '@/lib/livekit/livekitVoiceAgent'
 import { checkVoiceKeysForRoom, voiceKeyErrorMessage } from '@/lib/credentials/voiceKeyCheck'
@@ -66,7 +67,16 @@ export async function captureLead(input: {
   // Shows up as "Registered" in the creator's pipeline for this offer.
   await registerContactOnOffer(offer.id, contact)
   // And in Lead → List (type Project). A failure here must not stop the buyer.
-  await upsertProjectLead(offer.creatorUserId, contact).catch((error) => console.warn('[buyer] project lead not saved', error))
+  const leadId = await upsertProjectLead(offer.creatorUserId, contact).catch((error) => {
+    console.warn('[buyer] project lead not saved', error)
+    return null
+  })
+  // The buyer is that lead: their project chats, orders and notes show on the lead page.
+  if (leadId) {
+    await prismaClient.contact
+      .updateMany({ where: { id: contact.id, leadId: null }, data: { leadId } })
+      .catch((error) => console.warn('[buyer] contact not tied to lead', error))
+  }
   // A welcome by email or WhatsApp from the project's AI, after the page has its answer.
   after(() => greetNewAttendee(offer, contact, input.method))
   return { ok: true, contact: { name: contact.name, email: contact.email, phone: contact.phone } }
@@ -193,6 +203,8 @@ export async function sendOfferChat(input: {
   if (!quota.ok) return { ok: false, error: 'The assistant is busy today. Please try again tomorrow.' }
 
   const result = await replyToOfferChat(offer, contact.id, message)
+  // A lead who came through their personal link: shows on their lead page.
+  if (result.ok) after(() => noteLeadLinkActivity(offer.id, contact.id, 'chat').catch(() => undefined))
   return result.ok ? { ok: true, reply: result.reply, showOrder: result.showOrder } : result
 }
 
@@ -228,6 +240,7 @@ export async function startOfferVoice(input: { slug: string }): Promise<Result<{
 
   const connection = await createOfferVoiceSession(offer, contact)
   if (!connection) return { ok: false, error: 'Voice is not set up for this offer' }
+  after(() => noteLeadLinkActivity(offer.id, contact.id, 'call').catch(() => undefined))
   return { ok: true, connection }
 }
 

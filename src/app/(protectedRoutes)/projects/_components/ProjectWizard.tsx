@@ -22,6 +22,8 @@ import {
   type StripeCatalogProduct,
 } from '@/actions/offers'
 import type { AiService, OfferKindInput, OfferSettingsView, OrderModeKey, OrderModesInput } from '@/lib/offers/offerTypes'
+import { setProjectLeadFit } from '@/actions/leadProjectLink'
+import { LEAD_SOURCE_GROUPS, cleanLeadCategories } from '@/lib/leads/projectLink/leadFit'
 
 type Step = 0 | 1 | 2 | 3 | 4
 const TOTAL = 5
@@ -849,6 +851,8 @@ function DoneStep({ frame, offer, onChanged, onDeleted }: { frame: FrameProps; o
         </div>
       ) : null}
 
+      <LeadFitBox offer={offer} onChanged={onChanged} />
+
       <div className={cn(CARD_BOX, 'flex flex-wrap items-center justify-between gap-2 text-sm')}>
         <span>
           {offer.orderSummary.paidCount} paid · {usd(offer.orderSummary.collectedCents)} collected
@@ -866,5 +870,95 @@ function DoneStep({ frame, offer, onChanged, onDeleted }: { frame: FrameProps; o
         </button>
       </div>
     </Frame>
+  )
+}
+
+const ORDER_WORD = { paid: 'paid', deposit: 'deposit paid', started: 'started checkout' } as const
+
+/**
+ * Suggest for leads: which leads this project is pre-selected for on their lead page (by where the
+ * lead came from and their business type), and the leads it was sent to.
+ */
+function LeadFitBox({ offer, onChanged }: { offer: OfferSettingsView; onChanged: () => void }) {
+  const [sources, setSources] = useState<string[]>(offer.leadFit.sources)
+  const [categories, setCategories] = useState(offer.leadFit.categories.join(', '))
+  const [busy, startBusy] = useTransition()
+  const dirty =
+    sources.slice().sort().join() !== offer.leadFit.sources.slice().sort().join() ||
+    categories.trim() !== offer.leadFit.categories.join(', ')
+
+  const toggle = (key: string) =>
+    setSources((current) => (current.includes(key) ? current.filter((value) => value !== key) : [...current, key]))
+
+  const save = () =>
+    startBusy(async () => {
+      const result = await setProjectLeadFit(offer.id, { sources, categories })
+      if (!result.ok) return void toast.error(result.error)
+      // Show what was kept ("Salon , salon" → "salon"), so the form is no longer dirty.
+      setCategories(cleanLeadCategories(categories).join(', '))
+      toast.success('Saved', { description: 'Leads like these get this project pre-selected.' })
+      onChanged()
+    })
+
+  return (
+    <div className={cn(CARD_BOX, 'flex flex-col gap-3')}>
+      <span>
+        <span className="block text-sm font-medium">Suggest for leads</span>
+        <span className="block text-xs text-white/70">On a lead&apos;s page, this project is picked for leads like these.</span>
+      </span>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Where the lead came from">
+        {LEAD_SOURCE_GROUPS.map((group) => (
+          <button
+            key={group.key}
+            type="button"
+            aria-pressed={sources.includes(group.key)}
+            onClick={() => toggle(group.key)}
+            className={cn(CARD_CHIP, 'px-3 py-1 text-xs')}
+          >
+            {group.label}
+          </button>
+        ))}
+      </div>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs text-white/70">Business types (optional), comma separated</span>
+        <input
+          value={categories}
+          onChange={(event) => setCategories(event.target.value)}
+          placeholder="salon, dental clinic, restaurant"
+          className={cn(CARD_INPUT, 'h-9 text-sm')}
+        />
+      </label>
+      {dirty ? (
+        <button type="button" onClick={save} disabled={busy} className={cn(CARD_PRIMARY, 'h-9 self-start')}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+          Save
+        </button>
+      ) : null}
+      {offer.leadLinks.length ? (
+        <div className="flex flex-col gap-1 border-t border-white/15 pt-2.5">
+          <span className="text-xs text-white/70">Sent to {offer.leadLinks.length === 25 ? '25+' : offer.leadLinks.length} {offer.leadLinks.length === 1 ? 'lead' : 'leads'}</span>
+          <ul className="flex flex-col gap-1 text-sm">
+            {offer.leadLinks.map((row) => (
+              <li key={row.leadId} className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <Link href={`/lead/${row.leadId}`} className="truncate underline-offset-2 hover:underline">
+                  {row.name}
+                </Link>
+                <span className="text-xs text-white/70">
+                  {[
+                    row.sentAt ? null : 'not sent',
+                    row.openCount ? `opened ${row.openCount}×` : row.sentAt ? 'not opened' : null,
+                    row.chatCount ? `${row.chatCount} msg` : null,
+                    row.callCount ? `${row.callCount} call${row.callCount === 1 ? '' : 's'}` : null,
+                    row.order ? ORDER_WORD[row.order] : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
   )
 }

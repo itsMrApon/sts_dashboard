@@ -6,7 +6,7 @@ import { claimDelivery, type ResolvedConnection } from '@/lib/whatsapp/connectio
 import { sendText } from '@/lib/whatsapp/kapso'
 import { appendToConversation, readStoredMessages, type StoredMessage } from '@/lib/messages/conversationStore'
 import { sendOfferChatAlert } from '@/lib/telegram/telegramAlerts'
-import { personContext } from '@/lib/leads/personBrief'
+import { leadPersonContext } from '@/lib/leads/personBrief'
 import { sanitizeWhatsAppBehaviour } from '@/lib/whatsapp/behaviour'
 import { readReplyActions, replyInstruction } from '@/lib/whatsapp/replyPlan'
 import { ensureWhatsAppLead, missingDetails, saveCollectedDetails, type WhatsAppLead } from '@/lib/whatsapp/whatsappLeads'
@@ -212,7 +212,7 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
     returningSince: lastAt && startedAt.getTime() - lastAt.getTime() > RETURNING_AFTER_MS ? lastAt : null,
     missing: missingDetails(lead),
   })
-  const known = lead ? await personContext(connection.userId, lead.email).catch(() => null) : null
+  const known = lead ? await leadPersonContext(connection.userId, lead.id).catch(() => null) : null
   const result = await generateRoomChatReply({
     roomName: business.roomName,
     message: text,

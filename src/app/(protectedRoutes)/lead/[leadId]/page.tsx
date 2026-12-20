@@ -5,6 +5,8 @@ import { WifiOff } from 'lucide-react'
 import { onAuthenticateUser } from '@/actions/auth'
 import { getCallIntelLeadDetail } from '@/actions/callIntel'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
+import { loadLeadProjectPanel } from '@/lib/leads/projectLink/leadProjectLink'
+import { loadLeadHistory } from '@/lib/leads/leadHistory'
 import { LeadProfile } from '../_components/LeadProfile'
 import { PageViewport } from '@/components/ReusableComponent/PageViewport'
 import { Button } from '@/components/ui/button'
@@ -55,7 +57,18 @@ export default async function LeadProfilePage({
   }
   if (!auth.user) redirect('/sign-in')
 
-  const [data, business] = await Promise.all([getCallIntelLeadDetail(leadId), getCreatorBusiness(auth.user.id)])
+  const validId = /^[0-9a-f-]{36}$/i.test(leadId)
+  const [data, business, projectPanel, history] = await Promise.all([
+    getCallIntelLeadDetail(leadId),
+    getCreatorBusiness(auth.user.id),
+    validId ? loadLeadProjectPanel(auth.user.id, leadId).catch(() => null) : null,
+    validId
+      ? loadLeadHistory(auth.user.id, leadId).catch((error) => {
+          console.warn('[lead] history not loaded', error)
+          return null
+        })
+      : null,
+  ])
   if (isUnavailable(data)) {
     redirect('/lead/list')
   }
@@ -76,6 +89,8 @@ export default async function LeadProfilePage({
           lead={JSON.parse(JSON.stringify(data.lead))}
           businessName={business?.name || 'your business'}
           hasGeminiKey={data.hasGeminiKey}
+          projectPanel={projectPanel}
+          history={history}
         />
       </Suspense>
     </PageViewport>

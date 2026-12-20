@@ -1,6 +1,6 @@
 import 'server-only'
 import { prismaClient } from '@/lib/prismaClient'
-import { loadApprovedMemories } from '@/lib/brain/memory/memoryStore'
+import { loadPersonMemories } from '@/lib/brain/memory/memoryStore'
 
 /**
  * What the business knows about one person: their lead record (with the web research the scrape
@@ -17,6 +17,9 @@ type LeadRow = {
   position: string | null
   website: string | null
   mapsCategory: string | null
+  mapsRating: number | null
+  mapsReviewCount: number | null
+  address: string | null
   notes: string | null
   outboundStatus: string
   webResearchJson: unknown
@@ -28,6 +31,9 @@ const LEAD_SELECT = {
   position: true,
   website: true,
   mapsCategory: true,
+  mapsRating: true,
+  mapsReviewCount: true,
+  address: true,
   notes: true,
   outboundStatus: true,
   webResearchJson: true,
@@ -39,6 +45,8 @@ function describeLead(lead: LeadRow): string {
     `Lead: ${lead.name}${lead.company ? ` at ${lead.company}` : ''}${lead.position ? ` (${lead.position})` : ''}`,
     lead.mapsCategory ? `Business type: ${lead.mapsCategory}` : null,
     lead.website ? `Website: ${lead.website}` : null,
+    lead.address ? `Address: ${lead.address}` : null,
+    lead.mapsRating != null ? `Google rating: ${lead.mapsRating}${lead.mapsReviewCount != null ? ` from ${lead.mapsReviewCount} reviews` : ''}` : null,
     `Status: ${lead.outboundStatus}`,
     lead.notes ? `Creator's notes: ${lead.notes.slice(0, 800)}` : null,
     research ? `Research about them: ${research}` : null,
@@ -53,17 +61,7 @@ export async function leadBrief(userId: string, leadId: string): Promise<string 
   return lead ? describeLead(lead) : null
 }
 
-/**
- * Everything known about the person with this email, as a prompt section, or null when the
- * business knows nothing about them. Used by the project chat on the page, by email and WhatsApp.
- */
-export async function personContext(userId: string, email: string | null | undefined): Promise<string | null> {
-  const normal = email?.trim().toLowerCase()
-  if (!normal) return null
-  const [lead, memories] = await Promise.all([
-    prismaClient.callIntelLead.findFirst({ where: { userId, email: { equals: normal, mode: 'insensitive' } }, select: LEAD_SELECT }),
-    loadApprovedMemories(userId, { personEmail: normal, limit: PERSON_MEMORIES }),
-  ])
+function personSection(lead: LeadRow | null, memories: { text: string }[]): string | null {
   if (!lead && memories.length === 0) return null
   return [
     '## About the person you are talking to',
@@ -75,8 +73,35 @@ export async function personContext(userId: string, email: string | null | undef
     .join('\n')
 }
 
-/** personContext for a project attendee (a Contact), matched through their email. */
+/**
+ * Everything known about the person with this email, as a prompt section, or null when the
+ * business knows nothing about them. Used by the project chat on the page, by email and WhatsApp.
+ */
+export async function personContext(userId: string, email: string | null | undefined): Promise<string | null> {
+  const normal = email?.trim().toLowerCase()
+  if (!normal) return null
+  const lead = await prismaClient.callIntelLead.findFirst({
+    where: { userId, email: { equals: normal, mode: 'insensitive' } },
+    select: { ...LEAD_SELECT, id: true },
+  })
+  const memories = await loadPersonMemories(userId, { leadId: lead?.id, email: normal }, PERSON_MEMORIES)
+  return personSection(lead, memories)
+}
+
+/** The same for a known lead (by id), so leads with no real email (Google Maps, WhatsApp) work too. */
+export async function leadPersonContext(userId: string, leadId: string): Promise<string | null> {
+  const lead = await prismaClient.callIntelLead.findFirst({ where: { id: leadId, userId }, select: { ...LEAD_SELECT, email: true } })
+  if (!lead) return null
+  const memories = await loadPersonMemories(userId, { leadId, email: lead.email }, PERSON_MEMORIES)
+  return personSection(lead, memories)
+}
+
+/**
+ * personContext for a project buyer (a Contact): by the lead they belong to (they came through the
+ * lead's personal link), else matched through their email.
+ */
 export async function contactContext(userId: string, contactId: string): Promise<string | null> {
-  const contact = await prismaClient.contact.findFirst({ where: { id: contactId, userId }, select: { email: true } })
+  const contact = await prismaClient.contact.findFirst({ where: { id: contactId, userId }, select: { email: true, leadId: true } })
+  if (contact?.leadId) return leadPersonContext(userId, contact.leadId)
   return personContext(userId, contact?.email)
 }

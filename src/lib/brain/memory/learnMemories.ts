@@ -1,5 +1,6 @@
 import 'server-only'
 import { prismaClient } from '@/lib/prismaClient'
+import { leadIdsByEmail, leadIdsByPhone, leadIdsForContacts, phoneDigits } from '@/lib/leads/leadIdentity'
 import { generateReply } from '@/lib/messages/geminiText'
 import { resolveUserGeminiApiKey } from '@/lib/leads/resolveUserLlmKey'
 import { readBusinessLinks } from '@/lib/agents/assistantDraft'
@@ -35,6 +36,8 @@ type SourceItem = {
   id: string
   label: string
   personEmail: string | null
+  /** The lead the source is about, when it can be tied to one. */
+  personLeadId: string | null
   content: string
 }
 
@@ -86,11 +89,19 @@ async function loadConversations(userId: string, now: Date) {
     select: { id: true, externalId: true, messages: true, updatedAt: true, channel: { select: { platform: true } } },
   })
 
-  // Project chats are keyed by contact: look their emails up in one query.
-  const contactIds = rows.flatMap((row) => (row.externalId.startsWith('offer:') ? [row.externalId.split(':')[2] ?? ''] : [])).filter(Boolean)
-  const contacts = contactIds.length
-    ? await prismaClient.contact.findMany({ where: { userId, id: { in: contactIds } }, select: { id: true, email: true } })
-    : []
+  // Who each chat is with: project chats are keyed by contact, emails by address, WhatsApp by number.
+  const contactOf = (externalId: string) => (externalId.startsWith('offer:') ? (externalId.split(':')[2] ?? '') : '')
+  const emailOf = (externalId: string) => (externalId.startsWith('email:') ? externalId.slice('email:'.length).toLowerCase() : '')
+  const phoneOf = (externalId: string) => (externalId.startsWith('whatsapp:') ? (phoneDigits(externalId.slice('whatsapp:'.length)) ?? '') : '')
+  const contactIds = rows.map((row) => contactOf(row.externalId)).filter(Boolean)
+  const [contacts, leadByContact, leadByEmail, leadByPhone] = await Promise.all([
+    contactIds.length
+      ? prismaClient.contact.findMany({ where: { userId, id: { in: contactIds } }, select: { id: true, email: true } })
+      : [],
+    leadIdsForContacts(userId, contactIds),
+    leadIdsByEmail(userId, rows.map((row) => emailOf(row.externalId)).filter(Boolean)),
+    leadIdsByPhone(userId, rows.map((row) => phoneOf(row.externalId)).filter(Boolean)),
+  ])
   const emailByContact = new Map(contacts.map((contact) => [contact.id, contact.email]))
 
   const items: SourceItem[] = []
@@ -108,11 +119,17 @@ async function loadConversations(userId: string, now: Date) {
       : row.externalId.startsWith('offer:')
         ? (emailByContact.get(row.externalId.split(':')[2] ?? '') ?? null)
         : null
+    const contactId = contactOf(row.externalId)
+    const email = emailOf(row.externalId)
+    const phone = phoneOf(row.externalId)
+    const personLeadId =
+      (contactId && leadByContact.get(contactId)) || (email && leadByEmail.get(email)) || (phone && leadByPhone.get(phone)) || null
     items.push({
       type: 'conversation',
       id: row.id,
       label: `${conversationLabel(row.externalId, row.channel.platform)}, ${shortDate(row.updatedAt)}`,
       personEmail,
+      personLeadId,
       content,
     })
   }
@@ -132,6 +149,7 @@ async function loadCalls(userId: string, now: Date) {
     id: row.id,
     label: `Call, ${shortDate(row.createdAt)}`,
     personEmail: null,
+    personLeadId: null,
     content: [
       row.summary,
       row.outcome ? `Outcome: ${row.outcome}` : null,
@@ -150,13 +168,14 @@ async function loadMeetings(userId: string, now: Date) {
     where: { userId, createdAt: { gt: since }, summary: { not: null } },
     orderBy: { createdAt: 'asc' },
     take: MAX_MEETINGS,
-    select: { id: true, summary: true, actionItems: true, recordedAt: true, createdAt: true, lead: { select: { email: true, name: true } } },
+    select: { id: true, summary: true, actionItems: true, recordedAt: true, createdAt: true, lead: { select: { id: true, email: true, name: true } } },
   })
   const items: SourceItem[] = rows.map((row) => ({
     type: 'meeting',
     id: row.id,
     label: `Meeting${row.lead?.name ? ` with ${row.lead.name}` : ''}, ${shortDate(row.recordedAt)}`,
     personEmail: row.lead?.email ?? null,
+    personLeadId: row.lead?.id ?? null,
     content: [row.summary, row.actionItems ? `Action items: ${JSON.stringify(row.actionItems)}` : null].filter(Boolean).join('\n').slice(0, CHARS_PER_SOURCE),
   }))
   return { items, cursor: rows.length ? rows[rows.length - 1]!.createdAt : null }
@@ -209,7 +228,7 @@ async function learnFrom(userId: string, apiKey: string, items: SourceItem[]): P
       ...known.map((memory) => ({ id: memory.id, title: memory.title, text: memory.text })),
       ...waiting.map((memory) => ({ title: memory.title, text: memory.text })),
     ],
-    sources: items.map((item, index) => ({ source: index, from: item.label, knownPerson: Boolean(item.personEmail), content: item.content })),
+    sources: items.map((item, index) => ({ source: index, from: item.label, knownPerson: Boolean(item.personEmail || item.personLeadId), content: item.content })),
   }
   const result = await generateReply({
     userMessage: JSON.stringify(payload),
@@ -228,8 +247,8 @@ async function learnFrom(userId: string, apiKey: string, items: SourceItem[]): P
       if (!item || !isMemoryArea(row.area) || !isMemoryKind(row.kind)) return []
       if (typeof row.title !== 'string' || typeof row.text !== 'string') return []
       const aboutPerson = row.person === true || row.kind === 'person'
-      // A fact about someone we can't tie to an email would reach every chat: drop it.
-      if (aboutPerson && !item.personEmail) return []
+      // A fact about someone we can't tie to a lead or an email would reach every chat: drop it.
+      if (aboutPerson && !item.personEmail && !item.personLeadId) return []
       const person = aboutPerson
       return [
         {
@@ -241,6 +260,7 @@ async function learnFrom(userId: string, apiKey: string, items: SourceItem[]): P
           sourceId: item.id,
           sourceLabel: item.label,
           personEmail: person ? item.personEmail : null,
+          personLeadId: person ? item.personLeadId : null,
           replacesId: typeof row.replaces === 'string' && knownIds.has(row.replaces) ? row.replaces : null,
         } satisfies MemoryDraft,
       ]
@@ -309,7 +329,7 @@ export async function learnFromWebsite(userId: string, websiteUrl: string): Prom
   } catch {
     // Keep the address as given.
   }
-  const suggested = await learnFrom(userId, apiKey, [{ type: 'website', id: read.url, label: host, personEmail: null, content: read.summary }])
+  const suggested = await learnFrom(userId, apiKey, [{ type: 'website', id: read.url, label: host, personEmail: null, personLeadId: null, content: read.summary }])
   await writeCursor(userId, 'website', new Date())
   return { ok: true, suggested }
 }

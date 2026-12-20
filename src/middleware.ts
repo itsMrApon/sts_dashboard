@@ -12,6 +12,8 @@ const isPublicRoute = createRouteMatcher([
   '/o/:slug',
   '/o/:slug/opengraph-image(.*)',
   '/pay/:slug',
+  // A lead's personal link to a Sales project (it signs them in as that buyer, then opens /o/<slug>).
+  '/l/:token',
   // A customer's private review link.
   '/review/:token',
   '/callback(.*)',

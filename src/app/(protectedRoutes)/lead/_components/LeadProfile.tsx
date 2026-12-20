@@ -29,6 +29,10 @@ import { LeadCaseFile } from './LeadCaseFile'
 import { LeadBackground } from './LeadBackground'
 import { LeadWhatsApp } from './LeadWhatsApp'
 import { LeadApproach } from './LeadApproach'
+import { LeadProjectSend } from './LeadProjectSend'
+import { LeadHistory } from './LeadHistory'
+import type { LeadHistory as LeadHistoryData } from '@/lib/leads/leadHistoryTypes'
+import type { LeadProjectPanel } from '@/lib/leads/projectLink/linkTypes'
 import type { LeadProfileData } from './leadProfileTypes'
 import { guardAction } from '@/lib/clientActionErrors'
 
@@ -38,6 +42,10 @@ type Props = {
   /** Leads are scored against this business's own data (its playbook). */
   businessName: string
   hasGeminiKey: boolean
+  /** Send a project: the creator's Sales projects and this lead's personal link. */
+  projectPanel?: LeadProjectPanel | null
+  /** Their chats, projects and kept notes. */
+  history?: LeadHistoryData | null
 }
 
 function formatWhen(value: string | null | undefined) {
@@ -214,6 +222,7 @@ export function LeadProfile(props: Props) {
           null
         }
         meetingsCount={meetingsCount}
+        demoSentAt={props.projectPanel?.link?.sentAt ?? null}
         emailDraft={emailDraft}
         companyDraft={companyDraft}
         detailsDirty={detailsDirty}
@@ -234,7 +243,11 @@ export function LeadProfile(props: Props) {
 
       <LeadApproach key={lead.approach?.approvedAt ?? 'new'} lead={lead} />
 
+      {props.projectPanel ? <LeadProjectSend key={lead.id} lead={lead} panel={props.projectPanel} /> : null}
+
       <LeadWhatsApp lead={lead} />
+
+      {props.history ? <LeadHistory history={props.history} /> : null}
 
       <LeadBackground
         lead={lead}

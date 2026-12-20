@@ -29,8 +29,11 @@ export type MemoryDraft = {
   sourceId?: string | null
   sourceLabel?: string | null
   personEmail?: string | null
+  personLeadId?: string | null
   replacesId?: string | null
 }
+
+const UUID_RE = /^[0-9a-f-]{36}$/i
 
 const tidy = (value: string, max: number) => value.replace(/\s+/g, ' ').trim().slice(0, max)
 
@@ -62,6 +65,7 @@ export async function saveMemorySuggestions(userId: string, drafts: MemoryDraft[
         sourceId: draft.sourceId?.slice(0, 100) ?? null,
         sourceLabel: draft.sourceLabel?.slice(0, 200) ?? null,
         personEmail: normalEmail(draft.personEmail),
+        personLeadId: draft.personLeadId && UUID_RE.test(draft.personLeadId) ? draft.personLeadId : null,
         replacesId: draft.replacesId ?? null,
         status,
         approvedAt: status === 'APPROVED' ? new Date() : null,
@@ -173,6 +177,23 @@ export async function loadApprovedMemories(userId: string, options: { limit?: nu
     orderBy: { approvedAt: { sort: 'desc', nulls: 'last' } },
     take: options.limit ?? 40,
     select: { id: true, area: true, title: true, text: true },
+  })
+}
+
+/** Kept notes about one person: tied to their lead, or (older notes) to their email. */
+export async function loadPersonMemories(
+  userId: string,
+  person: { leadId?: string | null; email?: string | null },
+  limit = 10,
+) {
+  const email = normalEmail(person.email)
+  const who = [...(person.leadId ? [{ personLeadId: person.leadId }] : []), ...(email ? [{ personEmail: email }] : [])]
+  if (!who.length) return []
+  return prismaClient.brainMemory.findMany({
+    where: { userId, status: 'APPROVED', OR: who },
+    orderBy: { approvedAt: { sort: 'desc', nulls: 'last' } },
+    take: limit,
+    select: { id: true, area: true, title: true, text: true, sourceLabel: true, approvedAt: true },
   })
 }
 

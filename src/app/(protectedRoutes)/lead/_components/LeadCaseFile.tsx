@@ -23,6 +23,8 @@ type Props = {
   /** Playbook fit or call score out of 100. */
   score: number | null
   meetingsCount: number
+  /** When their personal project link was sent (the "Demo sent" step). */
+  demoSentAt: string | null
   emailDraft: string
   companyDraft: string
   detailsDirty: boolean
@@ -51,18 +53,16 @@ const item: Variants = {
 export function LeadCaseFile(props: Props) {
   const { lead } = props
   const isBusiness = lead.kind === 'Business'
-  const contacted = lead.outboundStatus === 'ON_PROCESS' || lead.outboundStatus === 'DONE' || Boolean(lead.activities?.length)
-
-  // How far the lead has got; the first step not reached is "next".
+  // How far the sale has got, in the playbook's order: homework, their own numbers, a demo on their
+  // business, a paid pilot, then the renewal. The first step not reached is "next".
+  // Asked and the pilot steps light up once those parts of the lead page are built.
   const stages = [
-    { label: 'Found', done: true },
     { label: 'Researched', done: props.researched },
-    ...(isBusiness && lead.website ? [{ label: 'Site scanned', done: props.scanned }] : []),
-    { label: 'Approved', done: Boolean(lead.approach?.approvedAt) },
-    { label: 'Contacted', done: contacted || Boolean(lead.approach?.approachedAt) },
-    { label: 'Met', done: props.meetingsCount > 0 },
-    { label: 'Scored', done: props.score !== null },
-    { label: 'Done', done: lead.outboundStatus === 'DONE' },
+    { label: 'Asked', done: false },
+    { label: 'Demo sent', done: Boolean(props.demoSentAt) },
+    { label: 'Pilot offered', done: false },
+    { label: 'Pilot live', done: false },
+    { label: 'Renewed', done: false },
   ]
   const nextIndex = stages.findIndex((stage) => !stage.done)
 

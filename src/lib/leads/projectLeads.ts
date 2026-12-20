@@ -34,18 +34,21 @@ function leadFields(userId: string, buyer: Buyer) {
 }
 
 /** One buyer who just left their details on a project or product link. */
-export async function upsertProjectLead(userId: string, buyer: Buyer) {
+/** Returns the lead's id (new or existing), or null when the buyer gave nothing usable. */
+export async function upsertProjectLead(userId: string, buyer: Buyer): Promise<string | null> {
   const data = leadFields(userId, buyer)
-  if (!data.email || data.email === 'whatsapp-@lead.invalid') return
+  if (!data.email || data.email === 'whatsapp-@lead.invalid') return null
   const existing = await prismaClient.callIntelLead.findUnique({
     where: { userId_email: { userId, email: data.email } },
     select: { id: true, phone: true },
   })
   if (existing) {
     if (!existing.phone && data.phone) await prismaClient.callIntelLead.update({ where: { id: existing.id }, data: { phone: data.phone } })
-    return
+    return existing.id
   }
   await prismaClient.callIntelLead.createMany({ data: [data], skipDuplicates: true })
+  const created = await prismaClient.callIntelLead.findUnique({ where: { userId_email: { userId, email: data.email } }, select: { id: true } })
+  return created?.id ?? null
 }
 
 /**
@@ -54,8 +57,9 @@ export async function upsertProjectLead(userId: string, buyer: Buyer) {
  */
 export async function syncProjectLeads(userId: string) {
   const [contacts, attendances] = await Promise.all([
+    // Buyers already tied to a lead (e.g. through the lead's personal project link) are that lead.
     prismaClient.contact.findMany({
-      where: { userId },
+      where: { userId, leadId: null },
       orderBy: { createdAt: 'desc' },
       take: 2000,
       select: { email: true, phone: true, name: true },
@@ -83,6 +87,22 @@ export async function syncProjectLeads(userId: string) {
     select: { email: true },
   })
   for (const lead of existing) buyers.delete(lead.email.toLowerCase())
-  if (!buyers.size) return
-  await prismaClient.callIntelLead.createMany({ data: [...buyers.values()], skipDuplicates: true })
+  if (buyers.size) await prismaClient.callIntelLead.createMany({ data: [...buyers.values()], skipDuplicates: true })
+  if (contacts.length) await tieContactsToLeads(userId)
+}
+
+/** Buyers not tied to a lead yet get the lead with their address (or their WhatsApp-only address). */
+async function tieContactsToLeads(userId: string) {
+  await prismaClient.$executeRaw`
+    UPDATE "Contact" c
+    SET "leadId" = l."id"
+    FROM "CallIntelLead" l
+    WHERE c."userId" = ${userId}::uuid
+      AND c."leadId" IS NULL
+      AND l."userId" = c."userId"
+      AND (
+        (c."email" IS NOT NULL AND lower(l."email") = lower(c."email"))
+        OR (c."email" IS NULL AND c."phone" IS NOT NULL AND lower(l."email") = 'whatsapp-' || regexp_replace(c."phone", '\D', '', 'g') || '@lead.invalid')
+      )
+  `
 }

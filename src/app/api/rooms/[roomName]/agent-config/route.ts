@@ -6,7 +6,8 @@ import { buildAgentContext } from '@/lib/messages/buildAgentContext';
 import { getUserVoiceCredentialByUserId } from '@/lib/voiceCredentialsRepo';
 import { resolveRoomOwnerUserId } from '@/lib/messages/resolveRoomOwnerUserId';
 import { resolveAgentEngine } from '@/lib/agents/engineSettings';
-import { parseOfferRoomName } from '@/lib/offers/offerAi';
+import { contactIdFromOfferRoom, parseOfferRoomName } from '@/lib/offers/offerAi';
+import { contactContext } from '@/lib/leads/personBrief';
 import { buildOfferBrief } from '@/lib/offers/offerAiBrief';
 import { loadPublicOffer } from '@/lib/offers/publicOffer';
 import { ALL_KEY_PROVIDERS, PROVIDER_ENV_NAMES, savedKeyFor } from '@/lib/credentials/providerKeys';
@@ -83,6 +84,12 @@ export async function GET(
       const baseInstructions = roomName.includes(PHONE_ROOM_SEPARATOR)
         ? `${styledInstructions}\n\n${PHONE_CALL_INSTRUCTION}`
         : styledInstructions;
+      // The buyer on an offer call (from the room name): what the business knows about them.
+      const callerContactId = offerForAgent ? contactIdFromOfferRoom(roomName) : null;
+      const callerContext = offerForAgent && callerContactId
+        ? await contactContext(offerForAgent.creatorUserId, callerContactId).catch(() => null)
+        : null;
+
       const config = {
         // Offer calls keep the full room name so their transcript can be matched to the buyer.
         room_name: offerForAgent ? roomName : livekitAgent.roomName,
@@ -96,7 +103,7 @@ export async function GET(
                 prices: offerForAgent.prices,
               },
               'voice',
-            )}`
+            )}${callerContext ? `\n\n${callerContext}` : ''}`
           : baseInstructions,
         // Turns on the agent's show_order_button tool (it messages the buyer's page).
         offer_slug: offerForAgent?.slug ?? null,

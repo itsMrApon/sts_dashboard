@@ -161,6 +161,10 @@ model Webinar {
   workspaceId     String?           @db.Uuid
   /// Public share path: /o/{slug}
   slug            String?           @unique @db.VarChar(80)
+  /// Suggest for leads: the lead sources (maps, meeting, whatsapp, import, project, manual) and
+  /// business types this project is offered for on the lead page.
+  leadSources     String[]          @default([])
+  leadCategories  String[]          @default([])
   attendances     Attendance[]
   questionGroups  QuestionGroup[]
   reviews         Review[]
@@ -171,6 +175,7 @@ model Webinar {
   prices          OfferPrice[]
   orders          Order[]
   paymentRequests PaymentRequest[]
+  leadLinks       LeadProjectLink[]
   Attendee        Attendee?         @relation(fields: [attendeeId], references: [id])
   presenter       User              @relation("PresenterWebinars", fields: [presenterId], references: [id], onDelete: Cascade)
   workspace       Workspace?        @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
@@ -244,16 +249,20 @@ model Contact {
   phone     String?  @db.VarChar(32)
   name      String?  @db.VarChar(100)
   source    String   @default("link") @db.VarChar(32)
+  /// The lead this buyer is (set when they came through the lead's personal project link).
+  leadId    String?  @db.Uuid
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead            CallIntelLead?   @relation(fields: [leadId], references: [id], onDelete: SetNull)
   orders          Order[]
   paymentRequests PaymentRequest[]
 
   @@unique([userId, email])
   @@unique([userId, phone])
   @@index([userId, createdAt])
+  @@index([leadId])
 }
 
 enum OrderStatus {
@@ -1057,6 +1066,11 @@ model CallIntelLead {
   meetings    CallIntelMeeting[]
   briefs      CallIntelBrief[]
   activities  LeadActivity[]
+  projectLink LeadProjectLink?
+  /// Buyer records on project pages that belong to this lead.
+  contacts    Contact[]
+  /// Brain → Memory notes about this lead.
+  memories    BrainMemory[]
 
   @@unique([userId, email])
   @@index([userId])
@@ -1394,16 +1408,16 @@ model ServiceActivity {
 /// A page of the creator's website as the SDK saw it: its path and the tour spots on it
 /// (`data-sts-step` names), so Support → Tour can offer real pages and section names.
 model WebsitePage {
-  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  workspaceId String   @db.Uuid
-  path        String   @db.VarChar(255)
-  sections    String[] @default([])
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String    @db.Uuid
+  path        String    @db.VarChar(255)
+  sections    String[]  @default([])
   /// What each section says, as sts-ai read it from the page itself: { "<section name>": "text" }.
   /// Read on the server (never taken from visitors' browsers); the Tour assistant writes from it.
-  sectionText Json     @default("{}")
+  sectionText Json      @default("{}")
   /// When the page was last read for sectionText.
   readAt      DateTime?
-  seenAt      DateTime @default(now())
+  seenAt      DateTime  @default(now())
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
@@ -1756,36 +1770,41 @@ model MessageDraft {
 /// emails, calls, meetings and the creator's website, each pointing back to where it came from.
 /// The raw source is never copied here. Only APPROVED memories reach the assistants.
 model BrainMemory {
-  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId      String    @db.Uuid
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String    @db.Uuid
   /// sales | support | marketing | finance | ops
-  area        String    @db.VarChar(16)
+  area         String    @db.VarChar(16)
   /// fact | policy | decision | insight | person
-  kind        String    @db.VarChar(16)
+  kind         String    @db.VarChar(16)
   /// A few words, shown on chips and in lists. Language as written (Bangla kept).
-  title       String    @db.VarChar(120)
+  title        String    @db.VarChar(120)
   /// One or two sentences. Language as written (Bangla kept).
-  text        String
+  text         String
   /// conversation | call | meeting | website | manual
-  sourceType  String    @db.VarChar(16)
-  sourceId    String?   @db.VarChar(100)
+  sourceType   String    @db.VarChar(16)
+  sourceId     String?   @db.VarChar(100)
   /// Where it came from, in words ("WhatsApp chat", "Call on 3 Dec", "yourdomain.com").
-  sourceLabel String?   @db.VarChar(200)
+  sourceLabel  String?   @db.VarChar(200)
   /// Set when the memory is about one person: their email, lower case. Chats with them read it.
-  personEmail String?   @db.VarChar(255)
+  personEmail  String?   @db.VarChar(255)
+  /// The lead the memory is about, when known. Survives the lead's email changing; leads with no
+  /// real email (Google Maps, WhatsApp) get person memories too.
+  personLeadId String?   @db.Uuid
   /// SUGGESTED (waits for the creator), APPROVED or ARCHIVED.
-  status      String    @default("SUGGESTED") @db.VarChar(16)
+  status       String    @default("SUGGESTED") @db.VarChar(16)
   /// The memory this one replaces (archived when this one is kept).
-  replacesId  String?   @db.Uuid
+  replacesId   String?   @db.Uuid
   /// sha256 of the normalised text: the same note is never suggested twice.
-  fingerprint String    @db.VarChar(64)
-  approvedAt  DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  fingerprint  String    @db.VarChar(64)
+  approvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  personLead CallIntelLead? @relation(fields: [personLeadId], references: [id], onDelete: SetNull)
 
   @@unique([userId, fingerprint])
+  @@index([personLeadId])
   @@index([userId, status, updatedAt])
   @@index([userId, personEmail])
 }
@@ -1853,4 +1872,34 @@ model DailyFile {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, day])
+}
+
+/// A lead's personal link to one of the creator's Sales projects: /l/<token> opens the project page
+/// already knowing who they are (no form), and the project's AI reads the lead's details.
+model LeadProjectLink {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String    @db.Uuid
+  leadId        String    @unique @db.Uuid
+  webinarId     String    @db.Uuid
+  /// The link's secret part.
+  token         String    @unique @db.VarChar(32)
+  /// The buyer record made for the lead the first time they open it.
+  contactId     String?   @db.Uuid
+  /// The creator sent the link (the lead's "Demo sent" step).
+  sentAt        DateTime?
+  /// Opens by anyone but the creator and link-preview bots.
+  firstOpenedAt DateTime?
+  lastOpenedAt  DateTime?
+  openCount     Int       @default(0)
+  chatCount     Int       @default(0)
+  callCount     Int       @default(0)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  lead    CallIntelLead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  webinar Webinar       @relation(fields: [webinarId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([webinarId])
+  @@index([contactId])
 }

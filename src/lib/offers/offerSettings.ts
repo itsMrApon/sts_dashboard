@@ -1,4 +1,6 @@
 import 'server-only'
+import { loadProjectLeadRows } from '@/lib/leads/projectLink/leadProjectLink'
+import { cleanLeadSources } from '@/lib/leads/projectLink/leadFit'
 import {
   CtaTypeEnum,
   OfferPriceKind,
@@ -265,7 +267,7 @@ export async function getOfferSettingsForOwner(webinarId: string, userId: string
     webinar = (await load()) ?? webinar
   }
 
-  const [agents, business, orders, tour] = await Promise.all([
+  const [agents, business, orders, tour, leadLinks] = await Promise.all([
     prismaClient.liveKitAgent.findMany({
       where: agentVisibleTo(userId),
       select: { id: true, name: true },
@@ -291,6 +293,7 @@ export async function getOfferSettingsForOwner(webinarId: string, userId: string
       },
     }),
     prismaClient.voiceWizard.findUnique({ where: { webinarId }, select: { isPublished: true, steps: true } }),
+    loadProjectLeadRows(userId, webinarId).catch(() => []),
   ])
   const counted = orders.filter((order) => order.status === 'PAID' || order.status === 'DEPOSIT_PAID')
 
@@ -318,6 +321,8 @@ export async function getOfferSettingsForOwner(webinarId: string, userId: string
       steps: Array.isArray(tour?.steps) ? tour.steps.length : 0,
     },
     agents,
+    leadFit: { sources: cleanLeadSources(webinar.leadSources), categories: webinar.leadCategories },
+    leadLinks,
     hasBusiness: !!business?.publishProfileId,
     onBusiness:
       !!business?.publishProfileId &&

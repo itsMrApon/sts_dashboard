@@ -2,6 +2,8 @@
  * Client-safe types and constants for offer settings (no Prisma runtime import, so client
  * components can use them).
  */
+
+import type { ProjectLeadRow } from '@/lib/leads/projectLink/linkTypes'
 import type { OfferShareLink } from './offerLinks'
 
 export const ORDER_MODE_KINDS = ['INSTANT_CHECKOUT', 'AI_ASSISTANT', 'LIVE_HOST', 'DIRECT_PAY'] as const
@@ -77,6 +79,10 @@ export type OfferSettingsView = {
   shareLinks: OfferShareLink[]
   orders: OfferOrderRow[]
   orderSummary: { collectedCents: number; paidCount: number; balanceDueCents: number }
+  /** Suggest for leads: lead source keys (maps, meeting…) and business types. */
+  leadFit: { sources: string[]; categories: string[] }
+  /** Leads sent this project's link from their lead page (newest first). */
+  leadLinks: ProjectLeadRow[]
 }
 
 export type OfferOrderRow = {

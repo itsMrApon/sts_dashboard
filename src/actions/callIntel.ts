@@ -76,6 +76,8 @@ import {
   isDatabaseConnectivityError,
   logDatabaseConnectivityFailure,
 } from '@/lib/prismaErrors'
+import { isAskedFrom, isAskedPeriod } from '@/lib/leads/asked'
+import { readAskedCalcs } from '@/lib/leads/callGuide/guide'
 
 type ActionOk<T = undefined> = { ok: true; data?: T }
 type ActionErr = { ok: false; error: string }
@@ -2003,6 +2005,15 @@ export async function getCallIntelLeadDetail(leadId: string) {
           mauticFollowUpAt: lead.mauticFollowUpAt?.toISOString() ?? null,
           mauticOpenedAt: lead.mauticOpenedAt?.toISOString() ?? null,
           mauticStopReason: lead.mauticStopReason,
+        },
+        asked: {
+          problem: lead.askedProblem,
+          cost: lead.askedCost,
+          currency: lead.askedCurrency,
+          period: isAskedPeriod(lead.askedPeriod) ? lead.askedPeriod : null,
+          from: isAskedFrom(lead.askedFrom) ? lead.askedFrom : null,
+          at: lead.askedAt?.toISOString() ?? null,
+          calcs: readAskedCalcs(lead.askedCalc),
         },
         whatsapp,
         form,

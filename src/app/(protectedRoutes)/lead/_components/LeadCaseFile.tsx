@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { DetailBreadcrumbs, DetailFact, DetailStamp } from '@/components/ui/project-detail-view'
 import { cn } from '@/lib/utils'
+import { askedDone } from '@/lib/leads/asked'
 import type { LeadProfileData } from './leadProfileTypes'
 
 /**
@@ -55,10 +56,10 @@ export function LeadCaseFile(props: Props) {
   const isBusiness = lead.kind === 'Business'
   // How far the sale has got, in the playbook's order: homework, their own numbers, a demo on their
   // business, a paid pilot, then the renewal. The first step not reached is "next".
-  // Asked and the pilot steps light up once those parts of the lead page are built.
+  // The pilot steps light up once those parts of the lead page are built.
   const stages = [
     { label: 'Researched', done: props.researched },
-    { label: 'Asked', done: false },
+    { label: 'Asked', done: askedDone(lead.asked) },
     { label: 'Demo sent', done: Boolean(props.demoSentAt) },
     { label: 'Pilot offered', done: false },
     { label: 'Pilot live', done: false },

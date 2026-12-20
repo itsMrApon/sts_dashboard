@@ -29,13 +29,14 @@ import { LeadCaseFile } from './LeadCaseFile'
 import { LeadBackground } from './LeadBackground'
 import { LeadWhatsApp } from './LeadWhatsApp'
 import { LeadApproach } from './LeadApproach'
+import { LeadCallGuide } from './LeadCallGuide'
+import type { CallGuideSettings } from '@/lib/leads/callGuide/guide'
 import { LeadProjectSend } from './LeadProjectSend'
 import { LeadHistory } from './LeadHistory'
 import type { LeadHistory as LeadHistoryData } from '@/lib/leads/leadHistoryTypes'
 import type { LeadProjectPanel } from '@/lib/leads/projectLink/linkTypes'
 import type { LeadProfileData } from './leadProfileTypes'
 import { guardAction } from '@/lib/clientActionErrors'
-
 
 type Props = {
   lead: LeadProfileData
@@ -46,6 +47,8 @@ type Props = {
   projectPanel?: LeadProjectPanel | null
   /** Their chats, projects and kept notes. */
   history?: LeadHistoryData | null
+  /** The creator's call guide (Lead → Automation). */
+  callGuide?: CallGuideSettings
 }
 
 function formatWhen(value: string | null | undefined) {
@@ -242,6 +245,8 @@ export function LeadProfile(props: Props) {
       />
 
       <LeadApproach key={lead.approach?.approvedAt ?? 'new'} lead={lead} />
+
+      {props.callGuide ? <LeadCallGuide key={`guide:${lead.id}`} lead={lead} guide={props.callGuide} /> : null}
 
       {props.projectPanel ? <LeadProjectSend key={lead.id} lead={lead} panel={props.projectPanel} /> : null}
 

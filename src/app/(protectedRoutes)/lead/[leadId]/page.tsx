@@ -7,6 +7,8 @@ import { getCallIntelLeadDetail } from '@/actions/callIntel'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { loadLeadProjectPanel } from '@/lib/leads/projectLink/leadProjectLink'
 import { loadLeadHistory } from '@/lib/leads/leadHistory'
+import { loadCallGuide } from '@/lib/leads/callGuide/loadCallGuide'
+import { DEFAULT_CALL_GUIDE } from '@/lib/leads/callGuide/guide'
 import { LeadProfile } from '../_components/LeadProfile'
 import { PageViewport } from '@/components/ReusableComponent/PageViewport'
 import { Button } from '@/components/ui/button'
@@ -58,7 +60,7 @@ export default async function LeadProfilePage({
   if (!auth.user) redirect('/sign-in')
 
   const validId = /^[0-9a-f-]{36}$/i.test(leadId)
-  const [data, business, projectPanel, history] = await Promise.all([
+  const [data, business, projectPanel, history, callGuide] = await Promise.all([
     getCallIntelLeadDetail(leadId),
     getCreatorBusiness(auth.user.id),
     validId ? loadLeadProjectPanel(auth.user.id, leadId).catch(() => null) : null,
@@ -68,6 +70,7 @@ export default async function LeadProfilePage({
           return null
         })
       : null,
+    loadCallGuide(auth.user.id).catch(() => DEFAULT_CALL_GUIDE),
   ])
   if (isUnavailable(data)) {
     redirect('/lead/list')
@@ -91,6 +94,7 @@ export default async function LeadProfilePage({
           hasGeminiKey={data.hasGeminiKey}
           projectPanel={projectPanel}
           history={history}
+          callGuide={callGuide}
         />
       </Suspense>
     </PageViewport>

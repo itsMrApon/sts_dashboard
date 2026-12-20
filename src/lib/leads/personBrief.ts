@@ -1,6 +1,8 @@
 import 'server-only'
 import { prismaClient } from '@/lib/prismaClient'
 import { loadPersonMemories } from '@/lib/brain/memory/memoryStore'
+import { askedContextLines, isAskedPeriod } from '@/lib/leads/asked'
+import { readAskedCalcs } from '@/lib/leads/callGuide/guide'
 
 /**
  * What the business knows about one person: their lead record (with the web research the scrape
@@ -23,6 +25,11 @@ type LeadRow = {
   notes: string | null
   outboundStatus: string
   webResearchJson: unknown
+  askedProblem: string | null
+  askedCost: number | null
+  askedCurrency: string | null
+  askedPeriod: string | null
+  askedCalc: unknown
 }
 
 const LEAD_SELECT = {
@@ -37,6 +44,11 @@ const LEAD_SELECT = {
   notes: true,
   outboundStatus: true,
   webResearchJson: true,
+  askedProblem: true,
+  askedCost: true,
+  askedCurrency: true,
+  askedPeriod: true,
+  askedCalc: true,
 } as const
 
 function describeLead(lead: LeadRow): string {
@@ -48,6 +60,16 @@ function describeLead(lead: LeadRow): string {
     lead.address ? `Address: ${lead.address}` : null,
     lead.mapsRating != null ? `Google rating: ${lead.mapsRating}${lead.mapsReviewCount != null ? ` from ${lead.mapsReviewCount} reviews` : ''}` : null,
     `Status: ${lead.outboundStatus}`,
+    // What they said hurts and what it costs them: the AI speaks to it, in their numbers.
+    ...askedContextLines({
+      problem: lead.askedProblem,
+      cost: lead.askedCost,
+      currency: lead.askedCurrency,
+      period: isAskedPeriod(lead.askedPeriod) ? lead.askedPeriod : null,
+      from: null,
+      at: null,
+      calcs: readAskedCalcs(lead.askedCalc),
+    }),
     lead.notes ? `Creator's notes: ${lead.notes.slice(0, 800)}` : null,
     research ? `Research about them: ${research}` : null,
   ]

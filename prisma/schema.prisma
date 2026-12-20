@@ -1037,6 +1037,21 @@ model CallIntelLead {
   /// How it ended: WON or NOT_A_FIT (outboundStatus is DONE then). Not a fit stays out of To review.
   outcome           String?            @db.VarChar(12)
   outcomeAt         DateTime?
+  /// Asked (their number): the problem they named in their own words and what it costs them,
+  /// as they said it. Owners buy after they've said both out loud.
+  askedProblem      String?
+  /// What the problem costs them, in whole currency units, per askedPeriod.
+  askedCost         Int?
+  /// Lowercase ISO code, like Order.currency ("usd", "bdt").
+  askedCurrency     String?            @db.VarChar(3)
+  /// week | month | year | once
+  askedPeriod       String?            @db.VarChar(8)
+  /// Where they said it: call | visit | meeting | whatsapp | email | chat
+  askedFrom         String?            @db.VarChar(12)
+  askedAt           DateTime?
+  /// Call guide results worked out with them (one per calculator): answers, share and totals.
+  /// askedCost is their sum per month. See src/lib/leads/callGuide/guide.ts.
+  askedCalc         Json?
   /// They wrote back (email or WhatsApp in Messages) after the approach: follow-ups stop.
   repliedAt         DateTime?
   /// How many times the lead came back to Ready to approach for a follow-up.
@@ -1275,6 +1290,8 @@ model CallIntelSettings {
   leadFieldSources      Json?
   /// Lead → Automation rules: find, research, shortlist, Sort and follow-up (see src/lib/leads/automation/rules.ts).
   automationRules       Json?
+  /// Lead page call guide: the loss calculators, their questions and the three shares (null = defaults).
+  callGuide             Json?
   setupCompletedAt      DateTime?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt

@@ -20,6 +20,8 @@ import type { MauticCampaign } from '@/lib/leads/mautic/mauticClient'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { SortSettingsForm } from '../../_components/SortSettingsForm'
+import type { CallGuideSettings } from '@/lib/leads/callGuide/guide'
+import { CallGuideEditor } from './CallGuideEditor'
 
 const plural = (count: number, word: string) => `${count.toLocaleString('en-US')} ${word}${count === 1 ? '' : 's'}`
 
@@ -47,7 +49,7 @@ const WAITING_STATE: Record<WaitingState, { label: string; className: string }> 
  * Lead → Automation: how far each lead got (found → won), the ones worth studying, the ones
  * waiting for a reply after an approach, and the rules that run by themselves in between.
  */
-export function AutomationView({ data }: { data: AutomationData }) {
+export function AutomationView({ data, callGuide }: { data: AutomationData; callGuide: CallGuideSettings }) {
   const router = useRouter()
   const [finding, startFinding] = useTransition()
 
@@ -92,6 +94,8 @@ export function AutomationView({ data }: { data: AutomationData }) {
           <Waiting leads={data.waiting} total={data.waitingTotal} />
 
           <Rules data={data} />
+
+          <CallGuideEditor initial={callGuide} />
 
           {data.unpaidOrders ? (
             <p className="text-xs text-muted-foreground">

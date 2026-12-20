@@ -1,6 +1,7 @@
 import type { MeetingScoreDetail } from '@/lib/leads/scoreTypes'
 import type { ProjectFormSnapshot } from '@/lib/leads/projectFormByEmail'
 import type { LeadWhatsAppChat } from '@/lib/whatsapp/leadChat'
+import type { LeadAsked } from '@/lib/leads/asked'
 
 export type LeadMeetingScore = MeetingScoreDetail
 
@@ -58,6 +59,8 @@ export type LeadProfileData = {
     mauticOpenedAt: string | null
     mauticStopReason: string | null
   }
+  /** Asked: the problem they named and what it costs them. */
+  asked?: LeadAsked | null
   /** Their WhatsApp chat with the business, when they messaged. */
   whatsapp?: LeadWhatsAppChat | null
   form: ProjectFormSnapshot | null

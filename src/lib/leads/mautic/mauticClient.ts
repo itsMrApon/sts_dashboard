@@ -4,7 +4,7 @@ import { loadLeadAppConnection, LeadAppError, type LeadAppConnection } from '@/l
 /**
  * Writing to the creator's own Mautic for follow-ups: put a lead in as a contact, add it to (or
  * take it out of) the follow-up campaign, and read back what happened (opens, clicks, unsubscribe).
- * Same connection as Lead → Apps (address + API user, HTTP basic auth). No Next.js imports: the
+ * Same connection as Lead → Import (address + API user, HTTP basic auth). No Next.js imports: the
  * follow-up job runs it.
  */
 
@@ -48,7 +48,7 @@ async function request(connection: LeadAppConnection, method: 'GET' | 'POST', pa
     throw new MauticError(timedOut ? `Mautic didn’t answer in time (${connection.baseUrl}).` : `Couldn’t reach Mautic at ${connection.baseUrl}.`)
   }
   if (res.status === 401 || res.status === 403) {
-    throw new MauticError('Mautic said no to that login. Its user needs to edit contacts and campaigns (Lead → Apps).')
+    throw new MauticError('Mautic said no to that login. Its user needs to edit contacts and campaigns (Lead → Import).')
   }
   if (res.status === 404) throw new MauticError(`Mautic couldn’t find that (${path.split('?')[0]}).`)
   if (!res.ok) throw new MauticError(`Mautic answered with an error (${res.status}).`)

@@ -97,6 +97,11 @@ Role default: Senior System Architect + hands-on full-stack AI engineer
 - Next.js env: `SCRAPE_AGENT_URL=http://127.0.0.1:8100`, `SCRAPE_AGENT_API_KEY=...`
 - Wired into: lead research refresh, business sync (async), `lead-intel` cron.
 
+### Background jobs (Inngest)
+- Every scheduled job is an Inngest function in `src/inngest/functions.ts`, run by the `sts-jobs-worker` container (`scripts/deploy-workers.sh jobs-worker`; `scripts/deploy.sh` restarts it).
+- Keys: `INNGEST_EVENT_KEY`, `INNGEST_SIGNING_KEY` in `.env.production`. Locally: `npx inngest-cli@latest dev` + `INNGEST_DEV=1`.
+- trigger.dev was removed (2026-12-20); don't add it back.
+
 ### Deployment Checklist
 - `npm run lint`
 - `npm run build`
@@ -169,9 +174,3 @@ Role default: Senior System Architect + hands-on full-stack AI engineer
 - `dist/**`
 
 //alias bridge="litellm --model gemini/gemini-2.0-pro-exp --port 4000"
-
-<!-- TRIGGER.DEV SKILLS START -->
-## Trigger.dev agent skills
-
-This project has Trigger.dev agent skills installed in `.claude/skills/`. Before writing or changing Trigger.dev code (background tasks, scheduled tasks, realtime, or chat.agent AI agents), load the most relevant skill: `trigger-authoring-tasks`, `trigger-cost-savings`, `trigger-getting-started`.
-<!-- TRIGGER.DEV SKILLS END -->

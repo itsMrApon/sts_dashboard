@@ -110,8 +110,13 @@ export async function searchSerperMaps(options: {
   niche: string
   location: string
   limit?: number
+  /** Google's next 20 results for the same search: 1 is the first page. */
+  page?: number
+  /** Required by Serper from page 2: the map center, as `@lat,lng,zoomz` (see mapCenterOf). */
+  ll?: string
 }): Promise<SerperMapPlace[]> {
   const query = buildBusinessMapsQuery(options.niche, options.location)
+  const page = Math.min(Math.max(Math.floor(options.page ?? 1), 1), 10)
   const limit = Math.min(Math.max(options.limit ?? 20, 1), 20)
 
   const res = await fetch('https://google.serper.dev/maps', {
@@ -120,7 +125,8 @@ export async function searchSerperMaps(options: {
       'X-API-KEY': options.apiKey,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ q: query }),
+    body: JSON.stringify(page > 1 && options.ll ? { q: query, page, ll: options.ll } : { q: query }),
+    signal: AbortSignal.timeout(20_000),
   })
 
   if (!res.ok) {
@@ -145,4 +151,16 @@ export async function searchSerperMaps(options: {
   }
 
   return places
+}
+
+/** The center of a page of results, in the `ll` form Serper needs for the pages after it. */
+export function mapCenterOf(places: SerperMapPlace[]): string | null {
+  const points = places.filter(
+    (p): p is SerperMapPlace & { latitude: number; longitude: number } =>
+      typeof p.latitude === 'number' && typeof p.longitude === 'number',
+  )
+  if (points.length === 0) return null
+  const lat = points.reduce((sum, p) => sum + p.latitude, 0) / points.length
+  const lng = points.reduce((sum, p) => sum + p.longitude, 0) / points.length
+  return `@${lat.toFixed(6)},${lng.toFixed(6)},13z`
 }

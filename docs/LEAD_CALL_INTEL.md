@@ -59,9 +59,9 @@ GOOGLE_CLIENT_SECRET=...
 # Optional (per creator in /lead setup, or env fallback):
 # SERPER_API_KEY=...
 
-# Daily jobs run on trigger.dev (see "Daily jobs" below)
-TRIGGER_SECRET_KEY=tr_dev_...
-TRIGGER_PROJECT_REF=proj_...
+# Daily jobs run on Inngest (see "Daily jobs" below)
+INNGEST_EVENT_KEY=...
+INNGEST_SIGNING_KEY=...
 
 # App URL for Fathom webhook destination
 NEXT_PUBLIC_APP_URL=https://your-domain
@@ -71,19 +71,19 @@ NEXT_PUBLIC_APP_URL=https://your-domain
 ENCRYPTION_KEY=64-char-hex
 ```
 
-## Daily jobs (trigger.dev)
+## Daily jobs (Inngest)
 
-The old `/api/cron/lead-intel` route is gone. [`src/trigger/leadIntel.ts`](../src/trigger/leadIntel.ts)
-schedules `lead-intel-daily` at `0 1 * * *` (01:00 UTC ≈ **07:00 Asia/Dhaka**). It starts one
+[`src/inngest/functions.ts`](../src/inngest/functions.ts) schedules `lead-intel-daily` at `0 1 * * *` (01:00 UTC ≈ **07:00 Asia/Dhaka**). It starts one
 `lead-intel-creator` run per creator and one `maps-batch-creator` run per creator with a Maps
 niche and location. The job logic lives in [`src/lib/leads/leadIntelJobs.ts`](../src/lib/leads/leadIntelJobs.ts).
 
-Run locally: `npm run trigger:dev` (needs `TRIGGER_PROJECT_REF` and `TRIGGER_SECRET_KEY`).
-Deploy: `npm run trigger:deploy`. Trigger a test run from the trigger.dev dashboard.
+The `sts-jobs-worker` container runs them (`scripts/deploy.sh` restarts it on each deploy).
+Run locally: `npx inngest-cli@latest dev` with `INNGEST_DEV=1`. Start a run from Integrations →
+Cron jobs → Run lead jobs now.
 
 ### What the 7am job does automatically
 
-1. Sync recent Fathom meetings (last 3 days)
+1. Sync Fathom meetings missed by the webhook (last 14 days), and point Fathom's webhook at this server
 2. Attach your default AI agent to leads that need it
 3. **Score** every meeting that has a summary + agent but no score yet
 4. **Web research** calendar leads for today, plus any meeting-linked leads still missing a dossier
@@ -94,10 +94,8 @@ Deploy: `npm run trigger:deploy`. Trigger a test run from the trigger.dev dashbo
 
 ### Coolify / Hostinger VPS (Docker)
 
-No scheduled task is needed on the server: trigger.dev runs the schedule. App image: root
-[`Dockerfile`](../Dockerfile) + [`.dockerignore`](../.dockerignore). Set DB, Clerk, Gemini and
-`TRIGGER_SECRET_KEY` in Coolify env. The trigger.dev project needs the same DB, `ENCRYPTION_KEY`,
-Google and Gemini env vars, set in its dashboard.
+No cron is needed on the server: the Inngest worker runs the schedule. App image: root
+[`Dockerfile`](../Dockerfile) + [`.dockerignore`](../.dockerignore).
 
 ## Matching limits
 

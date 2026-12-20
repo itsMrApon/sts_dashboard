@@ -53,6 +53,7 @@ import { addLeadActivity, scheduleLeadGoogleMeet, setLeadOutboundStatus } from '
 import { cn } from '@/lib/utils'
 import type { OutboundStatus } from '../LeadList'
 import { guardAction } from '@/lib/clientActionErrors'
+import { openLeadLink } from '@/components/messages/openMessages'
 
 /** An approved lead: waiting in Ready to approach, or booked on the week. */
 export type ApproachLead = {
@@ -1160,7 +1161,9 @@ export function LeadCalendar({ calendarMonth, gcalOk }: Props) {
                   {selected.leadId ? (
                     <>
                       <Button asChild size="sm" variant="outline">
-                        <Link href={`/lead/${selected.leadId}`}>Open lead</Link>
+                        <Link href={`/lead/${selected.leadId}`} onClick={(event) => openLeadLink(event, `/lead/${selected.leadId}`)}>
+                          Open lead
+                        </Link>
                       </Button>
                       <Button
                         size="sm"

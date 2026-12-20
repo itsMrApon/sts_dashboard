@@ -57,7 +57,7 @@ export type AutomationData = {
   waiting: WaitingLead[]
   waitingTotal: number
   rules: AutomationRules
-  /** The daily Maps search area and business type (set in Lead → Apps). */
+  /** The daily Maps search area and business type (set in Lead → Import). */
   area: { location: string | null; niche: string | null }
   mauticConnected: boolean
   /** Orders started but not paid in the last two weeks (handled in Projects). */

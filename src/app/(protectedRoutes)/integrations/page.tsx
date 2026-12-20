@@ -6,15 +6,13 @@ import { prismaClient } from '@/lib/prismaClient'
 import { startPerf, timeAsync } from '@/lib/dev/perf'
 import { loadLeadAppUrls } from '@/lib/leads/import/leadAppClients'
 import { loadLeadConnectionSettings } from '@/lib/leads/leadConnectionSettings'
-import { loadTriggerSettings } from '@/lib/jobs/triggerSettings'
-import { activeJobProvider, loadInngestStatus } from '@/lib/jobs/jobProvider'
+import { loadInngestStatus } from '@/lib/jobs/inngestStatus'
 import { IntegrationsFolders } from './_components/IntegrationsFolders'
 
-/** "Inngest active" when the active runner is set up; nothing when no jobs can run. */
+/** "Inngest active" when its keys are set; nothing when no jobs can run. */
 async function loadCronJobsStatus(): Promise<{ status: string | null }> {
-  const [active, inngest, trigger] = await Promise.all([activeJobProvider(), loadInngestStatus(), loadTriggerSettings()])
-  const ready = active === 'inngest' ? inngest.canSend && inngest.workerKeySet : trigger.source !== 'none'
-  return { status: ready ? `${active === 'inngest' ? 'Inngest' : 'trigger.dev'} active` : null }
+  const inngest = await loadInngestStatus()
+  return { status: inngest.canSend && inngest.workerKeySet ? 'Inngest active' : null }
 }
 
 const page = async () => {

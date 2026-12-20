@@ -7,8 +7,10 @@ import { loadLeadAppUrls } from './leadAppClients'
 import type { LeadAppKind } from './leadAppInfo'
 import { parseImportColumnMapping, type ImportApp, type ImportColumnMapping } from './leadImportApps'
 import { findN8nConnector } from './n8nScripts'
+import { sanitizeAutomationRules, type AutomationRules } from '@/lib/leads/automation/rules'
+import { loadDefaultSearchBatch, type DefaultSearchBatch } from '@/lib/leads/defaultSearch'
 
-/** What Lead → Apps renders. Loaded on the server for the signed-in user only. */
+/** What Lead → Import renders. Loaded on the server for the signed-in user only. */
 
 export function appBaseUrl() {
   return (
@@ -48,6 +50,8 @@ export type LeadIntelData = {
   /** The creator's own Twenty, listmonk and Mautic: their address when connected. */
   leadApps: Record<LeadAppKind, string | null>
   batches: LeadIntelBatch[]
+  /** The Default search: what it looks for every morning and the batch it is filling. */
+  defaultSearch: { niche: string; location: string; find: AutomationRules['find']; batch: DefaultSearchBatch | null }
 }
 
 export async function getLeadIntelData(userId: string): Promise<LeadIntelData | { unavailable: true }> {
@@ -63,11 +67,12 @@ export async function getLeadIntelData(userId: string): Promise<LeadIntelData | 
       serperKey,
       n8nConnector,
       leadApps,
+      searchBatch,
     ] =
       await Promise.all([
         prismaClient.callIntelSettings.findUnique({
           where: { userId },
-          select: { businessLocation: true, businessNiche: true },
+          select: { businessLocation: true, businessNiche: true, automationRules: true },
         }),
         prismaClient.leadImportSource.findMany({ where: { userId } }),
         prismaClient.leadImportBatch.findMany({
@@ -94,6 +99,7 @@ export async function getLeadIntelData(userId: string): Promise<LeadIntelData | 
         resolveSerperApiKey(userId),
         findN8nConnector(userId),
         loadLeadAppUrls(userId),
+        loadDefaultSearchBatch(userId),
       ])
 
     const mappings: LeadIntelData['mappings'] = {}
@@ -144,6 +150,12 @@ export async function getLeadIntelData(userId: string): Promise<LeadIntelData | 
         skipped: b.skippedCount,
         createdAt: b.createdAt.toISOString(),
       })),
+      defaultSearch: {
+        niche: settings?.businessNiche?.trim() || '',
+        location: settings?.businessLocation?.trim() || '',
+        find: sanitizeAutomationRules(settings?.automationRules).find,
+        batch: searchBatch,
+      },
     }
   } catch (err) {
     if (isDatabaseConnectivityError(err)) {

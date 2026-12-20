@@ -19,7 +19,9 @@ export async function saveAutomationRulesAction(
 ): Promise<{ ok: true; rules: AutomationRules } | { ok: false; error: string }> {
   const id = await userId()
   if (!id) return { ok: false, error: 'Sign in again to save.' }
-  const saved = await saveAutomationRules(id, rules)
+  // Find (the Default search) is set on Lead → Import, so a stale copy from this page never overwrites it.
+  const current = await loadAutomationRules(id)
+  const saved = await saveAutomationRules(id, { ...rules, find: current.find })
   revalidatePath('/lead', 'layout')
   // The calendar's Sort reads these rules.
   revalidateTag('lead-dashboard')

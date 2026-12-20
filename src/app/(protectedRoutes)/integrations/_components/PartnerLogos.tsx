@@ -100,11 +100,12 @@ export function SerperLogo() {
   )
 }
 
-export function TriggerDevLogo() {
+/** Cron jobs (run by Inngest): a clock. */
+export function CronJobsLogo() {
   return (
-    <svg viewBox="0 0 24 24" fill="none" className="text-lime-500" aria-hidden>
-      <path d="M12 3 2.5 20h19L12 3z" fill="currentColor" />
-      <path d="M12 9.5 7.6 17.5h8.8L12 9.5z" fill="white" />
+    <svg viewBox="0 0 24 24" fill="none" className="text-emerald-500" aria-hidden>
+      <circle cx="12" cy="12" r="9.5" fill="currentColor" />
+      <path d="M12 6.8V12l3.6 2.2" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -186,7 +187,7 @@ const PARTNER_LOGOS: Record<string, ComponentType> = {
   listmonk: ListmonkMark,
   mautic: MauticMark,
   email: EmailLogo,
-  trigger: TriggerDevLogo,
+  cron: CronJobsLogo,
   instagram: InstagramLogo,
   whatsapp: WhatsAppLogo,
   openseo: OpenSeoLogo,

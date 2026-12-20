@@ -11,7 +11,7 @@ await build({
   target: 'node22',
   format: 'cjs',
   packages: 'external',
-  // Shared lib files import 'server-only'; this condition makes it a no-op, as in trigger.config.ts.
+  // Shared lib files import 'server-only'; this condition makes it a no-op.
   conditions: ['react-server'],
   tsconfig: 'tsconfig.json',
   sourcemap: true,

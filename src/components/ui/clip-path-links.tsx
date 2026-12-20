@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
  * A grid of logo tiles that fill with the primary colour from the side the pointer comes in on, and
  * empty towards the side it leaves by. Each row is its own grid, so rows hold 2, 3 or 4 tiles of
  * different widths. A tile is a link (href) or a button (onSelect); keyboard focus fills it too.
+ * A tile with a `name` shows it and its `detail` lines under the logo, and grows to fit them.
  */
 
 export type ClipPathTile = {
@@ -19,6 +20,9 @@ export type ClipPathTile = {
   icon: ReactNode
   /** Faded until it is connected. */
   muted?: boolean
+  /** A tile that keeps running (a feed) shows its name and where it stands, under the logo. */
+  name?: string
+  detail?: ReactNode
   href?: string
   onSelect?: () => void
 }
@@ -49,9 +53,20 @@ const COLS: Record<number, string> = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'g
 
 /**
  * `fillHeight`: below md the rows stretch to fill the height the grid is given (put it in a flex
- * column with flex-1); from md up every row keeps its fixed height.
+ * column with flex-1); from md up every row keeps its fixed height. `compact`: shorter tiles and
+ * smaller logos, for a grid that shares the page with another section.
  */
-export function ClipPathLinks({ rows, className, fillHeight = false }: { rows: ClipPathTile[][]; className?: string; fillHeight?: boolean }) {
+export function ClipPathLinks({
+  rows,
+  className,
+  fillHeight = false,
+  compact = false,
+}: {
+  rows: ClipPathTile[][]
+  className?: string
+  fillHeight?: boolean
+  compact?: boolean
+}) {
   return (
     <div className={cn('border-border divide-border divide-y border', fillHeight && 'flex flex-col md:block', className)}>
       {rows.map((row, index) => (
@@ -60,7 +75,7 @@ export function ClipPathLinks({ rows, className, fillHeight = false }: { rows: C
           className={cn('divide-border grid divide-x', COLS[row.length] ?? 'grid-cols-3', fillHeight && 'min-h-20 flex-1 md:min-h-0 md:flex-none')}
         >
           {row.map((tile) => (
-            <LinkBox key={tile.id} tile={tile} fillHeight={fillHeight} />
+            <LinkBox key={tile.id} tile={tile} fillHeight={fillHeight} compact={compact} />
           ))}
         </div>
       ))}
@@ -79,20 +94,29 @@ function nearestSide(event: MouseEvent<HTMLElement>): Side {
   return distances.sort((a, b) => a[1] - b[1])[0]![0]
 }
 
-function TileLogo({ tile }: { tile: ClipPathTile }) {
-  return (
+function TileLogo({ tile, compact = false }: { tile: ClipPathTile; compact?: boolean }) {
+  const logo = (
     <span
       className={cn(
-        'grid place-items-center [&_svg]:size-7 sm:[&_svg]:size-9 md:[&_svg]:size-10',
+        'grid place-items-center',
+        compact ? '[&_svg]:size-6 sm:[&_svg]:size-7' : '[&_svg]:size-7 sm:[&_svg]:size-9 md:[&_svg]:size-10',
         tile.muted && 'opacity-40',
       )}
     >
       {tile.icon}
     </span>
   )
+  if (!tile.name) return logo
+  return (
+    <span className="flex flex-col items-center gap-1.5 px-3 text-center">
+      {logo}
+      <span className="text-sm font-medium">{tile.name}</span>
+      {tile.detail ? <span className="text-xs leading-snug opacity-70">{tile.detail}</span> : null}
+    </span>
+  )
 }
 
-function LinkBox({ tile, fillHeight }: { tile: ClipPathTile; fillHeight: boolean }) {
+function LinkBox({ tile, fillHeight, compact }: { tile: ClipPathTile; fillHeight: boolean; compact: boolean }) {
   const [scope, animate] = useAnimate<HTMLSpanElement>()
   const reduceMotion = useReducedMotion()
   const options = { duration: reduceMotion ? 0 : 0.3 }
@@ -112,20 +136,20 @@ function LinkBox({ tile, fillHeight }: { tile: ClipPathTile; fillHeight: boolean
   }
   const className = cn(
     'text-foreground bg-background relative grid w-full place-content-center outline-none focus-visible:ring-ring/50 focus-visible:ring-[3px] focus-visible:ring-inset',
-    fillHeight ? 'h-full md:h-36' : 'h-20 sm:h-28 md:h-36',
+    tile.name ? 'min-h-32 py-4 md:min-h-36' : compact ? 'h-16 sm:h-20 md:h-24' : fillHeight ? 'h-full md:h-36' : 'h-20 sm:h-28 md:h-36',
   )
   const label = tile.label
 
   const content = (
     <>
-      <TileLogo tile={tile} />
+      <TileLogo tile={tile} compact={compact} />
       <span
         ref={scope}
         aria-hidden
         style={{ clipPath: BOTTOM_RIGHT_CLIP }}
         className="bg-primary text-primary-foreground pointer-events-none absolute inset-0 grid place-content-center"
       >
-        <TileLogo tile={{ ...tile, muted: false }} />
+        <TileLogo tile={{ ...tile, muted: false }} compact={compact} />
       </span>
     </>
   )

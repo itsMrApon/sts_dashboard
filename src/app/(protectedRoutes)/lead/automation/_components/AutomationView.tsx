@@ -15,12 +15,14 @@ import { Switch } from '@/components/ui/switch'
 import { guardAction } from '@/lib/clientActionErrors'
 import { approachChannelLabel } from '@/lib/leads/approach'
 import type { AutomationData, ResearchWaiting, ReviewLead, WaitingLead, WaitingState } from '@/lib/leads/automation/automationData'
-import { FIND_PER_DAY, RESEARCH_PER_DAY, sanitizeAutomationRules, type AutomationRules } from '@/lib/leads/automation/rules'
+import { RESEARCH_PER_DAY, sanitizeAutomationRules, type AutomationRules } from '@/lib/leads/automation/rules'
 import type { MauticCampaign } from '@/lib/leads/mautic/mauticClient'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { SortSettingsForm } from '../../_components/SortSettingsForm'
 import type { CallGuideSettings } from '@/lib/leads/callGuide/guide'
+import type { MorningSummarySetting as MorningSummary } from '@/lib/leads/morningSummarySetting'
+import { MorningSummarySetting } from './MorningSummarySetting'
 import { CallGuideEditor } from './CallGuideEditor'
 
 const plural = (count: number, word: string) => `${count.toLocaleString('en-US')} ${word}${count === 1 ? '' : 's'}`
@@ -49,7 +51,15 @@ const WAITING_STATE: Record<WaitingState, { label: string; className: string }> 
  * Lead → Automation: how far each lead got (found → won), the ones worth studying, the ones
  * waiting for a reply after an approach, and the rules that run by themselves in between.
  */
-export function AutomationView({ data, callGuide }: { data: AutomationData; callGuide: CallGuideSettings }) {
+export function AutomationView({
+  data,
+  callGuide,
+  morningSummary,
+}: {
+  data: AutomationData
+  callGuide: CallGuideSettings
+  morningSummary: MorningSummary
+}) {
   const router = useRouter()
   const [finding, startFinding] = useTransition()
 
@@ -96,6 +106,7 @@ export function AutomationView({ data, callGuide }: { data: AutomationData; call
           <Rules data={data} />
 
           <CallGuideEditor initial={callGuide} />
+          <MorningSummarySetting initial={morningSummary} />
 
           {data.unpaidOrders ? (
             <p className="text-xs text-muted-foreground">
@@ -453,25 +464,19 @@ function Rules({ data }: { data: AutomationData }) {
       </div>
 
       <div className="mt-3 grid border-l border-t border-border md:grid-cols-2 lg:grid-cols-3">
+        {/* Set on Lead → Import (the Google Maps tile), so there is one place to change it. */}
         <RuleCard
           title="1. Find"
-          on={rules.find.on}
-          onToggle={(on) => set('find', { on })}
           intro={
-            data.area.location && data.area.niche
-              ? `Every morning, search Google Maps for ${data.area.niche} in ${data.area.location}.`
-              : 'Every morning, search Google Maps for businesses like your customers.'
+            !data.area.location || !data.area.niche
+              ? 'Not set up yet. Say what to look for and where on the Google Maps tile in Import.'
+              : rules.find.on
+                ? `Every morning, ${rules.find.perDay} new ${data.area.niche} in ${data.area.location}, until ${rules.find.batchSize} are waiting for you to check.`
+                : `Off. It would look for ${data.area.niche} in ${data.area.location}.`
           }
         >
-          <NumberField
-            label="New per day"
-            value={rules.find.perDay}
-            min={FIND_PER_DAY.min}
-            max={FIND_PER_DAY.max}
-            onChange={(perDay) => set('find', { perDay })}
-          />
-          <Link href="/lead/apps" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-            {data.area.location && data.area.niche ? 'Change the area or business type' : 'Set the area and business type'}
+          <Link href="/lead/import" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+            Change it in Import
           </Link>
         </RuleCard>
 
@@ -552,8 +557,8 @@ function MauticPicker({ state, value, onChange }: { state: CampaignState; value:
     return (
       <p className="text-xs text-muted-foreground">
         Emails need Mautic.{' '}
-        <Link href="/lead/apps" className="font-medium text-foreground underline-offset-2 hover:underline">
-          Connect it in Lead → Apps
+        <Link href="/lead/import" className="font-medium text-foreground underline-offset-2 hover:underline">
+          Connect it in Lead → Import
         </Link>
       </p>
     )

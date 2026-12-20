@@ -3,9 +3,9 @@
 import Link from 'next/link'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { Check, Copy, ExternalLink, Mail, MessageCircle, Send } from 'lucide-react'
+import { Check, Copy, ExternalLink, Mail, MessageCircle } from 'lucide-react'
 import { sendLeadProject, setLeadProjectSent } from '@/actions/leadProjectLink'
-import { Button } from '@/components/ui/button'
+import { cardButton, cardField, cardHint, cardLabel } from '@/components/messages/leadCardStyles'
 import { guardAction } from '@/lib/clientActionErrors'
 import type { LeadProjectOrderState, LeadProjectPanel } from '@/lib/leads/projectLink/linkTypes'
 import { toast } from '@/lib/toast'
@@ -26,13 +26,26 @@ function plural(count: number, one: string, many: string) {
   return `${count} ${count === 1 ? one : many}`
 }
 
+/** What happened with their link: the card's label in Messages. Null = no link yet. */
+export function projectLinkStatus(panel: LeadProjectPanel | null): { paid: boolean; text: string } | null {
+  const link = panel?.link
+  if (!link) return null
+  const parts = [link.sentAt ? `Sent ${day(link.sentAt)}` : 'Not sent yet']
+  if (link.openCount) parts.push(`opened ${link.openCount}×`)
+  if (link.chatCount) parts.push(plural(link.chatCount, 'message', 'messages'))
+  if (link.callCount) parts.push(plural(link.callCount, 'call', 'calls'))
+  if (link.order) parts.push(ORDER_LABEL[link.order])
+  return { paid: link.order === 'paid' || link.order === 'deposit', text: parts.join(' · ') }
+}
+
 /**
- * Lead page → Send a project: pick one of your Sales projects (the one set for this kind of lead is
+ * Send a project (a card in the lead's chat in Messages): pick one of your Sales projects (the one set for this kind of lead is
  * pre-selected), get the lead's personal link, send it. The project page then knows who they are,
  * and what they did there shows here.
  */
-export function LeadProjectSend({ lead, panel }: { lead: LeadProfileData; panel: LeadProjectPanel }) {
+export function LeadProjectSend({ lead, panel, onChanged }: { lead: LeadProfileData; panel: LeadProjectPanel; onChanged?: () => void }) {
   const router = useRouter()
+  const refresh = onChanged ?? (() => router.refresh())
   const [pending, startTransition] = useTransition()
   const link = panel.link
   const [selectedId, setSelectedId] = useState(link?.webinarId ?? panel.suggestedId ?? '')
@@ -54,7 +67,7 @@ export function LeadProjectSend({ lead, panel }: { lead: LeadProfileData; panel:
           return
         }
         if (success) toast.success(success)
-        router.refresh()
+        refresh()
       }),
     )
 
@@ -82,142 +95,110 @@ export function LeadProjectSend({ lead, panel }: { lead: LeadProfileData; panel:
 
   const message = link ? `Hi ${lead.name.split(' ')[0]}, here's the page I mentioned for ${who}: ${link.url}` : ''
 
-  const status = (() => {
-    if (!link) return null
-    const parts = [link.sentAt ? `Sent ${day(link.sentAt)}` : 'Not sent yet']
-    if (link.openCount) parts.push(`opened ${link.openCount}×${link.lastOpenedAt ? ` (last ${day(link.lastOpenedAt)})` : ''}`)
-    if (link.chatCount) parts.push(plural(link.chatCount, 'message', 'messages'))
-    if (link.callCount) parts.push(plural(link.callCount, 'call', 'calls'))
-    if (link.order) parts.push(ORDER_LABEL[link.order])
-    return parts.join(' · ')
-  })()
+
+  if (panel.projects.length === 0) {
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <p className="text-[0.875rem]/[1.25rem] text-(color:--chatcn-fg-muted)">
+          You have no Sales project with a share link yet. Make one, then send it from here.
+        </p>
+        <Link href="/projects" className={cardButton()}>
+          Open Sales
+        </Link>
+      </div>
+    )
+  }
 
   return (
-    <section className="mx-auto w-full max-w-5xl border border-border" aria-labelledby="lead-project-title">
-      <header className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
-        <Send className={cn('h-4 w-4', link?.sentAt ? 'text-indigo-400' : 'text-muted-foreground')} aria-hidden />
-        <h2 id="lead-project-title" className="text-sm font-semibold">
-          Send a project
-        </h2>
-        {status ? (
-          <span
-            className={cn(
-              'font-mono text-[10px] tracking-[0.14em] uppercase',
-              link?.order === 'paid' || link?.order === 'deposit' ? 'text-emerald-400' : 'text-muted-foreground',
-            )}
+    <div className="flex flex-col gap-3">
+      <p className="text-[0.875rem]/[1.25rem] text-(color:--chatcn-fg-muted)">
+        They open your project already known as {who}: no form, and its chat and voice know their business.
+      </p>
+
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="lead-project-select" className={cardLabel}>
+          Project
+        </label>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <select
+            id="lead-project-select"
+            value={selectedId}
+            disabled={pending}
+            onChange={(event) => setSelectedId(event.target.value)}
+            className={cn(cardField, 'h-9 min-w-0 flex-1 py-0')}
           >
-            {status}
-          </span>
+            {panel.projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.title}
+                {project.fits ? ' · set for leads like this' : ''}
+              </option>
+            ))}
+          </select>
+          {!showingLink ? (
+            <button type="button" className={cardButton('primary')} disabled={pending || !selectedId} onClick={makeLink}>
+              {link ? 'Switch to this project' : 'Make the link'}
+            </button>
+          ) : null}
+        </div>
+        {!anyFits ? (
+          <p className={cardHint}>No project is set for this kind of lead yet, so your newest one is picked. Set it in Sales → open a project → Suggest for leads.</p>
         ) : null}
-      </header>
+      </div>
 
-      {panel.projects.length === 0 ? (
-        <div className="flex flex-wrap items-center gap-3 px-4 py-4 text-sm">
-          <p className="text-muted-foreground">You have no Sales project with a share link yet. Make one, then send it from here.</p>
-          <Button asChild size="sm" variant="outline">
-            <Link href="/projects">Open Sales</Link>
-          </Button>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3 px-4 py-4">
-          <p className="text-sm text-muted-foreground">
-            They open your project already known as {who}: no form, and its chat and voice know their business.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="lead-project-select" className="text-xs font-medium">
-              Project
-            </label>
-            <select
-              id="lead-project-select"
-              value={selectedId}
-              disabled={pending}
-              onChange={(event) => setSelectedId(event.target.value)}
-              className="h-8 min-w-0 flex-1 border border-border bg-background px-2 text-sm sm:max-w-md"
-            >
-              {panel.projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.title}
-                  {project.fits ? ' · set for leads like this' : ''}
-                </option>
-              ))}
-            </select>
-            {!showingLink ? (
-              <Button size="sm" className="h-8" disabled={pending || !selectedId} onClick={makeLink}>
-                {link ? 'Switch to this project' : 'Make the link'}
-              </Button>
-            ) : null}
-          </div>
-
-          {!anyFits ? (
-            <p className="text-xs text-muted-foreground">
-              No project is set for this kind of lead yet, so your newest one is picked. Set it in Sales → open a project → Suggest for leads.
-            </p>
-          ) : null}
-
-          {link && showingLink ? (
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  readOnly
-                  value={link.url}
-                  aria-label="Their personal link"
-                  onFocus={(event) => event.currentTarget.select()}
-                  className="h-8 min-w-0 flex-1 border border-border bg-muted/20 px-2 font-mono text-xs"
-                />
-                <Button size="sm" variant="outline" className="h-8" onClick={() => void copy()}>
-                  {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
-                  {copied ? 'Copied' : 'Copy'}
-                </Button>
-                <Button asChild size="sm" variant="ghost" className="h-8">
-                  <a href={link.url} target="_blank" rel="noopener noreferrer">
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                    Preview
-                  </a>
-                </Button>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {phoneDigits.length >= 8 ? (
-                  <Button asChild size="sm" variant="outline" className="h-8">
-                    <a
-                      href={`https://wa.me/${phoneDigits}?text=${encodeURIComponent(message)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => (link.sentAt ? undefined : markSent(true))}
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" aria-hidden />
-                      Send on WhatsApp
-                    </a>
-                  </Button>
-                ) : null}
-                {realEmail ? (
-                  <Button asChild size="sm" variant="outline" className="h-8">
-                    <a
-                      href={`mailto:${realEmail}?subject=${encodeURIComponent(`For ${who}`)}&body=${encodeURIComponent(message)}`}
-                      onClick={() => (link.sentAt ? undefined : markSent(true))}
-                    >
-                      <Mail className="h-3.5 w-3.5" aria-hidden />
-                      Send by email
-                    </a>
-                  </Button>
-                ) : null}
-                {link.sentAt ? (
-                  <Button size="sm" variant="ghost" className="h-8" disabled={pending} onClick={() => markSent(false)}>
-                    Not sent
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="ghost" className="h-8" disabled={pending} onClick={() => markSent(true)}>
-                    I sent it
-                  </Button>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Your own Preview isn&apos;t counted. Their chats and calls also show in Messages.
-              </p>
+      {link && showingLink ? (
+        <>
+          <div className="flex flex-col gap-1.5">
+            <span className={cardLabel}>Their personal link</span>
+            <div className="flex items-center gap-1.5">
+              <input
+                readOnly
+                value={link.url}
+                aria-label="Their personal link"
+                onFocus={(event) => event.currentTarget.select()}
+                className={cn(cardField, 'h-9 min-w-0 flex-1 py-0 font-mono text-[0.75rem]')}
+              />
+              <button type="button" className={cardButton()} onClick={() => void copy()}>
+                {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+              <a href={link.url} target="_blank" rel="noopener noreferrer" className={cardButton('ghost')}>
+                <ExternalLink aria-hidden />
+                Preview
+              </a>
             </div>
-          ) : null}
-        </div>
-      )}
-    </section>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {phoneDigits.length >= 8 ? (
+              <a
+                href={`https://wa.me/${phoneDigits}?text=${encodeURIComponent(message)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => (link.sentAt ? undefined : markSent(true))}
+                className={cardButton(link.sentAt ? 'outline' : 'primary')}
+              >
+                <MessageCircle aria-hidden />
+                Send on WhatsApp
+              </a>
+            ) : null}
+            {realEmail ? (
+              <a
+                href={`mailto:${realEmail}?subject=${encodeURIComponent(`For ${who}`)}&body=${encodeURIComponent(message)}`}
+                onClick={() => (link.sentAt ? undefined : markSent(true))}
+                className={cardButton()}
+              >
+                <Mail aria-hidden />
+                Send by email
+              </a>
+            ) : null}
+            <button type="button" className={cardButton('ghost')} disabled={pending} onClick={() => markSent(!link.sentAt)}>
+              {link.sentAt ? 'Not sent' : 'I sent it'}
+            </button>
+          </div>
+          <p className={cardHint}>
+            {link.lastOpenedAt ? `Last opened ${day(link.lastOpenedAt)}. ` : ''}Your own Preview isn&apos;t counted. Their chats and calls also show in Messages.
+          </p>
+        </>
+      ) : null}
+    </div>
   )
 }

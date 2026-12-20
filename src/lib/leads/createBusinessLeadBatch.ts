@@ -6,10 +6,20 @@
 import type { LeadSearchBatchSource } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
 import { ingestBusinessLeadForUser } from '@/lib/leads/ingestBusinessLead'
-import { searchSerperMaps } from '@/lib/leads/serperMaps'
+import { mapCenterOf, searchSerperMaps, type SerperMapPlace } from '@/lib/leads/serperMaps'
 import { scrapeLeadWebsitesManaged } from '@/lib/leads/scrapeAgentSupervisor'
 
 export const BUSINESS_BATCH_SIZE = 10
+/** Google Maps pages read per run (20 businesses each) before giving up on new ones. */
+const MAX_MAPS_PAGES = 5
+
+/** Maps had nothing new for this search: every business it returned is already a lead. */
+export class NoNewPlacesError extends Error {
+  constructor() {
+    super(`No new Maps businesses found in the first ${MAX_MAPS_PAGES * 20} results (all already saved or outreached). Try a different location or type.`)
+    this.name = 'NoNewPlacesError'
+  }
+}
 
 export type CreateBusinessLeadBatchResult = {
   batchId: string
@@ -21,23 +31,6 @@ export type CreateBusinessLeadBatchResult = {
   niche: string
 }
 
-function dayStart(d = new Date()): Date {
-  const start = new Date(d)
-  start.setHours(0, 0, 0, 0)
-  return start
-}
-
-export async function hasCronBatchToday(userId: string): Promise<boolean> {
-  const existing = await prismaClient.leadSearchBatch.findFirst({
-    where: {
-      userId,
-      source: 'CRON',
-      createdAt: { gte: dayStart() },
-    },
-    select: { id: true },
-  })
-  return Boolean(existing)
-}
 
 /** Batches for the List's batch menu. Old batches and their leads are kept; the menu shows the last 30. */
 export async function listRecentLeadSearchBatches(userId: string) {
@@ -77,8 +70,10 @@ export async function createBusinessLeadBatch(options: {
   defaultAgentId?: string | null
   /** Default true. Manual Business refresh should set false. */
   scrape?: boolean
-  /** How many new businesses to keep (Lead → Automation → Find), up to the 20 Maps returns. */
+  /** How many new businesses to keep (Lead → Automation → Find), up to 20. */
   batchSize?: number
+  /** Add to this batch instead of making a new one (the Default search fills one over days). */
+  batchId?: string
 }): Promise<CreateBusinessLeadBatchResult> {
   const location = options.location.trim()
   const niche = options.niche.trim()
@@ -87,68 +82,55 @@ export async function createBusinessLeadBatch(options: {
   }
   const shouldScrape = options.scrape !== false
 
-  // Fetch a wider pool so we can skip already-known / in-progress / done places
-  const places = await searchSerperMaps({
-    apiKey: options.apiKey,
-    niche,
-    location,
-    limit: 20,
-  })
+  const wanted = Math.min(20, Math.max(1, options.batchSize ?? BUSINESS_BATCH_SIZE))
+  const selected: SerperMapPlace[] = []
+  const seen = new Set<string>()
 
-  const placeIds = places.map((p) => p.placeId).filter(Boolean)
-  const existing = placeIds.length
-    ? await prismaClient.callIntelLead.findMany({
-        where: {
-          userId: options.userId,
-          source: 'BUSINESS',
-          placeId: { in: placeIds },
-        },
-        select: {
-          id: true,
-          placeId: true,
-          outboundStatus: true,
-          searchBatchId: true,
-          website: true,
-          name: true,
-          company: true,
-        },
-      })
-    : []
+  // The same search returns the same first 20 every day, so once those are saved the next pages
+  // are read, until enough new businesses are found or Google runs out.
+  let ll: string | null = null
+  for (let page = 1; page <= MAX_MAPS_PAGES && selected.length < wanted; page++) {
+    // Serper pages past the first only with a map center, taken from the first page.
+    if (page > 1 && !ll) break
+    const found = await searchSerperMaps({ apiKey: options.apiKey, niche, location, limit: 20, page, ll: ll ?? undefined })
+    if (page === 1) ll = mapCenterOf(found)
+    const places = found.filter((place) => place.placeId && !seen.has(place.placeId))
+    if (places.length === 0) break
+    for (const place of places) seen.add(place.placeId)
 
-  const byPlace = new Map(existing.map((e) => [e.placeId || '', e]))
+    const existing = await prismaClient.callIntelLead.findMany({
+      where: { userId: options.userId, source: 'BUSINESS', placeId: { in: places.map((p) => p.placeId) } },
+      select: { placeId: true, outboundStatus: true, searchBatchId: true },
+    })
+    const byPlace = new Map(existing.map((e) => [e.placeId || '', e]))
 
-  const selected: typeof places = []
-  for (const place of places) {
-    if (selected.length >= Math.min(20, Math.max(1, options.batchSize ?? BUSINESS_BATCH_SIZE))) break
-    const prior = byPlace.get(place.placeId)
-    if (!prior) {
+    for (const place of places) {
+      if (selected.length >= wanted) break
+      const prior = byPlace.get(place.placeId)
+      if (!prior) {
+        selected.push(place)
+        continue
+      }
+      // Never re-serve leads already being worked or done, or already in a batch
+      if (prior.outboundStatus === 'ON_PROCESS' || prior.outboundStatus === 'DONE') continue
+      if (prior.searchBatchId) continue
       selected.push(place)
-      continue
     }
-    // Never re-serve leads already being worked or done
-    if (prior.outboundStatus === 'ON_PROCESS' || prior.outboundStatus === 'DONE') {
-      continue
-    }
-    // Skip if already attached to a recent batch
-    if (prior.searchBatchId) continue
-    selected.push(place)
   }
 
-  if (selected.length === 0) {
-    throw new Error(
-      'No new Maps businesses found (all results already saved or outreached). Try a different location/type.',
-    )
-  }
+  if (selected.length === 0) throw new NoNewPlacesError()
 
-  const batch = await prismaClient.leadSearchBatch.create({
-    data: {
-      userId: options.userId,
-      location,
-      niche,
-      source: options.source,
-    },
-    select: { id: true },
-  })
+  const batch = options.batchId
+    ? { id: options.batchId }
+    : await prismaClient.leadSearchBatch.create({
+        data: {
+          userId: options.userId,
+          location,
+          niche,
+          source: options.source,
+        },
+        select: { id: true },
+      })
 
   let created = 0
   const leadTargets: Array<{

@@ -213,7 +213,8 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
       title: `${lead.name} clicked your follow-up`,
       detail: 'They came to look. They are first in Ready to approach on your calendar: call them while it’s fresh.',
       at: (lead.hotAt ?? new Date(now)).toISOString(),
-      href: `/lead/${lead.id}`,
+      opensMessages: true,
+      threadId: `lead:${lead.id}`,
     })
   }
   if (draftCount > 0) {
@@ -259,9 +260,10 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
       section: 'needs',
       icon: 'memory',
       title: `${plural(memoriesWaiting.length, 'thing')} your AI learned`,
-      detail: `Latest: “${latest.title}”. Keep what is right and every assistant knows it.`,
+      detail: `Latest: “${latest.title}”. Answer in Messages: keep, drop or correct it, and every assistant knows it.`,
       at: latest.createdAt.toISOString(),
-      href: '/ai-agents/brain?open=memory',
+      opensMessages: true,
+      threadId: 'memory-review',
     })
   }
   for (const run of scheduleRuns.filter((row) => row.lastError)) {

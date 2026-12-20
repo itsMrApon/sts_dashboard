@@ -1,51 +1,14 @@
 'use client'
 
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react'
-import { Loader2, MapPin, Search, Sparkles } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Loader2 } from 'lucide-react'
 import { suggestLeadFind } from '@/actions/callIntel'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
-import {
-  MAPS_LOCATION_SUGGESTIONS,
-  MAPS_NICHE_SUGGESTIONS,
-  buildMapsFindPreview,
-} from '@/lib/leads/leadFindSuggestions'
 
-export type FindRecentSearch = {
-  location: string
-  niche: string
-}
-
-type Props = {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  location: string
-  niche: string
-  onLocationChange: (value: string) => void
-  onNicheChange: (value: string) => void
-  recentSearches?: FindRecentSearch[]
-  serperConfigured?: boolean
-  pending?: boolean
-  onSubmit: () => void
-}
-
-function SuggestField(props: {
+/** A field with Google-style suggestions as you type, plus a few one-tap chips. */
+export function SuggestField(props: {
   id: string
   label: string
   hint: string
@@ -55,6 +18,7 @@ function SuggestField(props: {
   icon: ReactNode
   onChange: (value: string) => void
   seedChips: string[]
+  labelClassName?: string
 }) {
   const listId = useId()
   const [open, setOpen] = useState(false)
@@ -112,7 +76,9 @@ function SuggestField(props: {
   return (
     <div className="grid gap-2">
       <div className="flex items-end justify-between gap-2">
-        <Label htmlFor={props.id}>{props.label}</Label>
+        <Label htmlFor={props.id} className={props.labelClassName}>
+          {props.label}
+        </Label>
         <span className="text-[11px] text-muted-foreground">{props.hint}</span>
       </div>
       <div className="relative">
@@ -167,7 +133,7 @@ function SuggestField(props: {
               <li className="px-2 py-2 text-muted-foreground">Searching…</li>
             ) : null}
             {suggestions.map((item) => (
-              <li key={item} role="option">
+              <li key={item} role="option" aria-selected={props.value.trim().toLowerCase() === item.toLowerCase()}>
                 <button
                   type="button"
                   className="flex w-full items-center rounded-sm px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
@@ -205,130 +171,5 @@ function SuggestField(props: {
         ))}
       </div>
     </div>
-  )
-}
-
-export function FindLeadsDialog(props: Props) {
-  const preview = buildMapsFindPreview(props.niche, props.location)
-  const canSubmit =
-    props.location.trim().length > 0 && props.niche.trim().length > 0
-
-  const recent = (props.recentSearches || [])
-    .filter((r) => r.location.trim() && r.niche.trim())
-    .reduce<FindRecentSearch[]>((acc, row) => {
-      const key = `${row.niche}||${row.location}`.toLowerCase()
-      if (acc.some((a) => `${a.niche}||${a.location}`.toLowerCase() === key)) {
-        return acc
-      }
-      acc.push(row)
-      return acc
-    }, [])
-    .slice(0, 4)
-
-  return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Search className="size-4" />
-            Find leads on Maps
-          </DialogTitle>
-          <DialogDescription>
-            Same pattern as Google Maps: pick a place, pick a business type, we
-            search <span className="font-medium">type in location</span> and pull
-            10 fresh leads. Website scrape runs when you open a lead.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="grid gap-5 py-1">
-          <SuggestField
-            id="find-location"
-            label="Where"
-            hint="Area, city, or neighborhood"
-            placeholder="Start typing — e.g. Gulshan, Dhaka"
-            value={props.location}
-            mode="location"
-            icon={<MapPin className="size-4" />}
-            onChange={props.onLocationChange}
-            seedChips={MAPS_LOCATION_SUGGESTIONS}
-          />
-
-          <SuggestField
-            id="find-niche"
-            label="What"
-            hint="Business type / niche"
-            placeholder="Start typing — e.g. dental clinics"
-            value={props.niche}
-            mode="niche"
-            icon={<Sparkles className="size-4" />}
-            onChange={props.onNicheChange}
-            seedChips={MAPS_NICHE_SUGGESTIONS}
-          />
-
-          {recent.length > 0 ? (
-            <div className="grid gap-2">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                Recent searches
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {recent.map((row) => {
-                  const label = `${row.niche} · ${row.location}`
-                  return (
-                    <button
-                      key={label}
-                      type="button"
-                      className="rounded-md border border-border px-2 py-1 text-left text-[11px] text-muted-foreground hover:border-foreground/30 hover:text-foreground"
-                      onClick={() => {
-                        props.onLocationChange(row.location)
-                        props.onNicheChange(row.niche)
-                      }}
-                    >
-                      {label}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          ) : null}
-
-          <div className="rounded-md border bg-muted/40 px-3 py-2.5">
-            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-              Maps query preview
-            </p>
-            <p className="mt-1 font-mono text-sm leading-snug">{preview}</p>
-          </div>
-
-          {!props.serperConfigured ? (
-            <p className="text-xs text-amber-700 dark:text-amber-400">
-              Serper API key missing. Add it under Settings → Lead APIs to enable
-              live suggestions and Maps pulls.
-            </p>
-          ) : null}
-        </div>
-
-        <DialogFooter>
-          <Button
-            variant="outline"
-            disabled={props.pending}
-            onClick={() => props.onOpenChange(false)}
-          >
-            Cancel
-          </Button>
-          <Button
-            disabled={props.pending || !canSubmit}
-            onClick={() => props.onSubmit()}
-          >
-            {props.pending ? (
-              <>
-                <Loader2 className="mr-2 size-4 animate-spin" />
-                Pulling…
-              </>
-            ) : (
-              'Save & pull 10'
-            )}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }

@@ -1108,6 +1108,8 @@ model LeadSearchBatch {
   niche     String                @db.VarChar(255)
   source    LeadSearchBatchSource @default(MANUAL)
   createdAt DateTime              @default(now())
+  /// When the Default search last added leads to this batch (it fills one batch over several days).
+  lastFilledAt DateTime?
 
   user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   leads CallIntelLead[]
@@ -1292,6 +1294,9 @@ model CallIntelSettings {
   automationRules       Json?
   /// Lead page call guide: the loss calculators, their questions and the three shares (null = defaults).
   callGuide             Json?
+  /// The morning summary (new leads, today's calls, questions, reviews): email, telegram or off.
+  /// Null = Telegram when it is linked, as before.
+  morningSummary        String?   @db.VarChar(10)
   setupCompletedAt      DateTime?
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt

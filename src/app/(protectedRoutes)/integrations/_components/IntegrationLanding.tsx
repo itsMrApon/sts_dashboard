@@ -96,7 +96,7 @@ type Props = {
   label: string
   backLabel: string
   backHref?: string
-  /** The header's right side: "Assistant", "Lead → Apps", … */
+  /** The header's right side: "Assistant", "Lead → Import", … */
   headerAction?: ReactNode
   badge: string
   heroTitle?: string

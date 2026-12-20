@@ -8,6 +8,7 @@ import { FrostedFolderLookbook, type FolderSheet } from '@/components/ui/frosted
 import { TaskCheckbox } from '@/components/ui/task-checkbox'
 import { openTodaysFileAction, setTaskDoneAction } from '@/actions/todaysFile'
 import type { CardIcon, FileCard, TodaysFileView } from '@/lib/home/todaysFile'
+import { openLeadLink } from '@/components/messages/openMessages'
 
 /**
  * Today's File: a frosted folder on the /home cubes. Opening it slides out four cards, each a short
@@ -121,6 +122,7 @@ function TaskCard({ card, busy, onDone }: { card: FileCard; busy: boolean; onDon
               <span className={`flex shrink-0 items-center ${density.leading === 'leading-4' ? 'h-4' : 'h-5'}`}>
                 <Link
                   href={task.href}
+                  onClick={(event) => openLeadLink(event, task.href ?? '')}
                   aria-label={`Open: ${task.title}`}
                   title="Open"
                   className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-violet-400"

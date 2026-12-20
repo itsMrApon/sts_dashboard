@@ -16,7 +16,7 @@ lead shows what brought it.
   the one hosted page `/business/[room]`.
 - Creators bring their own keys and numbers (AI, speech, Twilio, WhatsApp, Instagram, Serper,
   Fathom, DataForSEO), so those costs are theirs.
-- No cron routes. Scheduled and long work runs in trigger.dev (self-hosted).
+- No cron routes. Scheduled and long work runs on Inngest (the sts-jobs-worker container).
 - Bangla text is kept as typed, end to end.
 
 ## Pages
@@ -88,13 +88,13 @@ Not checked yet: the tour itself, because no business has a published tour in th
 ## Channels
 
 - Instagram comments to leads: built into sts-ai from OpenReply's ideas and MIT code. Plan:
-  `docs/design/instagram-comment-leads.md`. Its every-minute cron becomes trigger.dev jobs.
+  `docs/design/instagram-comment-leads.md`. Its every-minute cron becomes Inngest jobs.
 - WhatsApp: `@kapso/whatsapp-cloud-api` (MIT, pin the version). Creator connects with a Kapso key
   or a Meta token. Use only standard Meta calls so leaving Kapso is a config change. Outside the
   24-hour window only approved templates; marketing needs opt-in.
 - Telegram and phone: as today.
 
-## trigger.dev jobs
+## Background jobs (Inngest; trigger.dev was dropped on 2026-12-20)
 
 Replace `src/app/api/cron/lead-intel/route.ts` and its `vercel.json` entry:
 - On lead created: default agent, research. On Fathom webhook: score the meeting.
@@ -111,7 +111,7 @@ token refresh, cleanup of rate-limit rows and expired sessions.
 - Sends to sts-ai (webhook): n8n, OpenSign.
 - Import and export (file): Sellbird, yogurt, Twenty.
 - Built in: Instagram, WhatsApp, MCP SDK, pdfcn, maily.to, pgvector, BERTopic, Presidio,
-  trigger.dev.
+  Inngest.
 - Measure: PostHog cloud free tier.
 - Later: listmonk, Postiz.
 - Dropped: browser-use, cal.diy, Chatwoot, OpenWA, iris, Formbricks, Mautic, ringee,
@@ -121,7 +121,7 @@ token refresh, cleanup of rate-limit rows and expired sessions.
 ## Costs (yours, without the server; checked November 2026)
 
 Neon free plan, Clerk free to 50,000 retained users, LiveKit Cloud 1,000 free agent minutes,
-Stream $100 free usage a month, PostHog cloud 1 million free events, trigger.dev self-hosted free,
+Stream $100 free usage a month, PostHog cloud 1 million free events, Inngest free (50,000 runs a month),
 Stripe per payment only. Move only when something grows, in this order: LiveKit Cloud to
 self-hosted LiveKit, Stream to LiveKit webinars, Neon to Postgres on your server.
 
@@ -129,7 +129,7 @@ self-hosted LiveKit, Stream to LiveKit webinars, Neon to Postgres on your server
 
 1. Measure: conversations per channel, leads per week for five pilot creators.
 2. Integrations: regroup, webhook address, file imports, MCP SDK, OpenSEO preset, Drive
-   permission, trigger.dev in place of the cron route.
+   permission, Inngest in place of the cron route.
 3. Website connection: SDK scroll tour, Voice captions and mute, chat attach, form saving.
 4. One business page: **done**. Next: Reviews and Answers blocks on it.
 5. Questions: insights worker, Questions tab, General questions, reusable answers.

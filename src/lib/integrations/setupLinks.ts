@@ -57,12 +57,6 @@ export const SETUP_LINKS: Record<string, { links: IntegrationSetupLink[]; note?:
       { label: 'Copy your API key', href: 'https://serper.dev/api-keys' },
     ],
   },
-  trigger: {
-    links: [
-      { label: 'Open trigger.dev Cloud', href: 'https://cloud.trigger.dev', detail: 'free tier' },
-      { label: 'Add the job environment variables', href: 'https://trigger.dev/docs/deploy-environment-variables' },
-    ],
-  },
   inngest: {
     links: [
       { label: 'Sign up for Inngest', href: 'https://app.inngest.com/sign-up', detail: 'free: 50,000 runs a month, no card' },

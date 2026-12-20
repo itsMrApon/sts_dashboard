@@ -15,7 +15,7 @@ export async function LeadSectionPage({
   fullBleed = false,
 }: {
   children: (user: SignedInUser) => ReactNode
-  /** Edge to edge of the screen, with no side padding (Lead → Apps). */
+  /** Edge to edge of the screen, with no side padding (Lead → Import). */
   fullBleed?: boolean
 }) {
   const auth = await onAuthenticateUser()

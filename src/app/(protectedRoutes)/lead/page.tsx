@@ -4,7 +4,7 @@ import { LeadIntel } from './_components/intel/LeadIntel'
 
 /**
  * /lead: a tray of folders, List, Automation, Calendar and Apps, with the Connect agent button
- * centred over it. Importing leads is Lead → Apps. (/lead/intel redirects here.)
+ * centred over it. Importing leads is Lead → Import. (/lead/intel redirects here.)
  */
 export default function LeadPage() {
   return (

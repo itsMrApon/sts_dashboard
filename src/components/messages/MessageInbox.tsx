@@ -5,7 +5,7 @@ import { formatDistanceToNowStrict } from 'date-fns'
 import { Archive, ArchiveRestore, Bot, BotOff, BrainCircuit, ChevronDown, CornerDownLeft, Loader2 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
@@ -55,6 +55,8 @@ import { AI_COMMAND, AI_SUGGESTIONS, isAiAsk } from '@/lib/operator/aiCommand'
 import { normalizePartnerKind } from '@/lib/tenants/tenantServices'
 import { toolPartsAsText } from '@/lib/messages/toolParts'
 import { AiSurfaces, ToolCards } from './AiChatParts'
+import { LeadWorkspace } from './LeadWorkspace'
+import { callNextLead } from './openMessages'
 import type { A2uiChatAction } from './a2ui/A2uiView'
 
 const SOURCE_LABEL: Record<InboxSource, string> = {
@@ -83,10 +85,13 @@ const WRITE_KINDS = [
   { kind: 'deadline', label: 'Deadline', hint: 'an offer ending, a slot, a date' },
 ] as const
 
+/** One-tap questions in a lead's empty AI chat. */
+const LEAD_ASKS = ['About them', 'Good signs', 'Watch out', 'Fit with my business', 'Their history', 'Their calls', 'How should I open the call?']
+
 const LIST_REFRESH_MS = 15_000
 const THREAD_REFRESH_MS = 5_000
 
-type Filter = 'all' | 'waiting' | 'drafts' | 'archived' | InboxSource
+type Filter = 'all' | 'waiting' | 'drafts' | 'archived' | 'leads' | InboxSource
 
 const ago = (iso: string | null) => (iso ? formatDistanceToNowStrict(new Date(iso), { addSuffix: false }) : '')
 
@@ -108,6 +113,7 @@ export function MessageInbox({
   urlParam = 't',
   className,
   partnerAssistant = null,
+  callLeadId = null,
 }: {
   threads: InboxThread[]
   /** Whether email can be sent; a lead's thread works it out itself, so this is informational. */
@@ -124,6 +130,8 @@ export function MessageInbox({
   /** Query parameter that holds the open conversation, so a link can open it. */
   urlParam?: string
   className?: string
+  /** Opened by "Call next lead" on this lead: their call guide is open and Next lead shows. */
+  callLeadId?: string | null
 }) {
   const router = useRouter()
   const refresh = onRefresh ?? (() => router.refresh())
@@ -199,6 +207,9 @@ export function MessageInbox({
   const waiting = active.filter((t) => t.needsReply).length
   const drafts = active.filter((t) => t.hasDraft).length
   const archivedCount = listed.length - active.length
+  // A lead's conversation: their chats on every channel plus your notes and its cards.
+  const isLeadRow = (t: InboxThread) => Boolean(t.lead) && t.id.startsWith('lead:')
+  const leadCount = active.filter(isLeadRow).length
   const shown = (filter === 'archived' ? listed.filter((t) => t.archived) : active).filter((t) =>
     filter === 'all' || filter === 'archived'
       ? true
@@ -206,7 +217,9 @@ export function MessageInbox({
         ? t.needsReply
         : filter === 'drafts'
           ? t.hasDraft
-          : t.channels.includes(filter),
+          : filter === 'leads'
+            ? isLeadRow(t)
+            : t.channels.includes(filter),
   )
   const sidebarThreads: ChatThread[] = shown.map((t) => ({
     id: t.id,
@@ -299,7 +312,15 @@ export function MessageInbox({
   }
 
   const activeId = thread?.id && shown.some((t) => t.id === thread.id) ? thread.id : openId
-  const filters: Filter[] = ['all', 'waiting', 'drafts', ...sources, ...(initialFilter && !sources.includes(initialFilter) ? [initialFilter] : []), ...(archivedCount || filter === 'archived' ? (['archived'] as Filter[]) : [])]
+  const filters: Filter[] = [
+    'all',
+    'waiting',
+    'drafts',
+    ...sources,
+    ...(initialFilter && !sources.includes(initialFilter) ? [initialFilter] : []),
+    ...(leadCount || filter === 'leads' ? (['leads'] as Filter[]) : []),
+    ...(archivedCount || filter === 'archived' ? (['archived'] as Filter[]) : []),
+  ]
 
   return (
     // data-sakuga="off": the chatcn sidebar puts icons first in its buttons, which the app's
@@ -351,7 +372,9 @@ export function MessageInbox({
                         ? `Drafts${drafts ? ` ${drafts}` : ''}`
                         : f === 'archived'
                           ? `Archived${archivedCount ? ` ${archivedCount}` : ''}`
-                          : SOURCE_LABEL[f]}
+                          : f === 'leads'
+                            ? 'Leads'
+                            : SOURCE_LABEL[f]}
                 </button>
               ))}
             </div>
@@ -372,11 +395,56 @@ export function MessageInbox({
           <div className="text-muted-foreground flex flex-1 items-center justify-center gap-2 text-sm">
             <Loader2 className="size-4 animate-spin" /> Loading…
           </div>
+        ) : thread.lead && thread.id.startsWith('lead:') ? (
+          <LeadWorkspace
+            key={thread.id}
+            thread={thread}
+            pinned={byId.get(thread.id)?.pinned ?? thread.pinned}
+            archived={byId.get(thread.id)?.archived ?? thread.archived}
+            callMode={callLeadId === thread.lead.id}
+            backButton={
+              <ShowListButton
+                onClick={() => {
+                  setOpenId(null)
+                  setMobileList(true)
+                }}
+              />
+            }
+            onPin={(pinned) => saveState(thread.id, { pinned }, pinned ? 'Pinned' : 'Unpinned')}
+            onArchive={(next) => archive(thread.id, next)}
+            onDelete={() => remove(thread.id)}
+            onChange={(next) => {
+              setThread(next)
+              refresh()
+            }}
+            onNextLead={callNextLead}
+            onRefreshList={refresh}
+            renderChat={(chat, change, intro) => (
+              <ThreadView
+                key={chat.id}
+                embedded
+                intro={intro}
+                thread={chat}
+                partner={partnerAssistant}
+                onBack={() => {
+                  setOpenId(null)
+                  setMobileList(true)
+                }}
+                pinned={chat.pinned}
+                archived={chat.archived}
+                onPin={() => {}}
+                onArchive={() => {}}
+                onDelete={() => {}}
+                onChange={change}
+              />
+            )}
+          />
         ) : (
           <ThreadView
             key={thread.id}
             thread={thread}
             partner={partnerAssistant}
+            onOpenLead={(leadId) => openThread(`lead:${leadId}`)}
             firstAsk={firstAsk?.threadId === thread.id ? firstAsk.text : undefined}
             onFirstAskSent={() => setFirstAsk(null)}
             onBack={() => {
@@ -659,9 +727,18 @@ function ThreadView({
   onArchive,
   onDelete,
   onChange,
+  onOpenLead,
+  embedded = false,
+  intro,
 }: {
   thread: ThreadDetail
   partner: PartnerAssistantInfo | null
+  /** Opens the lead's own thread (their panel and AI chat) from a conversation linked to them. */
+  onOpenLead?: (leadId: string) => void
+  /** Inside a lead's thread (the lead has the header): no header of its own. */
+  embedded?: boolean
+  /** Shown first in the conversation, above its messages: a lead's number and cards. */
+  intro?: ReactNode
   /** A chat just started from the new-chat box: send this as its first message. */
   firstAsk?: string
   onFirstAskSent?: () => void
@@ -692,13 +769,17 @@ function ThreadView({
   const showChannel = isPerson && thread.channels.length > 1
   // A partner chat: the creator asks, the partner assistant answers from the connected apps.
   const isPartner = thread.source === 'assistant'
+  // A lead's own AI chat: every message goes to that lead's assistant (no apps, no /commands).
+  const isLeadNotes = Boolean(thread.leadNotes && thread.lead)
+  // "What your AI learned": answers go to the Brain, one memory at a time.
+  const isMemoryReview = Boolean(thread.memoryReview)
   const partnerKinds = connectedKindsOf(partner)
   // The app list: opened from the AI button, or by typing / at the start (like Claude Code's / menu).
   const [pickerOpen, setPickerOpen] = useState(false)
   const appCommands = APP_COMMANDS
-  const slashOnly = isPartner && /^\/\S*$/.test(text)
+  const slashOnly = isPartner && !isLeadNotes && !isMemoryReview && /^\/\S*$/.test(text)
   const slashMatches = slashOnly ? appCommands.filter((c) => c.prefix.startsWith(text.toLowerCase())) : []
-  const appMenu = isPartner && (pickerOpen || slashOnly)
+  const appMenu = isPartner && !isLeadNotes && !isMemoryReview && (pickerOpen || slashOnly)
   useEffect(() => {
     if (!pickerOpen) return
     const close = (event: PointerEvent) => {
@@ -751,12 +832,28 @@ function ThreadView({
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
   }, [thread.messages.length, asking])
+  // In a lead's panel the chat grows and shrinks as sections open and close: keep the newest in view.
+  const scrollBox = useRef<HTMLDivElement>(null)
+  const hasMessages = useRef(false)
+  hasMessages.current = thread.messages.length > 0
+  useEffect(() => {
+    const box = scrollBox.current
+    if (!embedded || !box || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      // The empty chat's suggestions read from the top.
+      if (hasMessages.current) box.scrollTop = box.scrollHeight
+    })
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [embedded])
 
   /**
    * Asks /ai or a partner app. The server runs the turn (reads, approvals, UI), saves it in this chat
    * with its tool cards, and sends the chat back. Only a failure before that is saved from here.
    */
   async function askPartner(ask: string) {
+    if (isLeadNotes && thread.lead) return askLead(thread.lead.id, ask)
+    if (isMemoryReview) return askMemory(ask)
     if (!partner) {
       toast.error('Create your business room in Services first.')
       return
@@ -796,6 +893,39 @@ function ThreadView({
     const saved = await saveAssistantTurnAction({ id: thread.id, ask, reply: failure })
     if (!saved.ok) toast.error(saved.error)
     else onChange(saved.data)
+  }
+
+  /** The lead's assistant: one turn, saved in their chat by the server. */
+  async function askLead(leadId: string, ask: string) {
+    const history = thread.messages
+      .filter((m) => m.who === 'you' || m.who === 'ai')
+      .map((m) => ({ role: m.who === 'you' ? ('user' as const) : ('assistant' as const), content: `${m.text}${toolPartsAsText(m.tools)}` }))
+    try {
+      const res = await fetch(`/api/leads/${leadId}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: ask, history, ask }),
+      })
+      const data = (await res.json().catch(() => ({}))) as { thread?: ThreadDetail | null; error?: string }
+      if (data.thread) return onChange(data.thread)
+      toast.error(data.error || 'Your AI could not answer. Try again.')
+    } catch {
+      toast.error('Could not reach your AI. Check your connection and try again.')
+    }
+    setText((current) => current || ask)
+  }
+
+  /** "What your AI learned": the answer about the memory being asked; the next one comes back with it. */
+  async function askMemory(ask: string) {
+    try {
+      const res = await fetch('/api/brain/memory-review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: ask }) })
+      const data = (await res.json().catch(() => ({}))) as { thread?: ThreadDetail | null; error?: string }
+      if (data.thread) return onChange(data.thread)
+      toast.error(data.error || 'Could not save that. Try again.')
+    } catch {
+      toast.error('Could not reach STS. Check your connection and try again.')
+    }
+    setText((current) => current || ask)
   }
 
   /** A button in a UI the AI drew: send its message, or open its page. */
@@ -895,6 +1025,7 @@ function ThreadView({
   return (
     <>
       {/* One row with the panel's X (pr leaves room for it): list, title, then the actions. */}
+      {embedded ? null : (
       <header className="border-border flex h-12 shrink-0 items-center gap-1 border-b pr-(--panel-x-space) pl-2 md:pl-4">
         <ShowListButton onClick={onBack} />
         {/* The title, then its ⌄ menu right after it (like a chat app's title menu); the rest of the row is free. */}
@@ -908,9 +1039,13 @@ function ThreadView({
             {thread.lead ? (
               <span className="text-muted-foreground">
                 {' · '}
-                <Link href={`/lead/${thread.lead.id}`} className="hover:text-foreground underline-offset-2 hover:underline">
+                <button
+                  type="button"
+                  onClick={() => thread.lead && onOpenLead?.(thread.lead.id)}
+                  className="hover:text-foreground underline-offset-2 hover:underline"
+                >
                   Lead ({STATUS_LABEL[thread.lead.status] ?? thread.lead.status})
-                </Link>
+                </button>
               </span>
             ) : null}
           </p>
@@ -966,6 +1101,7 @@ function ThreadView({
           </button>
         ) : null}
       </header>
+      )}
       {/* A scheduled /ai job's chat: when it runs, Run now, Pause, Stop. */}
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
@@ -987,8 +1123,25 @@ function ThreadView({
         </AlertDialogContent>
       </AlertDialog>
 
-      <div className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4', isPartner ? 'space-y-5' : 'space-y-3')}>
-        {thread.messages.length === 0 && !asking ? (
+      <div ref={scrollBox} className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4', isPartner ? 'space-y-5' : 'space-y-3')}>
+        {intro}
+        {thread.messages.length === 0 && !asking && isLeadNotes ? (
+          <div className="flex flex-col gap-2 pt-2">
+            <p className="text-muted-foreground text-sm">Ask about them, or type what they tell you on the call. Only you see this.</p>
+            <div className="flex flex-wrap gap-1.5">
+              {LEAD_ASKS.map((ask) => (
+                <button
+                  key={ask}
+                  type="button"
+                  onClick={() => sendToPartner(ask)}
+                  className="border-border hover:bg-muted rounded-full border px-2.5 py-1 text-xs"
+                >
+                  {ask}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : thread.messages.length === 0 && !asking ? (
           <p className="text-muted-foreground py-8 text-center text-sm">
             {isPartner
               ? 'Give your business a job with /ai, or ask the apps you connected: /n8n, /medusa, /erpnext…'
@@ -1056,7 +1209,7 @@ function ThreadView({
                 aria-hidden
                 className="bg-(color:--chatcn-accent) inline-block size-[0.55em] rounded-[0.12em] animate-[chatcn-caret-blink_1.2s_steps(1,end)_infinite] motion-reduce:animate-none"
               />
-              Working: reading your apps
+              {isLeadNotes || isMemoryReview ? 'Thinking' : 'Working: reading your apps'}
             </p>
           </>
         ) : null}
@@ -1113,6 +1266,20 @@ function ThreadView({
           </div>
         ) : null}
 
+        {isMemoryReview && !asking && thread.messages.at(-1)?.who === 'ai' && !/^That was all of them|^Nothing is waiting/.test(thread.messages.at(-1)?.text ?? '') ? (
+          <div className="flex gap-1.5">
+            {['Keep', 'Drop'].map((answer) => (
+              <button
+                key={answer}
+                type="button"
+                onClick={() => sendToPartner(answer)}
+                className="border-border hover:bg-muted h-8 rounded-full border px-4 text-sm"
+              >
+                {answer}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <form
           className="flex flex-col gap-2"
           onSubmit={(e) => {
@@ -1180,7 +1347,11 @@ function ThreadView({
                 }
               }}
               placeholder={
-                isPartner
+                isLeadNotes
+                  ? 'Ask about them, or type what they said…'
+                  : isMemoryReview
+                  ? 'Keep, drop, or type the right version…'
+                  : isPartner
                   ? 'Ask your apps, or type / to pick one'
                   : firstDraft.writing
                     ? 'The AI is writing a first draft…'
@@ -1193,6 +1364,7 @@ function ThreadView({
               className="placeholder:text-muted-foreground block max-h-48 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base outline-none [field-sizing:content] md:text-sm"
             />
             <div data-app-picker className="relative flex shrink-0 items-center gap-1">
+              {isLeadNotes || isMemoryReview ? null : (
               <button
                 type="button"
                 aria-label={isPartner ? 'Pick an app' : 'Write with AI'}
@@ -1207,6 +1379,7 @@ function ThreadView({
               >
                 <BrainCircuit className="size-4" />
               </button>
+              )}
               {text.trim() || pending ? (
                 <button
                   type="submit"

@@ -5,7 +5,7 @@ import { decryptToken } from '@/lib/messages/encrypt'
 /**
  * All outgoing email: form answers, callback requests, review requests, webinar reminders and
  * Messages. Each creator's mail goes out through their own account (Integrations → Email); without
- * one, the platform's account is used. Works in the app and in trigger.dev.
+ * one, the platform's account is used. Works in the app and in the jobs worker.
  *
  * Resend goes over its HTTPS API, not SMTP: many servers block outgoing SMTP ports, and the API
  * needs no extra package. That covers the platform account (RESEND_API_KEY + RESEND_FROM) and a

@@ -28,7 +28,6 @@ import { setLeadOutboundStatus } from '@/actions/callIntel'
 import { cn } from '@/lib/utils'
 import type { MeetingScoreDetail } from '@/lib/leads/scoreTypes'
 import { guardAction } from '@/lib/clientActionErrors'
-import { openMessages } from '@/components/messages/openMessages'
 
 export type OutboundStatus = 'NEW' | 'ON_PROCESS' | 'DONE'
 
@@ -159,16 +158,6 @@ function lastAction(lead: LeadListRow): string {
 
 const host = (url: string | null | undefined) =>
   url ? url.replace(/^[a-z]+:\/\//i, '').replace(/^www\./, '').split(/[/?#]/)[0] || null : null
-
-/**
- * Someone Messages can reach: a real address (not a stand-in like …@….local, the same rule Messages
- * sends by), or a WhatsApp number they gave on a project or product link.
- */
-function canMessage(lead: LeadListRow): boolean {
-  const realEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email) && !/\.(invalid|local)$/i.test(lead.email)
-  const whatsApp = (lead.kind === 'Project' || lead.kind === 'WhatsApp') && (lead.phone ?? '').replace(/\D/g, '').length >= 8
-  return realEmail || whatsApp
-}
 
 /** Who this is, under the name: their email, or for a business its phone or site. */
 function leadSubtitle(lead: LeadListRow): string {
@@ -303,7 +292,6 @@ export function LeadList(props: Props) {
     position: lead.position || null,
     score: lead.fitScore ?? null,
     lastAction: lastAction(lead),
-    canChat: canMessage(lead),
   }))
 
   const byId = useMemo(() => new Map(props.leads.map((l) => [l.id, l])), [props.leads])
@@ -481,7 +469,6 @@ export function LeadList(props: Props) {
         rows={rows}
         toolbar={toolbar}
         footer={footer}
-        onChat={(id) => openMessages(`lead:${id}`)}
         onStatusClick={(id) => {
           const lead = byId.get(id)
           if (!lead || pending) return

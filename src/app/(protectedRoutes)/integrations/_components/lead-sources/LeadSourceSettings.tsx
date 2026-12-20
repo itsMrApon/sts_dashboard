@@ -75,8 +75,8 @@ function LeadSourceLanding({
       label={guide.label}
       backLabel="All connectors"
       headerAction={
-        <Link href="/lead/apps" className={landingHeaderAction}>
-          Lead → Apps
+        <Link href="/lead/import" className={landingHeaderAction}>
+          Lead → Import
         </Link>
       }
       badge={`${guide.label} integration`}
@@ -122,7 +122,7 @@ export function FathomSettings({ fathomOk, setup }: Pick<LeadConnectionSettings,
       id: 'calls',
       title: 'How calls come in',
       description:
-        'New calls arrive by themselves when they end, through a webhook STS adds to your Fathom. A nightly backup pulls the last 3 days. Older calls: Lead → Apps → Fathom.',
+        'New calls arrive by themselves when they end, through a webhook STS adds to your Fathom. A nightly backup pulls the last 3 days. Older calls: Lead → Import → Fathom.',
       icon: Webhook,
       accent: 'text-emerald-400',
       glow: GLOW.emerald,
@@ -177,7 +177,7 @@ export function FathomSettings({ fathomOk, setup }: Pick<LeadConnectionSettings,
       proof: {
         label: 'What comes in',
         lines: [
-          { text: 'Lead → Apps → Fathom', dim: false },
+          { text: 'Lead → Import → Fathom', dim: false },
           { text: 'one lead per call', dim: true },
           { text: 'summary, attendees, recording link', dim: true },
         ],
@@ -186,7 +186,7 @@ export function FathomSettings({ fathomOk, setup }: Pick<LeadConnectionSettings,
         <div className="mt-5 flex flex-wrap gap-2">
           {fathomOk ? (
             <>
-              <Link href="/lead/apps" className={landingButton.light}>
+              <Link href="/lead/import" className={landingButton.light}>
                 Bring in calls
               </Link>
               <button
@@ -234,7 +234,7 @@ export function SerperSettings({
     {
       id: 'search',
       title: 'Google Maps search',
-      description: 'Runs the daily 10 and Find on Lead → Apps: businesses come in with name, phone, website, address and rating.',
+      description: 'Runs the daily 10 and Find on Lead → Import: businesses come in with name, phone, website, address and rating.',
       icon: MapPin,
       accent: 'text-emerald-400',
       glow: GLOW.emerald,
@@ -279,7 +279,7 @@ export function SerperSettings({
       id: 'connect',
       title: serperConfigured ? 'Search live' : 'Connect this workspace',
       description: serperConfigured
-        ? `Maps search is on (key ${keyStatus}). Find businesses from Lead → Apps → Google Maps.`
+        ? `Maps search is on (key ${keyStatus}). Find businesses from Lead → Import → Google Maps.`
         : 'Paste the key above, then Save. Maps search turns on right away.',
       icon: Activity,
       accent: 'text-rose-400',
@@ -287,7 +287,7 @@ export function SerperSettings({
       proof: {
         label: 'What comes in',
         lines: [
-          { text: 'Lead → Apps → Google Maps', dim: false },
+          { text: 'Lead → Import → Google Maps', dim: false },
           { text: 'name, phone, website', dim: true },
           { text: 'address, rating, reviews', dim: true },
         ],
@@ -308,7 +308,7 @@ export function SerperSettings({
             </button>
           ) : null}
           {serperConfigured ? (
-            <Link href="/lead/apps" className={landingButton.light}>
+            <Link href="/lead/import" className={landingButton.light}>
               Find leads
             </Link>
           ) : null}

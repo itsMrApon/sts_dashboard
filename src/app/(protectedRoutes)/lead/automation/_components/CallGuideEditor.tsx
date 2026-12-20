@@ -137,7 +137,7 @@ export function CallGuideEditor({ initial }: { initial: CallGuideSettings }) {
         </span>
       </div>
       <p className="mt-1 max-w-3xl text-xs text-muted-foreground">
-        What each lead page walks you through on a call. Every answer is multiplied — how many × percent × hours × money — into a
+        What a lead in Messages walks you through on a call. Every answer is multiplied — how many × percent × hours × money — into a
         month, then the share below is what you tell them they can win back.
       </p>
 

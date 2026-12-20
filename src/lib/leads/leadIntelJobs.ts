@@ -3,12 +3,11 @@ import { prismaClient } from '@/lib/prismaClient'
 import { decryptToken } from '@/lib/messages/encrypt'
 import { isSyntheticFathomEmail, listFathomMeetings } from '@/lib/fathom/client'
 import { ingestFathomMeetingForUser, purgeOwnerSelfLeads } from '@/lib/leads/ingestFathomMeeting'
+import { ensureFathomWebhook } from '@/lib/fathom/webhookHealth'
 import { scoreMeetingAndSave } from '@/lib/leads/scoreSummaryVsAgent'
-import { resolveSerperApiKey, webResearchLead } from '@/lib/leads/webResearch'
+import { webResearchLead } from '@/lib/leads/webResearch'
 import { projectFormByEmail, upsertLeadFromEmail } from '@/lib/leads/projectFormByEmail'
 import { resolveUserGeminiApiKey } from '@/lib/leads/resolveUserLlmKey'
-import { createBusinessLeadBatch, hasCronBatchToday } from '@/lib/leads/createBusinessLeadBatch'
-import { canUseScrapeAgent } from '@/lib/leads/scrapeAgentSupervisor'
 import { sanitizeAutomationRules } from '@/lib/leads/automation/rules'
 import { loadAutomationRules } from '@/lib/leads/automation/rulesStore'
 import { scoreLeadFit } from '@/lib/leads/playbookFit'
@@ -26,9 +25,9 @@ import {
 } from '@/lib/leads/googleCalendar'
 
 /**
- * The daily lead jobs for one creator, run by trigger.dev (src/trigger/leadIntel.ts): calendar
+ * The daily lead jobs for one creator, run by Inngest (src/inngest/functions.ts): calendar
  * events become leads with briefs, recent Fathom meetings are pulled in, meetings get scored and
- * leads get researched. Kept free of Next.js-only imports so the trigger.dev worker can run it.
+ * leads get researched. Kept free of Next.js-only imports so the jobs worker can run it.
  */
 
 const MAX_RESEARCH_PER_USER = 15
@@ -211,7 +210,13 @@ async function syncCalendarBriefs(input: {
   }
 }
 
-/** Catches Fathom meetings from the last 3 days that a webhook may have missed. */
+/** How far back the daily catch-up looks: covers days the server (or its job worker) was down. */
+const FATHOM_CATCH_UP_DAYS = 14
+
+/**
+ * Catches Fathom meetings a webhook missed, from the last two weeks. Calls already saved are not
+ * read again (that would score them again). Also makes sure Fathom's webhook points at this server.
+ */
 async function syncRecentFathomMeetings(input: {
   userId: string
   ownerEmail: string
@@ -223,8 +228,20 @@ async function syncRecentFathomMeetings(input: {
   const apiKey = decryptToken((fathom.credentials as { apiKey?: string }).apiKey)
   if (!apiKey) return
   try {
-    const after = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000)
-    const meetings = await listFathomMeetings(apiKey, { limit: 25, created_after: after.toISOString() })
+    await ensureFathomWebhook({ userId, apiKey, metadata: (fathom.metadata ?? null) as Record<string, unknown> | null }).catch((err) =>
+      summary.errors.push(`fathom webhook ${userId}: ${message(err)}`),
+    )
+    const after = new Date(Date.now() - FATHOM_CATCH_UP_DAYS * 24 * 60 * 60 * 1000)
+    const listed = await listFathomMeetings(apiKey, { limit: 50, created_after: after.toISOString() })
+    const saved = new Set(
+      (
+        await prismaClient.callIntelMeeting.findMany({
+          where: { userId, fathomRecordingId: { in: listed.map((meeting) => String(meeting.recording_id)) } },
+          select: { fathomRecordingId: true },
+        })
+      ).map((row) => row.fathomRecordingId),
+    )
+    const meetings = listed.filter((meeting) => !saved.has(String(meeting.recording_id)))
     const ownerEmails = new Set<string>()
     if (ownerEmail) ownerEmails.add(ownerEmail.toLowerCase())
     const ownerNames: string[] = []
@@ -298,53 +315,7 @@ async function researchLeadsWithMeetings(input: {
   }
 }
 
-export type MapsBatchCreator = {
-  userId: string
-  location: string
-  niche: string
-  defaultAgentId: string | null
-  /** Businesses to keep from today's search (Lead → Automation → Find). */
-  perDay?: number
-}
-
-/** Creators who set a business niche and location for the daily Google Maps lead batch. */
-export async function listMapsBatchCreators(): Promise<MapsBatchCreator[]> {
-  const rows = await prismaClient.callIntelSettings.findMany({
-    where: { businessLocation: { not: null }, businessNiche: { not: null } },
-    select: { userId: true, businessLocation: true, businessNiche: true, defaultAgentId: true, automationRules: true },
-  })
-  return rows.flatMap((row) => {
-    const location = row.businessLocation?.trim() || ''
-    const niche = row.businessNiche?.trim() || ''
-    // Lead → Automation → Find: off means no daily search; on sets how many a day.
-    const find = sanitizeAutomationRules(row.automationRules).find
-    return location && niche && find.on
-      ? [{ userId: row.userId, location, niche, defaultAgentId: row.defaultAgentId, perDay: find.perDay }]
-      : []
-  })
-}
-
-export type MapsBatchResult =
-  | { status: 'skipped'; reason: 'already-ran-today' | 'no-serper-key' }
-  | { status: 'done'; leads: number; scraped: number; scrapeAgent: boolean }
-
-/** Ten new businesses from Google Maps for one creator, with their websites scraped. */
-export async function runMapsBatchForCreator(creator: MapsBatchCreator): Promise<MapsBatchResult> {
-  if (await hasCronBatchToday(creator.userId)) return { status: 'skipped', reason: 'already-ran-today' }
-  const apiKey = await resolveSerperApiKey(creator.userId)
-  if (!apiKey) return { status: 'skipped', reason: 'no-serper-key' }
-  const batch = await createBusinessLeadBatch({
-    userId: creator.userId,
-    location: creator.location,
-    niche: creator.niche,
-    apiKey,
-    source: 'CRON',
-    defaultAgentId: creator.defaultAgentId,
-    scrape: true,
-    batchSize: creator.perDay,
-  })
-  return { status: 'done', leads: batch.count, scraped: batch.scraped, scrapeAgent: canUseScrapeAgent() }
-}
+/* The daily Google Maps (and n8n) search lives in lib/leads/defaultSearch.ts. */
 
 /* ------------------------------------------------------------------ Automation → Research */
 

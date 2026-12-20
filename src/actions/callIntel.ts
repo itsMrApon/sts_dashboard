@@ -647,52 +647,6 @@ export async function clearSerperApiKey(): Promise<ActionResult> {
   return { ok: true }
 }
 
-export async function saveBusinessLeadPrefs(input: {
-  location: string
-  niche: string
-}): Promise<ActionResult> {
-  const user = await requireUser()
-  if (!user) return { ok: false, error: 'UNAUTHENTICATED' }
-
-  const location = input.location.trim()
-  const niche = input.niche.trim()
-  if (!location) return { ok: false, error: 'Location is required' }
-  if (!niche) return { ok: false, error: 'Niche / business type is required' }
-  if (location.length > 255) {
-    return { ok: false, error: 'Location is too long' }
-  }
-  if (niche.length > 255) {
-    return { ok: false, error: 'Niche is too long' }
-  }
-
-  try {
-    await prismaClient.callIntelSettings.upsert({
-      where: { userId: user.id },
-      create: {
-        userId: user.id,
-        businessLocation: location,
-        businessNiche: niche,
-      },
-      update: {
-        businessLocation: location,
-        businessNiche: niche,
-      },
-    })
-  } catch (err) {
-    console.error('saveBusinessLeadPrefs failed', err)
-    return {
-      ok: false,
-      error:
-        err instanceof Error
-          ? err.message.slice(0, 200)
-          : 'Failed to save Business settings',
-    }
-  }
-
-  revalidateLeadPages()
-  return { ok: true }
-}
-
 /**
  * Suggestive Find UX: curated Maps categories + live Serper Google autocomplete.
  * mode=location → place-like suggestions; mode=niche → business type suggestions.
@@ -775,7 +729,11 @@ export async function suggestLeadFind(input: {
   }
 }
 
-export async function syncBusinessLeads(): Promise<
+/**
+ * A one-off Google Maps search from Lead → Import. Takes its own place and business type, so it
+ * never changes the Default search (which runs every morning).
+ */
+export async function syncBusinessLeads(search: { location: string; niche: string }): Promise<
   ActionResult<{
     count: number
     created: number
@@ -788,21 +746,13 @@ export async function syncBusinessLeads(): Promise<
 
   const settings = await prismaClient.callIntelSettings.findUnique({
     where: { userId: user.id },
-    select: {
-      businessLocation: true,
-      businessNiche: true,
-      defaultAgentId: true,
-    },
+    select: { defaultAgentId: true },
   })
 
-  const location = settings?.businessLocation?.trim() || ''
-  const niche = settings?.businessNiche?.trim() || ''
-  if (!location || !niche) {
-    return {
-      ok: false,
-      error: 'Set location and niche in Search first',
-    }
-  }
+  const location = typeof search?.location === 'string' ? search.location.trim() : ''
+  const niche = typeof search?.niche === 'string' ? search.niche.trim() : ''
+  if (!location || !niche) return { ok: false, error: 'Say where to look and what kind of business.' }
+  if (location.length > 255 || niche.length > 255) return { ok: false, error: 'Keep the search under 255 characters.' }
 
   const apiKey = await resolveSerperApiKey(user.id)
   if (!apiKey) {

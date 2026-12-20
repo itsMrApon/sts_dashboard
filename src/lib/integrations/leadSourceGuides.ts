@@ -47,7 +47,7 @@ function guides({ url, appBaseUrl }: Context): Record<LeadSourceKind, Guide> {
       label: 'Twenty',
       selfHosted: true,
       heroDescription:
-        'Click a walkthrough step, then copy Cursor, Claude, CLI, or Universal. Step 1 runs Twenty. Step 2 pastes its address + API key into Engineered for constraints. Step 3 imports your people from Lead → Apps.',
+        'Click a walkthrough step, then copy Cursor, Claude, CLI, or Universal. Step 1 runs Twenty. Step 2 pastes its address + API key into Engineered for constraints. Step 3 imports your people from Lead → Import.',
       featuresDescription:
         'STS reads people from Twenty’s REST API (/rest/people) with your API key as a Bearer token. Nothing is written back to Twenty.',
       stages: {
@@ -87,9 +87,9 @@ function guides({ url, appBaseUrl }: Context): Record<LeadSourceKind, Guide> {
           ].join('\n'),
         },
         test: {
-          walkthrough: 'Open Lead → Apps → Twenty and import. People come in with their company, job title, email and phone.',
+          walkthrough: 'Open Lead → Import → Twenty and import. People come in with their company, job title, email and phone.',
           agentSteps: [
-            'Tell the creator to open Lead → Apps in STS and press Twenty.',
+            'Tell the creator to open Lead → Import in STS and press Twenty.',
             'They match the columns once (they map themselves), then import.',
             'If nothing comes back, check that the API key’s role can read People.',
           ],
@@ -104,7 +104,7 @@ function guides({ url, appBaseUrl }: Context): Record<LeadSourceKind, Guide> {
       label: 'listmonk',
       selfHosted: true,
       heroDescription:
-        'Click a walkthrough step, then copy Cursor, Claude, CLI, or Universal. Step 1 runs listmonk. Step 2 pastes its address + API user into Engineered for constraints. Step 3 imports your subscribers from Lead → Apps.',
+        'Click a walkthrough step, then copy Cursor, Claude, CLI, or Universal. Step 1 runs listmonk. Step 2 pastes its address + API user into Engineered for constraints. Step 3 imports your subscribers from Lead → Import.',
       featuresDescription:
         'STS reads subscribers from listmonk’s API (/api/subscribers) with an API user and token over basic auth. Blocklisted subscribers are left out.',
       stages: {
@@ -140,9 +140,9 @@ function guides({ url, appBaseUrl }: Context): Record<LeadSourceKind, Guide> {
           ].join('\n'),
         },
         test: {
-          walkthrough: 'Open Lead → Apps → listmonk and import. Subscribers come in with the lists they’re on.',
+          walkthrough: 'Open Lead → Import → listmonk and import. Subscribers come in with the lists they’re on.',
           agentSteps: [
-            'Tell the creator to open Lead → Apps in STS and press listmonk.',
+            'Tell the creator to open Lead → Import in STS and press listmonk.',
             'They match the columns once, then import. Blocklisted subscribers are skipped.',
           ],
           script: [
@@ -156,7 +156,7 @@ function guides({ url, appBaseUrl }: Context): Record<LeadSourceKind, Guide> {
       label: 'Mautic',
       selfHosted: true,
       heroDescription:
-        'Click a walkthrough step, then copy Cursor, Claude, CLI, or Universal. Step 1 runs Mautic. Step 2 turns on its API and pastes a login into Engineered for constraints. Step 3 imports your contacts from Lead → Apps.',
+        'Click a walkthrough step, then copy Cursor, Claude, CLI, or Universal. Step 1 runs Mautic. Step 2 turns on its API and pastes a login into Engineered for constraints. Step 3 imports your contacts from Lead → Import.',
       featuresDescription:
         'STS reads known contacts from Mautic’s API (/api/contacts) with HTTP basic auth. Anonymous visitors are left out.',
       stages: {
@@ -192,9 +192,9 @@ function guides({ url, appBaseUrl }: Context): Record<LeadSourceKind, Guide> {
           ].join('\n'),
         },
         test: {
-          walkthrough: 'Open Lead → Apps → Mautic and import. Known contacts come in with company, position and address.',
+          walkthrough: 'Open Lead → Import → Mautic and import. Known contacts come in with company, position and address.',
           agentSteps: [
-            'Tell the creator to open Lead → Apps in STS and press Mautic.',
+            'Tell the creator to open Lead → Import in STS and press Mautic.',
             'They match the columns once, then import.',
             'A 401 means basic auth is still off in API Settings.',
           ],
@@ -209,7 +209,7 @@ function guides({ url, appBaseUrl }: Context): Record<LeadSourceKind, Guide> {
       label: 'Fathom',
       selfHosted: false,
       heroDescription:
-        'Click a walkthrough step, then copy the steps. Step 1 makes a Fathom API key. Step 2 pastes it into Engineered for constraints. Step 3 brings your recent calls in from Lead → Apps.',
+        'Click a walkthrough step, then copy the steps. Step 1 makes a Fathom API key. Step 2 pastes it into Engineered for constraints. Step 3 brings your recent calls in from Lead → Import.',
       featuresDescription:
         'STS reads your meetings from the Fathom API with your key (X-Api-Key) and sets up a webhook, so each call comes in when it ends.',
       stages: {
@@ -234,9 +234,9 @@ function guides({ url, appBaseUrl }: Context): Record<LeadSourceKind, Guide> {
           ].join('\n'),
         },
         test: {
-          walkthrough: 'Open Lead → Apps → Fathom to bring in older calls. New calls arrive on their own.',
+          walkthrough: 'Open Lead → Import → Fathom to bring in older calls. New calls arrive on their own.',
           agentSteps: [
-            'Open Lead → Apps in STS and press Fathom.',
+            'Open Lead → Import in STS and press Fathom.',
             'Pick how far back to look (7 days, a month, 3 months) and bring the calls in.',
             'Each call becomes a lead with its summary; a nightly backup pulls the last 3 days.',
           ],
@@ -251,7 +251,7 @@ function guides({ url, appBaseUrl }: Context): Record<LeadSourceKind, Guide> {
       label: 'Serper',
       selfHosted: false,
       heroDescription:
-        'Click a walkthrough step, then copy the steps. Step 1 makes a Serper key. Step 2 saves it in Engineered for constraints. Step 3 finds businesses on Google Maps from Lead → Apps.',
+        'Click a walkthrough step, then copy the steps. Step 1 makes a Serper key. Step 2 saves it in Engineered for constraints. Step 3 finds businesses on Google Maps from Lead → Import.',
       featuresDescription:
         'STS searches Google Maps through Serper (google.serper.dev/maps) with your key as X-API-KEY. It runs the daily 10 and Find.',
       stages: {
@@ -269,9 +269,9 @@ function guides({ url, appBaseUrl }: Context): Record<LeadSourceKind, Guide> {
           ].join('\n'),
         },
         test: {
-          walkthrough: 'Open Lead → Apps → Google Maps, pick a place and a kind of business, and find leads.',
+          walkthrough: 'Open Lead → Import → Google Maps, pick a place and a kind of business, and find leads.',
           agentSteps: [
-            'Open Lead → Apps in STS and press Google Maps.',
+            'Open Lead → Import in STS and press Google Maps.',
             'Type where (a city or area) and what (a kind of business), then search.',
             'Businesses come in with name, phone, website, address and rating.',
           ],

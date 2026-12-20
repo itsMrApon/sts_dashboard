@@ -28,7 +28,7 @@ async function requireUserId() {
 
 function revalidateLeadApps() {
   revalidatePath('/integrations')
-  revalidatePath('/lead/apps')
+  revalidatePath('/lead/import')
   revalidatePath('/lead/automation')
   revalidateTag('partner-connectors')
 }
@@ -120,7 +120,7 @@ export async function disconnectLeadApp(kind: string): Promise<ActionResult> {
 }
 
 /**
- * Lead → Apps: read every contact from the connected app. Nothing is saved here: the rows go to the
+ * Lead → Import: read every contact from the connected app. Nothing is saved here: the rows go to the
  * mapping dialog, and the import route saves them once the creator confirms.
  */
 export async function readLeadAppForImport(kind: string): Promise<ActionResult<LeadAppSheet & { label: string }>> {

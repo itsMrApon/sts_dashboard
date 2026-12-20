@@ -1,4 +1,5 @@
 import { prismaClient } from '@/lib/prismaClient'
+import { isMorningSummaryVia, type MorningSummaryVia } from '@/lib/jobs/morningSummaryVia'
 import { isDeliverableEmail, sendPlainEmail } from '@/lib/email/sendEmail'
 import { linkedTelegram } from '@/lib/telegram/telegramAlerts'
 import { sendTelegramMessage } from '@/lib/telegram/telegramApi'
@@ -17,7 +18,7 @@ import { decryptedApiKey } from '@/lib/whatsapp/connection'
 import { fillTemplate, sendTemplate } from '@/lib/whatsapp/kapso'
 import { whatsAppTemplatesFor } from '@/lib/whatsapp/templates'
 
-/** Small scheduled jobs run by trigger.dev (src/trigger/maintenance.ts). */
+/** Small scheduled jobs, run by Inngest (src/inngest/functions.ts). */
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -140,22 +141,28 @@ async function whatsAppReminderSender(userId: string) {
   }
 }
 
+
 /**
- * Each morning, a short summary on the creator's own Telegram: new leads, today's briefs,
- * unanswered questions and new reviews. Only creators who linked Telegram get it.
+ * Each morning, a short summary for the creator: new leads, today's calls, unanswered questions
+ * and new reviews, with a link that opens "Call next lead". It goes where they chose in Lead →
+ * Automation: email (to their account address), Telegram, or off. Not chosen yet: Telegram when it
+ * is linked, as before, so nobody starts getting emails they did not ask for.
  */
 export async function sendMorningSummaries(baseUrl: string, now = new Date()) {
-  const connections = await prismaClient.telegramConnection.findMany({
-    where: { enabled: true, chatId: { not: null } },
-    select: { userId: true },
-    distinct: ['userId'],
-  })
+  const [telegramUsers, chosen] = await Promise.all([
+    prismaClient.telegramConnection.findMany({ where: { enabled: true, chatId: { not: null } }, select: { userId: true }, distinct: ['userId'] }),
+    prismaClient.callIntelSettings.findMany({ where: { morningSummary: { not: null } }, select: { userId: true, morningSummary: true } }),
+  ])
+  const via = new Map<string, MorningSummaryVia>()
+  for (const { userId } of telegramUsers) via.set(userId, 'telegram')
+  for (const row of chosen) if (isMorningSummaryVia(row.morningSummary)) via.set(row.userId, row.morningSummary)
+
   const since = new Date(now.getTime() - DAY_MS)
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
+  const home = baseUrl.replace(/\/+$/, '')
   let sent = 0
-  for (const { userId } of connections) {
-    const telegram = await linkedTelegram(userId)
-    if (!telegram) continue
+  for (const [userId, channel] of via) {
+    if (channel === 'off') continue
     const [leads, briefs, questions, reviews] = await Promise.all([
       prismaClient.callIntelLead.count({ where: { userId, createdAt: { gte: since } } }),
       prismaClient.callIntelBrief.count({ where: { lead: { userId }, forDate: today } }),
@@ -164,16 +171,37 @@ export async function sendMorningSummaries(baseUrl: string, now = new Date()) {
     ])
     if (leads + briefs + questions + reviews === 0) continue
     const lines = [
-      '☀️ Good morning. Here is your day:',
       leads ? `• ${leads} new ${leads === 1 ? 'lead' : 'leads'} since yesterday` : null,
       briefs ? `• ${briefs} ${briefs === 1 ? 'call' : 'calls'} today, briefs ready` : null,
-      questions ? `• ${questions} customer ${questions === 1 ? 'question' : 'questions'} not answered yet` : null,
+      questions ? `• ${questions} customer ${questions === 1 ? 'question' : 'questions'} your AI could not answer` : null,
       reviews ? `• ${reviews} new ${reviews === 1 ? 'review' : 'reviews'} to check` : null,
     ].filter(Boolean)
-    const result = await sendTelegramMessage(telegram.token, telegram.chatId, lines.join('\n'), {
-      buttonUrl: { label: 'Open sts-ai', url: `${baseUrl.replace(/\/+$/, '')}/home` },
-    }).catch(() => null)
-    if (result?.ok) sent += 1
+    const callUrl = `${home}/home?inbox=call-next`
+
+    if (channel === 'telegram') {
+      const telegram = await linkedTelegram(userId)
+      if (!telegram) continue
+      const result = await sendTelegramMessage(telegram.token, telegram.chatId, ['☀️ Good morning. Here is your day:', ...lines].join('\n'), {
+        buttonUrl: { label: 'Call next lead', url: callUrl },
+      }).catch(() => null)
+      if (result?.ok) sent += 1
+      continue
+    }
+
+    const user = await prismaClient.user.findUnique({ where: { id: userId }, select: { email: true } })
+    if (!user || !isDeliverableEmail(user.email)) continue
+    // From the platform's address (userId null): this is STS writing to the creator, not the creator's business.
+    const ok = await sendPlainEmail({
+      userId: null,
+      to: user.email,
+      subject: 'Your day in STS',
+      fromName: 'STS',
+      text: ['Good morning. Here is your day:', '', ...lines, '', `Call your next lead: ${callUrl}`, `Open STS: ${home}/home`, '', 'Change or turn off this email in Lead → Automation.'].join('\n'),
+    }).catch((error: unknown) => {
+      console.warn('[morning-summary] email failed', error instanceof Error ? error.message : error)
+      return false
+    })
+    if (ok) sent += 1
   }
   return { sent }
 }

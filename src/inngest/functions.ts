@@ -1,14 +1,7 @@
 import { inngest, JOB_EVENTS } from './client'
-import { isActiveJobProvider, jobsAppUrl, recordInngestPing } from '@/lib/jobs/jobProvider'
-import {
-  listLeadIntelCreators,
-  listMapsBatchCreators,
-  listNewLeadResearchCreators,
-  researchNewLeadsForCreator,
-  runLeadIntelForCreator,
-  runMapsBatchForCreator,
-  type MapsBatchCreator,
-} from '@/lib/leads/leadIntelJobs'
+import { jobsAppUrl, recordInngestPing } from '@/lib/jobs/inngestStatus'
+import { listLeadIntelCreators, listNewLeadResearchCreators, researchNewLeadsForCreator, runLeadIntelForCreator } from '@/lib/leads/leadIntelJobs'
+import { listDefaultSearchCreators, runDefaultSearchForCreator, type DefaultSearchCreator } from '@/lib/leads/defaultSearch'
 import { runFollowUpsForAll } from '@/lib/leads/automation/followUps'
 import { listQuestionCreators, runQuestionsForCreator } from '@/lib/questions/collectQuestions'
 import { listMemoryCreators, runMemoryForCreator } from '@/lib/brain/memory/learnMemories'
@@ -19,17 +12,10 @@ import { claimDueSchedules } from '@/lib/operator/schedules'
 import { runSchedule } from '@/lib/operator/scheduleRunner'
 
 /**
- * The same jobs as src/trigger, for Inngest. Schedules are identical (UTC). Each scheduled job
- * first checks that Inngest is the active runner, so trigger.dev and Inngest never both do it.
+ * Every scheduled background job (times in UTC), run by the sts-jobs-worker container.
  * Jobs without steps count as one Inngest execution per run (the free plan allows 50,000 a
  * month); only the daily fan-outs use steps.
  */
-
-const SKIPPED = { skipped: 'trigger.dev is the active job runner' } as const
-
-async function skippedUnlessInngest() {
-  return (await isActiveJobProvider('inngest')) ? null : SKIPPED
-}
 
 // Per-creator work, started by the daily schedules (one run per creator, so one slow creator
 // never holds up the others). The free plan runs 5 steps at once in total.
@@ -47,11 +33,12 @@ const leadIntelForCreator = inngest.createFunction(
 const mapsBatchForCreator = inngest.createFunction(
   { id: 'maps-batch-creator', concurrency: 2, retries: 1, triggers: [{ event: JOB_EVENTS.mapsBatchCreator }] },
   async ({ event, logger }) => {
-    const creator = event.data as MapsBatchCreator
-    const result = await runMapsBatchForCreator(creator)
+    const creator = event.data as DefaultSearchCreator
+    const result = await runDefaultSearchForCreator(creator)
     if (result.status === 'done' && !result.scrapeAgent) {
       logger.warn('Scrape agent not configured; websites were not scraped', { userId: creator.userId })
     }
+    if (result.status === 'done' && result.errors.length > 0) logger.warn('Default search had errors', { userId: creator.userId, errors: result.errors })
     return result
   },
 )
@@ -82,11 +69,11 @@ const questionsForCreator = inngest.createFunction(
 
 type StepTools = { run: <T>(id: string, fn: () => Promise<T>) => Promise<unknown>; sendEvent: (id: string, events: { name: string; data: object }[]) => Promise<unknown> }
 
-/** One event per creator for the lead jobs and the Maps batch. */
+/** One event per creator for the lead jobs and the Default search (Maps and n8n). */
 async function startDailyLeadJobs(step: StepTools) {
   const [creators, mapsCreators, researchCreators] = (await step.run('list-creators', () =>
-    Promise.all([listLeadIntelCreators(), listMapsBatchCreators(), listNewLeadResearchCreators()]),
-  )) as [string[], MapsBatchCreator[], string[]]
+    Promise.all([listLeadIntelCreators(), listDefaultSearchCreators(), listNewLeadResearchCreators()]),
+  )) as [string[], DefaultSearchCreator[], string[]]
   if (creators.length > 0) {
     await step.sendEvent('start-lead-intel', creators.map((userId) => ({ name: JOB_EVENTS.leadIntelCreator, data: { userId } })))
   }
@@ -102,13 +89,11 @@ async function startDailyLeadJobs(step: StepTools) {
 const leadIntelDaily = inngest.createFunction(
   { id: 'lead-intel-daily', triggers: [{ cron: '0 1 * * *' }] },
   async ({ step }) => {
-    const active = await step.run('check-runner', () => isActiveJobProvider('inngest'))
-    if (!active) return SKIPPED
     return startDailyLeadJobs(step as unknown as StepTools)
   },
 )
 
-/** "Run now" in Integrations → Cron jobs, when Inngest is the active runner. */
+/** "Run lead jobs now" in Integrations → Cron jobs. */
 const leadIntelRunAll = inngest.createFunction(
   { id: 'lead-intel-run-all', triggers: [{ event: JOB_EVENTS.leadIntelRunAll }] },
   async ({ step }) => startDailyLeadJobs(step as unknown as StepTools),
@@ -117,8 +102,6 @@ const leadIntelRunAll = inngest.createFunction(
 const questionsWeekly = inngest.createFunction(
   { id: 'questions-weekly', triggers: [{ cron: '0 2 * * 1' }] },
   async ({ step }) => {
-    const active = await step.run('check-runner', () => isActiveJobProvider('inngest'))
-    if (!active) return SKIPPED
     const creators = await step.run('list-creators', () => listQuestionCreators())
     if (creators.length > 0) {
       await step.sendEvent('start-questions', creators.map((userId) => ({ name: JOB_EVENTS.questionsCreator, data: { userId } })))
@@ -135,8 +118,6 @@ const memoryForCreator = inngest.createFunction(
 const memoryDaily = inngest.createFunction(
   { id: 'memory-daily', triggers: [{ cron: '30 2 * * *' }] },
   async ({ step }) => {
-    const active = await step.run('check-runner', () => isActiveJobProvider('inngest'))
-    if (!active) return SKIPPED
     const creators = await step.run('list-creators', () => listMemoryCreators())
     if (creators.length > 0) {
       await step.sendEvent('start-memory', creators.map((userId) => ({ name: JOB_EVENTS.memoryCreator, data: { userId } })))
@@ -155,8 +136,6 @@ const aiScheduleRun = inngest.createFunction(
 const aiSchedulesDue = inngest.createFunction(
   { id: 'ai-schedules-due', triggers: [{ cron: '*/15 * * * *' }] },
   async ({ step }) => {
-    const active = await step.run('check-runner', () => isActiveJobProvider('inngest'))
-    if (!active) return SKIPPED
     const ids = await step.run('claim-due', () => claimDueSchedules())
     if (ids.length > 0) {
       await step.sendEvent('start-jobs', ids.map((scheduleId) => ({ name: JOB_EVENTS.aiScheduleRun, data: { scheduleId } })))
@@ -169,15 +148,13 @@ const aiSchedulesDue = inngest.createFunction(
 
 const webinarReminders = inngest.createFunction(
   { id: 'webinar-reminders', retries: 1, triggers: [{ cron: '*/15 * * * *' }] },
-  async () => (await skippedUnlessInngest()) ?? { ...(await sendWebinarReminders(jobsAppUrl())), ...(await sendDueEmailReplies()) },
+  async () => ({ ...(await sendWebinarReminders(jobsAppUrl())), ...(await sendDueEmailReplies()) }),
 )
 
 /** Lead → Automation → Follow-up, every 30 minutes, all creators in one run (no steps). */
 const leadFollowUps = inngest.createFunction(
   { id: 'lead-follow-ups', retries: 1, triggers: [{ cron: '*/30 * * * *' }] },
   async ({ logger }) => {
-    const skipped = await skippedUnlessInngest()
-    if (skipped) return skipped
     const totals = await runFollowUpsForAll()
     if (totals.errors.length > 0) logger.warn('Some follow-ups failed', { errors: totals.errors })
     return totals
@@ -186,14 +163,12 @@ const leadFollowUps = inngest.createFunction(
 
 const morningSummary = inngest.createFunction(
   { id: 'morning-summary', retries: 1, triggers: [{ cron: '30 1 * * *' }] },
-  async () => (await skippedUnlessInngest()) ?? sendMorningSummaries(jobsAppUrl()),
+  async () => sendMorningSummaries(jobsAppUrl()),
 )
 
 const reviewRequestsDaily = inngest.createFunction(
   { id: 'review-requests-daily', retries: 1, triggers: [{ cron: '0 15 * * *' }] },
   async ({ logger }) => {
-    const skipped = await skippedUnlessInngest()
-    if (skipped) return skipped
     const summary = await runReviewRequests(jobsAppUrl())
     if (summary.errors.length > 0) logger.warn('Some review requests failed', { errors: summary.errors })
     return summary
@@ -202,7 +177,7 @@ const reviewRequestsDaily = inngest.createFunction(
 
 const dailyCleanup = inngest.createFunction(
   { id: 'daily-cleanup', retries: 1, triggers: [{ cron: '0 3 * * *' }] },
-  async () => (await skippedUnlessInngest()) ?? { ...(await expirePaymentRequests()), ...(await cleanupOldRows()) },
+  async () => ({ ...(await expirePaymentRequests()), ...(await cleanupOldRows()) }),
 )
 
 /** "Test worker" in Integrations: proves the worker is connected and can reach the database. */

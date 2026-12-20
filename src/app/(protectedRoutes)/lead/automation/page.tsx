@@ -1,13 +1,18 @@
 import { Suspense } from 'react'
 import { loadAutomationData } from '@/lib/leads/automation/automationData'
 import { loadCallGuide } from '@/lib/leads/callGuide/loadCallGuide'
+import { loadMorningSummarySetting } from '@/lib/leads/morningSummarySetting'
 import { LeadDashboardSkeleton } from '../_components/LeadDashboardSkeleton'
 import { LeadSectionPage } from '../_components/LeadSectionPage'
 import { AutomationView } from './_components/AutomationView'
 
 async function AutomationLoader({ userId }: { userId: string }) {
-  const [data, callGuide] = await Promise.all([loadAutomationData(userId), loadCallGuide(userId)])
-  return <AutomationView data={data} callGuide={callGuide} />
+  const [data, callGuide, morningSummary] = await Promise.all([
+    loadAutomationData(userId),
+    loadCallGuide(userId),
+    loadMorningSummarySetting(userId),
+  ])
+  return <AutomationView data={data} callGuide={callGuide} morningSummary={morningSummary} />
 }
 
 /**

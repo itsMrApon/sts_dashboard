@@ -1,6 +1,6 @@
 import 'server-only'
 import { inngest } from '@/inngest/client'
-import { loadInngestStatus } from '@/lib/jobs/jobProvider'
+import { loadInngestStatus } from '@/lib/jobs/inngestStatus'
 
 const SEND_TIMEOUT_MS = 15_000
 

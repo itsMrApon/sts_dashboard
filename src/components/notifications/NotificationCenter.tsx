@@ -14,6 +14,7 @@ import {
   Globe2,
   MessageCircleQuestion,
   PenLine,
+  Phone,
   Radio,
   ShieldCheck,
   Sparkles,
@@ -25,7 +26,7 @@ import { approveAgentRequests, denyAgentRequests, revokeAgentToolGrant } from '@
 import { deleteScheduleAction, runScheduleNowAction, setScheduleEnabledAction } from '@/actions/aiSchedules'
 import { getCreatorNotifications } from '@/actions/notifications'
 import { setWhatsAppAi } from '@/actions/whatsapp'
-import { openMessages } from '@/components/messages/openMessages'
+import { callNextLead, openMessages } from '@/components/messages/openMessages'
 import PackagesDialog from '@/components/ReusableComponent/PlatformPackages/PackagesDialog'
 import PurpleIcon from '@/components/ReusableComponent/PurpleIcon'
 import { Button } from '@/components/ui/button'
@@ -247,6 +248,20 @@ export function NotificationCenter({ logo, subscribed }: { logo: ReactNode; subs
               <Link href="/lead/automation" onClick={() => setOpen(false)} className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline">
                 Lead automation
               </Link>
+            </div>
+
+            {/* One tap to start calling: Messages opens on the lead to call now, call guide ready. */}
+            <div className="border-border border-b px-3 py-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false)
+                  callNextLead()
+                }}
+                className="bg-foreground text-background flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-medium"
+              >
+                <Phone className="size-4" /> Call next lead
+              </button>
             </div>
 
             {data?.whatsAppAi ? (

@@ -24,6 +24,7 @@ import {
 import type { AiService, OfferKindInput, OfferSettingsView, OrderModeKey, OrderModesInput } from '@/lib/offers/offerTypes'
 import { setProjectLeadFit } from '@/actions/leadProjectLink'
 import { LEAD_SOURCE_GROUPS, cleanLeadCategories } from '@/lib/leads/projectLink/leadFit'
+import { openLeadLink } from '@/components/messages/openMessages'
 
 type Step = 0 | 1 | 2 | 3 | 4
 const TOTAL = 5
@@ -940,7 +941,7 @@ function LeadFitBox({ offer, onChanged }: { offer: OfferSettingsView; onChanged:
           <ul className="flex flex-col gap-1 text-sm">
             {offer.leadLinks.map((row) => (
               <li key={row.leadId} className="flex flex-wrap items-baseline justify-between gap-x-3">
-                <Link href={`/lead/${row.leadId}`} className="truncate underline-offset-2 hover:underline">
+                <Link href={`/lead/${row.leadId}`} onClick={(event) => openLeadLink(event, `/lead/${row.leadId}`)} className="truncate underline-offset-2 hover:underline">
                   {row.name}
                 </Link>
                 <span className="text-xs text-white/70">

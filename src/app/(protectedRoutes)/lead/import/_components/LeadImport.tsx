@@ -8,16 +8,20 @@ import { ArrowUpRight, Check, Copy, FileSpreadsheet, FileUp, FolderOpen, Loader2
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { guardAction } from '@/lib/clientActionErrors'
+import { PlainControls } from '@/components/sakuga/SakugaScope'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { ClipPathLinks, type ClipPathTile } from '@/components/ui/clip-path-links'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { saveBusinessLeadPrefs, syncBusinessLeads, syncRecentFathomMeetings } from '@/actions/callIntel'
+import { syncRecentFathomMeetings } from '@/actions/callIntel'
+import { setDefaultSearchWorkflowAction } from '@/actions/defaultSearch'
 import { readLeadAppForImport } from '@/actions/leadApps'
 import { getN8nScripts, getN8nWebhookUrl, readGoogleDriveLink, runN8nScriptForLeads } from '@/actions/leadIntel'
 import { LEAD_APP_INFO, LEAD_APP_MAPPING, type LeadAppKind } from '@/lib/leads/import/leadAppInfo'
 import type { LeadIntelData } from '@/lib/leads/import/leadIntelData'
 import type { N8nScript } from '@/lib/leads/import/n8nScripts'
+import { defaultSearchInputs, searchTypes } from '@/lib/leads/searchTypes'
 import { sheetFromCsv } from '@/lib/leads/import/parseCsv'
 import {
   IMPORT_FIELDS,
@@ -26,14 +30,14 @@ import {
   type ImportColumnMapping,
   type MappedLeadRow,
 } from '@/lib/leads/import/leadImportApps'
-import { FindLeadsDialog } from '../../_components/FindLeadsDialog'
 import { ImportMappingDialog, type PendingSheet } from '../../_components/intel/ImportMappingDialog'
 import { LEAD_INTEGRATION_LINKS } from '../../_components/leadIntegrationLinks'
+import { MapsPanel, defaultSearchState } from './MapsPanel'
 
 /** Every place leads come in from, in the order the grid shows them. */
 type App = 'N8N' | 'FATHOM' | 'GOOGLE_MAPS' | 'GOOGLE_DRIVE' | 'CSV' | 'SELLBIRD' | 'TWENTY' | 'LISTMONK' | 'MAUTIC'
 
-/** Three rows of different widths: the two that find leads, then files and n8n, then your own apps. */
+/** Three rows of different widths: the two feeds that keep bringing leads in, then one-off imports, then your own apps. */
 const ROWS: App[][] = [
   ['GOOGLE_MAPS', 'FATHOM'],
   ['N8N', 'GOOGLE_DRIVE', 'CSV', 'SELLBIRD'],
@@ -127,12 +131,13 @@ const SHEET_BADGE: Record<ImportApp, string> = {
 }
 
 /**
- * Lead → Apps: every place leads come in from, as a grid. A tile opens its own small import: run an
- * n8n workflow, bring in Fathom calls, find businesses on Maps, read a Drive link or a file, or read
- * the contacts in the creator's own Twenty, listmonk or Mautic. What comes back is matched to lead
- * fields before anything is saved. Apps that aren't connected yet send you to Integrations.
+ * Lead → Import: every place leads come in from, as a grid, beside the Default search that
+ * collects leads every morning. A tile opens its own small import: run an n8n workflow, bring in Fathom calls, find businesses on Maps, read a Drive
+ * link or a file, or read the contacts in the creator's own Twenty, listmonk or Mautic. What comes
+ * back is matched to lead fields before anything is saved. Apps not connected yet send you to
+ * Integrations.
  */
-export function LeadApps({ data }: { data: LeadIntelData }) {
+export function LeadImport({ data }: { data: LeadIntelData }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [open, setOpen] = useState<App | null>(null)
@@ -209,13 +214,44 @@ export function LeadApps({ data }: { data: LeadIntelData }) {
     }
   }
 
+  const search = data.defaultSearch
+  const n8nDaily = data.n8n.connected && Boolean(search.find.n8nScriptId)
+  const mapsState = defaultSearchState(search, data.maps.serperConfigured || n8nDaily)
+  const types = searchTypes(search.niche)
+  /** The two feeds keep running, so their tiles say where they stand. */
+  const feedDetail: Partial<Record<App, ReactNode>> = {
+    GOOGLE_MAPS: (
+      <>
+        {types.length && search.location ? (
+          <span className="block">
+            {types.slice(0, 2).join(', ')}
+            {types.length > 2 ? ` +${types.length - 2}` : ''} · {search.location}
+          </span>
+        ) : null}
+        <span className="block">{mapsState.line}</span>
+      </>
+    ),
+    FATHOM: data.fathom.connected ? (
+      <>
+        <span className="block">New calls come in by themselves</span>
+        <span className="block">{data.fathom.lastCallAt ? `Last call ${ago(data.fathom.lastCallAt)}` : 'No calls yet'}</span>
+      </>
+    ) : (
+      'Not connected'
+    ),
+  }
+
   const rows: ClipPathTile[][] = ROWS.map((row) =>
     row.map((app) => {
       const off = needsAccount(app) && !connected[app]
+      const detail = feedDetail[app]
       return {
         id: app,
         label: `${APP_LABEL[app]} · ${off ? 'not connected' : APP_HINT[app]}`,
         icon: APP_ICON[app],
+        name: detail ? APP_LABEL[app] : undefined,
+        detail,
+        muted: Boolean(detail) && off && app !== 'GOOGLE_MAPS',
         onSelect: () => setOpen(app),
       }
     }),
@@ -224,46 +260,53 @@ export function LeadApps({ data }: { data: LeadIntelData }) {
   const serverApp = open ? SERVER_APP[open] : undefined
 
   return (
-    // The page is full bleed (LeadSectionPage), so the grid runs from edge to edge of the screen.
-    <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain md:pb-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      {/* On phones the grid fills the screen down to the tab bar; recent imports sit below it. */}
-      <div className="flex min-h-full w-full flex-col gap-6 pt-2 md:min-h-0">
-        <h1 className="text-center text-xl font-semibold tracking-tight">Apps</h1>
+    <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain pb-10 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <section aria-labelledby="import-title" className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-4">
+        <div className="text-center md:text-left">
+          <h1 id="import-title" className="text-xl font-semibold tracking-tight">
+            Import
+          </h1>
+          <p className="text-muted-foreground mt-0.5 text-sm">
+            The top row keeps bringing leads in by itself. The rest are one-off imports.
+          </p>
+        </div>
+        <ClipPathLinks rows={rows} compact className="rounded-xl" />
+      </section>
 
-        <ClipPathLinks rows={rows} fillHeight className="flex-1 border-x-0 md:flex-none" />
-
-        {data.batches.length > 0 ? (
-          <div className="mx-auto w-full max-w-3xl px-4 pb-6 md:pb-0">
-            <h2 className="text-muted-foreground mb-2 text-xs font-medium tracking-wide uppercase">Recent imports</h2>
-            <ul className="divide-border divide-y rounded-xl border">
-              {data.batches.map((batch) => (
-                <li key={batch.id} className="flex items-center gap-3 px-3.5 py-2.5 text-sm">
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium">{batch.label}</div>
-                    <div className="text-muted-foreground truncate text-xs">
-                      {LEAD_APP_LABEL[batch.app]} · {batch.created} new · {batch.matched} already there · {ago(batch.createdAt)}
-                    </div>
+      {data.batches.length > 0 ? (
+        <div className="mx-auto mt-10 w-full max-w-4xl px-4">
+          <h2 className="text-muted-foreground mb-2 text-xs font-medium tracking-wide uppercase">Recent imports</h2>
+          <ul className="divide-border divide-y rounded-xl border">
+            {data.batches.map((batch) => (
+              <li key={batch.id} className="flex items-center gap-3 px-3.5 py-2.5 text-sm">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{batch.label}</div>
+                  <div className="text-muted-foreground truncate text-xs">
+                    {LEAD_APP_LABEL[batch.app]} · {batch.created} new · {batch.matched} already there · {ago(batch.createdAt)}
                   </div>
-                  <Link
-                    href={`/lead/list?batch=import:${batch.id}`}
-                    className="text-muted-foreground hover:text-foreground inline-flex flex-none items-center gap-1 text-xs"
-                  >
-                    Open <ArrowUpRight className="size-3.5" />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </div>
+                </div>
+                <Link
+                  href={`/lead/list?batch=import:${batch.id}`}
+                  className="text-muted-foreground hover:text-foreground inline-flex flex-none items-center gap-1 text-xs"
+                >
+                  Open <ArrowUpRight className="size-3.5" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       {/* An app that isn't set up: say so and point at its page in Integrations. */}
-      {open && !connected[open] ? <NotConnectedDialog app={open} onClose={() => setOpen(null)} /> : null}
+      {open && open !== 'GOOGLE_MAPS' && !connected[open] ? <NotConnectedDialog app={open} onClose={() => setOpen(null)} /> : null}
 
       <N8nDialog
         open={open === 'N8N' && connected.N8N}
         onClose={() => setOpen(null)}
         webhookUrl={data.n8n.webhookUrl}
+        search={{ niche: types[0] ?? '', location: search.location }}
+        dailyScriptId={search.find.n8nScriptId}
+        searchReady={Boolean(types.length && search.location)}
         onSheet={(title, headers, rows) => openSheet('N8N', title, headers, rows)}
       />
 
@@ -274,10 +317,12 @@ export function LeadApps({ data }: { data: LeadIntelData }) {
         lastCallAt={data.fathom.lastCallAt}
       />
 
-      {open === 'GOOGLE_MAPS' && connected.GOOGLE_MAPS ? (
-        <MapsFind
-          initialLocation={data.maps.location}
-          initialNiche={data.maps.niche}
+      {open === 'GOOGLE_MAPS' ? (
+        <MapsPanel
+          search={search}
+          serperConfigured={data.maps.serperConfigured}
+          serperLink={CONNECT_LINK.GOOGLE_MAPS!}
+          n8nDaily={n8nDaily}
           recentSearches={data.maps.recentSearches}
           onClose={() => setOpen(null)}
         />
@@ -345,13 +390,15 @@ function FolderDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="gap-4 sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        {children}
-        {footer ? <DialogFooter>{footer}</DialogFooter> : null}
+      <DialogContent className="cfg-flat max-h-[90dvh] gap-4 overflow-y-auto rounded-none sm:max-w-md">
+        <PlainControls>
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
+          </DialogHeader>
+          {children}
+          {footer ? <DialogFooter>{footer}</DialogFooter> : null}
+        </PlainControls>
       </DialogContent>
     </Dialog>
   )
@@ -383,11 +430,20 @@ function N8nDialog({
   open,
   onClose,
   webhookUrl,
+  search,
+  dailyScriptId,
+  searchReady,
   onSheet,
 }: {
   open: boolean
   onClose: () => void
   webhookUrl: string | null
+  /** The Default search, filled into inputs whose names fit (niche, city, …). */
+  search: { niche: string; location: string }
+  /** The workflow that runs every morning into the Default search batch, if any. */
+  dailyScriptId: string | null
+  /** The Maps tile has what to look for and where, which a morning run fills in. */
+  searchReady: boolean
   onSheet: (title: string, headers: string[], rows: string[][]) => void
 }) {
   const [scripts, setScripts] = useState<N8nScript[] | null>(null)
@@ -398,6 +454,8 @@ function N8nDialog({
   const [copied, setCopied] = useState(false)
   const [loading, startLoading] = useTransition()
   const [running, startRunning] = useTransition()
+  const [savingDaily, startSavingDaily] = useTransition()
+  const router = useRouter()
 
   // Read the workflows each time the folder opens, so one added in n8n a minute ago shows up.
   useEffect(() => {
@@ -480,19 +538,58 @@ function N8nDialog({
                 type="button"
                 role="radio"
                 aria-checked={chosen === s.id}
-                onClick={() => setChosen(s.id)}
+                onClick={() => {
+                  setChosen(s.id)
+                  setInputs((prev) => ({ ...defaultSearchInputs(s.inputs, search), ...prev }))
+                }}
                 className={cn(
                   'w-full rounded-lg border px-3 py-2 text-left transition-colors',
                   chosen === s.id ? 'border-foreground/50 bg-muted' : 'hover:bg-muted/50',
                 )}
               >
-                <div className="text-sm font-medium">{s.name}</div>
+                <div className="flex items-center justify-between gap-2 text-sm font-medium">
+                  {s.name}
+                  {dailyScriptId === s.id ? (
+                    <span className="text-muted-foreground font-mono text-[10px] font-normal tracking-wider uppercase">Every morning</span>
+                  ) : null}
+                </div>
                 {s.description ? <div className="text-muted-foreground line-clamp-2 text-xs">{s.description}</div> : null}
               </button>
             </li>
           ))}
         </ul>
       )}
+
+      {script ? (
+        <div className="flex items-center justify-between gap-4 border px-3 py-2.5">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">Run it every morning</p>
+            <p className="text-muted-foreground text-xs">
+              {searchReady
+                ? 'Adds to the Google Maps batch, with the same kind of business and place.'
+                : 'Set what to look for on the Google Maps tile first.'}
+            </p>
+          </div>
+          <Switch
+            checked={dailyScriptId === script.id}
+            disabled={savingDaily || (!searchReady && dailyScriptId !== script.id)}
+            aria-label={`Run ${script.name} every morning`}
+            onCheckedChange={(on) =>
+              startSavingDaily(
+                guardAction(async () => {
+                  const res = await setDefaultSearchWorkflowAction(on ? script.id : null)
+                  if (!res.ok) {
+                    toast.error(res.error)
+                    return
+                  }
+                  toast.success(on ? `${script.name} runs every morning` : 'Stopped the morning run')
+                  router.refresh()
+                }),
+              )
+            }
+          />
+        </div>
+      ) : null}
 
       {script?.inputs.length ? (
         <div className="space-y-2">
@@ -619,58 +716,6 @@ function FathomDialog({
         ))}
       </div>
     </FolderDialog>
-  )
-}
-
-function MapsFind({
-  initialLocation,
-  initialNiche,
-  recentSearches,
-  onClose,
-}: {
-  initialLocation: string
-  initialNiche: string
-  recentSearches: Array<{ location: string; niche: string }>
-  onClose: () => void
-}) {
-  const router = useRouter()
-  const [location, setLocation] = useState(initialLocation)
-  const [niche, setNiche] = useState(initialNiche)
-  const [pending, startTransition] = useTransition()
-
-  return (
-    <FindLeadsDialog
-      open
-      onOpenChange={(next) => !next && onClose()}
-      location={location}
-      niche={niche}
-      onLocationChange={setLocation}
-      onNicheChange={setNiche}
-      recentSearches={recentSearches}
-      serperConfigured
-      pending={pending}
-      onSubmit={() =>
-        startTransition(
-          guardAction(async () => {
-            const saved = await saveBusinessLeadPrefs({ location, niche })
-            if (!saved.ok) {
-              toast.error(saved.error || 'Couldn’t save the search.')
-              return
-            }
-            const res = await syncBusinessLeads()
-            if (!res.ok) {
-              toast.error(res.error || 'The search failed.')
-              return
-            }
-            toast.success(`Found ${res.data?.count ?? 0} businesses, ${res.data?.created ?? 0} new`, {
-              action: { label: 'Open in List', onClick: () => router.push('/lead/list') },
-            })
-            onClose()
-            router.refresh()
-          }),
-        )
-      }
-    />
   )
 }
 

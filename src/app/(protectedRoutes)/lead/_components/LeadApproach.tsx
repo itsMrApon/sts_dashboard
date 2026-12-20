@@ -3,10 +3,9 @@
 import Link from 'next/link'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { CalendarClock, Check, Loader2, Search, UserCheck } from 'lucide-react'
+import { CalendarClock, Check, Loader2, Search } from 'lucide-react'
 import { approveLead, removeLeadApproval, setLeadOutcome } from '@/actions/leadApproach'
-import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
+import { cardButton, cardChoice, cardField, cardHint, cardInset, cardLabel } from '@/components/messages/leadCardStyles'
 import { guardAction } from '@/lib/clientActionErrors'
 import {
   APPROACH_CHANNELS,
@@ -61,12 +60,27 @@ function channelReady(lead: LeadProfileData, channel: ApproachChannel): string |
   return null
 }
 
+/** Where an approved lead stands: the card's label in Messages. Null = not approved yet. */
+export function approachStatus(lead: LeadProfileData): { tone: 'done' | 'muted' | 'ready' | 'missed' | 'booked'; text: string } | null {
+  const approach = lead.approach
+  if (approach?.outcome === 'WON') return { tone: 'done', text: `Won${approach.outcomeAt ? ` ${when(approach.outcomeAt)}` : ''}` }
+  if (approach?.outcome === 'NOT_A_FIT') return { tone: 'muted', text: 'Not a fit' }
+  if (!approach?.approvedAt) return null
+  if (approach.approachedAt) return { tone: 'done', text: `Approached ${when(approach.approachedAt)}` }
+  if (!approach.approachAt) return { tone: 'ready', text: 'Waiting in Ready to approach' }
+  return approachState(new Date(approach.approachAt), null) === 'missed'
+    ? { tone: 'missed', text: `Missed ${when(approach.approachAt)}` }
+    : { tone: 'booked', text: `Booked ${when(approach.approachAt)}` }
+}
+
 /**
- * The lead page's Approve step: after studying the lead (background below, their socials), the
+ * The lead's Approve step (a card in the lead's chat in Messages): after studying the lead (background below, their socials), the
  * creator writes how to approach them. Approved leads wait in Ready to approach on Lead → Calendar.
  */
-export function LeadApproach({ lead }: { lead: LeadProfileData }) {
+export function LeadApproach({ lead, onChanged }: { lead: LeadProfileData; onChanged?: () => void }) {
   const router = useRouter()
+  // In Messages the panel reloads itself; on a page, the page does.
+  const refresh = onChanged ?? (() => router.refresh())
   const [pending, startTransition] = useTransition()
   const approach = lead.approach
   const approved = Boolean(approach?.approvedAt)
@@ -94,7 +108,7 @@ export function LeadApproach({ lead }: { lead: LeadProfileData }) {
           action: { label: 'Calendar', onClick: () => router.push('/lead/calendar') },
         })
         setEditing(false)
-        router.refresh()
+        refresh()
       }),
     )
 
@@ -109,7 +123,7 @@ export function LeadApproach({ lead }: { lead: LeadProfileData }) {
         toast.success(outcome === 'WON' ? 'Won' : outcome === 'NOT_A_FIT' ? 'Marked not a fit' : 'Reopened', {
           description: outcome ? 'Any follow-up emails stop.' : undefined,
         })
-        router.refresh()
+        refresh()
       }),
     )
 
@@ -122,108 +136,74 @@ export function LeadApproach({ lead }: { lead: LeadProfileData }) {
           return
         }
         toast.success('Off the calendar')
-        router.refresh()
+        refresh()
       }),
     )
 
-  // Where an approved lead stands on the calendar.
-  const status = (() => {
-    if (approach?.outcome === 'WON') return { tone: 'done', text: `Won${approach.outcomeAt ? ` ${when(approach.outcomeAt)}` : ''}` }
-    if (approach?.outcome === 'NOT_A_FIT') return { tone: 'muted', text: 'Not a fit' }
-    if (!approach?.approvedAt) return null
-    if (approach.approachedAt) return { tone: 'done', text: `Approached ${when(approach.approachedAt)}` }
-    if (!approach.approachAt) return { tone: 'ready', text: 'Waiting in Ready to approach' }
-    return approachState(new Date(approach.approachAt), null) === 'missed'
-      ? { tone: 'missed', text: `Missed ${when(approach.approachAt)} · back in Ready` }
-      : { tone: 'booked', text: `Booked ${when(approach.approachAt)}` }
-  })()
 
   return (
-    <section className="mx-auto w-full max-w-5xl border border-border" aria-labelledby="lead-approach-title">
-      <header className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3">
-        <UserCheck className={cn('h-4 w-4', approved ? 'text-indigo-400' : 'text-muted-foreground')} aria-hidden />
-        <h2 id="lead-approach-title" className="text-sm font-semibold">
-          {approved ? 'Approved to approach' : 'Approve to approach'}
-        </h2>
-        {status ? (
-          <span
-            className={cn(
-              'font-mono text-[10px] tracking-[0.14em] uppercase',
-              status.tone === 'missed' ? 'text-amber-400' : status.tone === 'done' ? 'text-emerald-400' : 'text-muted-foreground',
-            )}
-          >
-            {status.text}
-          </span>
-        ) : null}
-        {approved ? (
-          <Button asChild size="sm" variant="outline" className="ml-auto h-8">
-            <Link href="/lead/calendar">
-              <CalendarClock className="h-3.5 w-3.5" aria-hidden />
-              Calendar
-            </Link>
-          </Button>
-        ) : null}
-      </header>
-
+    <div className="flex flex-col gap-3">
       {(approved || closed) && !formOpen && approach ? (
-        <div className="flex flex-col gap-3 px-4 py-3">
-          <p className={cn('text-sm', !approved && 'hidden')}>
-            <span className="text-muted-foreground">How: </span>
-            {approachChannelLabel(approach.channel)}
-            <span className="text-muted-foreground"> · Priority: </span>
-            {APPROACH_PRIORITIES.find((item) => item.id === approach.priority)?.label ?? 'Normal'}
-          </p>
-          {approach.note ? <p className="border border-border bg-muted/20 px-3 py-2 text-sm whitespace-pre-wrap">{approach.note}</p> : null}
-          {followUpLine(approach) ? <p className="text-xs text-muted-foreground">{followUpLine(approach)}</p> : null}
-          <div className="flex flex-wrap gap-2">
+        <>
+          {approved ? (
+            <p className="text-[0.875rem]/[1.25rem]">
+              <span className="text-(color:--chatcn-fg-subtle)">How: </span>
+              {approachChannelLabel(approach.channel)}
+              <span className="text-(color:--chatcn-fg-subtle)"> · Priority: </span>
+              {APPROACH_PRIORITIES.find((item) => item.id === approach.priority)?.label ?? 'Normal'}
+            </p>
+          ) : null}
+          {approach.note ? <p className={cn(cardInset, 'whitespace-pre-wrap')}>{approach.note}</p> : null}
+          {followUpLine(approach) ? <p className={cardHint}>{followUpLine(approach)}</p> : null}
+          <div className="flex flex-wrap gap-1.5">
             {approach.outcome ? (
-              <Button size="sm" variant="outline" disabled={pending} onClick={() => markOutcome(null)}>
+              <button type="button" className={cardButton()} disabled={pending} onClick={() => markOutcome(null)}>
                 Reopen
-              </Button>
+              </button>
             ) : approach.approachedAt ? (
               <>
-                <Button size="sm" disabled={pending} onClick={() => markOutcome('WON')}>
+                <button type="button" className={cardButton('primary')} disabled={pending} onClick={() => markOutcome('WON')}>
                   Won
-                </Button>
-                <Button size="sm" variant="outline" disabled={pending} onClick={() => markOutcome('NOT_A_FIT')}>
+                </button>
+                <button type="button" className={cardButton()} disabled={pending} onClick={() => markOutcome('NOT_A_FIT')}>
                   Not a fit
-                </Button>
+                </button>
               </>
             ) : null}
             {approach.outcome ? null : approach.approachedAt ? (
-              <Button size="sm" disabled={pending} onClick={() => setEditing('again')}>
+              <button type="button" className={cardButton('primary')} disabled={pending} onClick={() => setEditing('again')}>
                 Approach again
-              </Button>
+              </button>
             ) : (
-              <Button size="sm" variant="outline" disabled={pending} onClick={() => setEditing('plan')}>
+              <button type="button" className={cardButton()} disabled={pending} onClick={() => setEditing('plan')}>
                 Edit plan
-              </Button>
+              </button>
             )}
+            {approved ? (
+              <Link href="/lead/calendar" className={cardButton()}>
+                <CalendarClock aria-hidden />
+                Calendar
+              </Link>
+            ) : null}
             {approach.outcome ? null : (
-              <Button size="sm" variant="ghost" disabled={pending} onClick={remove}>
+              <button type="button" className={cardButton('ghost')} disabled={pending} onClick={remove}>
                 Remove approval
-              </Button>
+              </button>
             )}
           </div>
-        </div>
+        </>
       ) : (
-        <div className="flex flex-col gap-4 px-4 py-4">
+        <>
           {!approved ? (
             <div className="flex flex-col gap-2">
-              <p className="text-sm text-muted-foreground">
-                Study them first: the background below, their website and socials. Then write how you&rsquo;ll approach them. Approved leads
-                wait on the calendar for a time.
+              <p className="text-[0.875rem]/[1.25rem] text-(color:--chatcn-fg-muted)">
+                Study them first: ask about them below, look at their website and socials. Then write how you&rsquo;ll approach them.
+                Approved leads wait on the calendar for a time.
               </p>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Search className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+                <Search className="size-3.5 text-(color:--chatcn-fg-subtle)" aria-hidden />
                 {studyLinks(lead).map((link) => (
-                  <a
-                    key={link.label}
-                    href={link.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="border border-border px-2.5 py-1 text-xs transition-colors hover:bg-muted/50"
-                  >
+                  <a key={link.label} href={link.href} target="_blank" rel="noreferrer" className={cn(cardButton(), 'h-7 px-3')}>
                     {link.label}
                   </a>
                 ))}
@@ -232,25 +212,21 @@ export function LeadApproach({ lead }: { lead: LeadProfileData }) {
           ) : null}
 
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium">How will you reach them?</span>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="How to reach them">
+            <span className={cardLabel}>How will you reach them?</span>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="radiogroup" aria-label="How to reach them">
               {APPROACH_CHANNELS.map((item) => {
                 const missing = channelReady(lead, item.id)
-                const on = channel === item.id
                 return (
                   <button
                     key={item.id}
                     type="button"
                     role="radio"
-                    aria-checked={on}
+                    aria-checked={channel === item.id}
                     onClick={() => setChannel(item.id)}
-                    className={cn(
-                      'flex flex-col items-start border px-3 py-2 text-left text-sm transition-colors',
-                      on ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted/50',
-                    )}
+                    className={cn(cardChoice(channel === item.id), 'flex flex-col items-start')}
                   >
                     {item.label}
-                    {missing ? <span className="text-[11px] text-muted-foreground">{missing}</span> : null}
+                    {missing ? <span className={cardHint}>{missing}</span> : null}
                   </button>
                 )
               })}
@@ -258,8 +234,8 @@ export function LeadApproach({ lead }: { lead: LeadProfileData }) {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium">Priority</span>
-            <div className="flex gap-2" role="radiogroup" aria-label="Priority">
+            <span className={cardLabel}>Priority</span>
+            <div className="flex gap-1.5" role="radiogroup" aria-label="Priority">
               {APPROACH_PRIORITIES.map((item) => (
                 <button
                   key={item.id}
@@ -267,10 +243,7 @@ export function LeadApproach({ lead }: { lead: LeadProfileData }) {
                   role="radio"
                   aria-checked={priority === item.id}
                   onClick={() => setPriority(item.id)}
-                  className={cn(
-                    'border px-3 py-1.5 text-sm transition-colors',
-                    priority === item.id ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted/50',
-                  )}
+                  className={cardChoice(priority === item.id)}
                 >
                   {item.label}
                 </button>
@@ -279,34 +252,35 @@ export function LeadApproach({ lead }: { lead: LeadProfileData }) {
           </div>
 
           <label className="flex flex-col gap-1.5">
-            <span className="flex items-baseline justify-between text-xs font-medium">
+            <span className={cn(cardLabel, 'flex items-baseline justify-between')}>
               What will you say or offer?
-              <span className="font-mono text-[10px] text-muted-foreground">
+              <span className="font-mono tabular-nums">
                 {note.length}/{APPROACH_NOTE_MAX}
               </span>
             </span>
-            <Textarea
+            <textarea
               value={note}
               maxLength={APPROACH_NOTE_MAX}
-              rows={4}
+              rows={3}
               placeholder="What you found and your opening. e.g. No online booking on their site; offer the booking page. Ask for the owner, Sara."
               onChange={(event) => setNote(event.target.value)}
+              className={cn(cardField, 'resize-none')}
             />
           </label>
 
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={pending || note.trim().length < 3} onClick={save}>
-              {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Check className="h-3.5 w-3.5" aria-hidden />}
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={cardButton('primary')} disabled={pending || note.trim().length < 3} onClick={save}>
+              {pending ? <Loader2 className="animate-spin" aria-hidden /> : <Check aria-hidden />}
               {approved && editing === 'plan' ? 'Save plan' : 'Approve'}
-            </Button>
+            </button>
             {approved ? (
-              <Button size="sm" variant="ghost" disabled={pending} onClick={() => setEditing(false)}>
+              <button type="button" className={cardButton('ghost')} disabled={pending} onClick={() => setEditing(false)}>
                 Cancel
-              </Button>
+              </button>
             ) : null}
           </div>
-        </div>
+        </>
       )}
-    </section>
+    </div>
   )
 }

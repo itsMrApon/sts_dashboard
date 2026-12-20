@@ -58,6 +58,10 @@ export type InboxThread = {
   deletable: boolean
   /** The channels in it: one for a channel thread, every channel the person used for a lead thread. */
   channels: InboxSource[]
+  /** A lead's own AI chat (`assistant:lead:<id>`): asked about them, and told what they said on a call. */
+  leadNotes?: boolean
+  /** "What your AI learned": it asks about one waiting memory at a time; the answer goes to the Brain. */
+  memoryReview?: boolean
 }
 
 export type InboxMessage = {
@@ -101,6 +105,8 @@ export type ThreadDetail = InboxThread & {
   /** Lead threads: every channel a reply can go on, and the one picked by default. */
   replyChannels?: ReplyChannel[]
   replyVia?: InboxSource
+  /** Lead threads: their own AI chat, once it has been started. */
+  notesThreadId?: string | null
 }
 
 const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -116,6 +122,13 @@ const LEAD_PREFIX = 'lead:'
 export const leadThreadId = (leadId: string) => `${LEAD_PREFIX}${leadId}`
 const leadIdOf = (threadId: string) => {
   const id = threadId.startsWith(LEAD_PREFIX) ? threadId.slice(LEAD_PREFIX.length) : ''
+  return isUuid(id) ? id : null
+}
+/** A lead's own AI chat: the stored conversation's key. */
+const LEAD_NOTES_PREFIX = 'assistant:lead:'
+export const leadNotesKey = (leadId: string) => `${LEAD_NOTES_PREFIX}${leadId}`
+const leadIdOfNotes = (externalId: string) => {
+  const id = externalId.startsWith(LEAD_NOTES_PREFIX) ? externalId.slice(LEAD_NOTES_PREFIX.length) : ''
   return isUuid(id) ? id : null
 }
 /** Channels where the business's AI answers on its own (and you can take over). */
@@ -238,6 +251,9 @@ function describeConversation(c: Conversation, index: LeadIndex, contacts: Await
   } else if (source === 'email') {
     title = key
     lead = index.byEmail.get(key.toLowerCase()) ?? null
+  } else if (source === 'assistant' && leadIdOfNotes(c.externalId)) {
+    lead = index.byId.get(leadIdOfNotes(c.externalId)!) ?? null
+    title = lead?.name ?? 'Lead'
   } else if (source === 'assistant') {
     const firstAsk = readStoredMessages(c.messages).find((m) => m.role === 'user')?.content.trim()
     title = c.title?.trim() || (firstAsk ? firstAsk.replace(/\s+/g, ' ').slice(0, 48) : 'New chat')
@@ -278,9 +294,11 @@ function describeConversation(c: Conversation, index: LeadIndex, contacts: Await
     context,
     pinned: Boolean(c.pinnedAt),
     archived: isArchived(c.archivedAt, summary.lastAt),
-    mine: source === 'assistant',
+    mine: source === 'assistant' && !lead,
     deletable: true,
     channels: [source, ...vias],
+    ...(source === 'assistant' && lead ? { leadNotes: true } : {}),
+    ...(c.externalId === 'assistant:memory-review' ? { memoryReview: true, mine: false } : {}),
   }
 }
 
@@ -377,17 +395,25 @@ export async function listInbox(userId: string): Promise<InboxThread[]> {
     })
     .filter((t) => t.preview)
 
-  // One row per person: everything linked to the same lead folds into their thread.
+  // One row per person: everything linked to the same lead folds into their thread, their own AI
+  // chat too (it keeps the row near the top while you work on them, but never shows them waiting).
   const people = new Map<string, InboxThread[]>()
+  const notes = new Map<string, InboxThread>()
   const threads: InboxThread[] = []
   for (const t of rows) {
-    if (!t.lead || t.source === 'assistant') {
-      threads.push(t)
-      continue
-    }
-    people.set(t.lead.id, [...(people.get(t.lead.id) ?? []), t])
+    if (t.leadNotes && t.lead) notes.set(t.lead.id, t)
+    else if (!t.lead || t.source === 'assistant') threads.push(t)
+    else people.set(t.lead.id, [...(people.get(t.lead.id) ?? []), t])
   }
-  for (const members of people.values()) threads.push(personRow(members[0]!.lead!, members))
+  for (const [leadId, members] of people) {
+    const row = personRow(members[0]!.lead!, members)
+    const note = notes.get(leadId)
+    notes.delete(leadId)
+    threads.push(note && (note.lastAt ?? '') > (row.lastAt ?? '') ? { ...row, lastAt: note.lastAt } : row)
+  }
+  for (const note of notes.values()) {
+    threads.push({ ...note, id: leadThreadId(note.lead!.id), mine: false, leadNotes: undefined, channels: [] })
+  }
   return threads.sort(byLatest)
 }
 
@@ -442,12 +468,13 @@ async function leadCalls(userId: string, leadId: string, seen: Set<string>): Pro
  */
 async function loadLeadThread(userId: string, leadId: string): Promise<ThreadDetail | null> {
   const index = await leadIndex(userId)
-  const [row, members] = await Promise.all([
+  const [row, members, notesRows] = await Promise.all([
     prismaClient.callIntelLead.findFirst({
       where: { id: leadId, userId },
       select: { id: true, name: true, company: true, outboundStatus: true, email: true, phone: true },
     }),
     leadMembers(userId, leadId, index),
+    ownedConversations(userId, { externalIds: [leadNotesKey(leadId)] }),
   ])
   if (!row) return null
   const lead = leadView(row)
@@ -610,6 +637,7 @@ async function loadLeadThread(userId: string, leadId: string): Promise<ThreadDet
     replyChannels,
     replyVia: via?.source,
     draft: draft ? toDraftView(draft) : null,
+    notesThreadId: notesRows[0]?.id ?? null,
   }
 }
 
@@ -628,7 +656,12 @@ async function loadThreadWithoutDraft(userId: string, threadId: string, known?: 
   const stored = readStoredMessages(conversation.messages)
   const messages = toInboxMessages(stored, '', thread.source === 'assistant')
   if (thread.source === 'assistant') {
-    return { ...thread, messages: await withAgentRequestStates(userId, messages), canReply: true, replyNote: 'Type / to pick an app. Changes wait for you to allow them.' }
+    const replyNote = thread.leadNotes
+      ? 'Only you and your AI see this. Ask about them, or type what they told you and it is saved on the lead.'
+      : thread.memoryReview
+        ? 'Keep, drop, or type the right version. It goes to Brain → Memory.'
+        : 'Type / to pick an app. Changes wait for you to allow them.'
+    return { ...thread, messages: await withAgentRequestStates(userId, messages), canReply: true, replyNote }
   }
   if (thread.source === 'instagram') {
     return { ...thread, messages, canReply: false, replyNote: 'Instagram replies now run in your OpenReply (Integrations → Partner apps).' }
@@ -911,6 +944,19 @@ export async function createAssistantChat(userId: string): Promise<{ threadId: s
   return { threadId: conversation.id }
 }
 
+/** A lead's own AI chat, made the first time it is used. Returns its id, or null for another's lead. */
+export async function ensureLeadNotesChat(userId: string, leadId: string): Promise<string | null> {
+  if (!isUuid(leadId)) return null
+  const owned = await prismaClient.callIntelLead.findFirst({ where: { id: leadId, userId }, select: { id: true } })
+  if (!owned) return null
+  const [existing] = await ownedConversations(userId, { externalIds: [leadNotesKey(leadId)] })
+  if (existing) return existing.id
+  const business = await getCreatorBusiness(userId)
+  if (!business) throw new Error('Set up your business first.')
+  const conversation = await appendToConversation({ roomName: business.roomName, userId, externalId: leadNotesKey(leadId), messages: [] })
+  return conversation.id
+}
+
 /* ------------------------------------------------------------ list state */
 
 /**
@@ -926,6 +972,15 @@ async function conversationForState(userId: string, threadId: string) {
   return found ?? null
 }
 
+/** Every stored conversation in a lead's thread: theirs, and their AI chat. */
+async function leadConversationIds(userId: string, leadId: string): Promise<string[]> {
+  const [members, notes] = await Promise.all([
+    leadMembers(userId, leadId, await leadIndex(userId)),
+    ownedConversations(userId, { externalIds: [leadNotesKey(leadId)] }),
+  ])
+  return [...members.map((m) => m.id), ...notes.map((n) => n.id)]
+}
+
 /** Pin, archive (or bring back) a thread, or rename one of the creator's own AI chats. */
 export async function setThreadState(
   userId: string,
@@ -935,10 +990,10 @@ export async function setThreadState(
   const leadId = leadIdOf(threadId)
   if (leadId) {
     if (input.title !== undefined) throw new Error('Only your own chats can be renamed.')
-    // A person: every one of their conversations pins or archives together.
-    const members = await leadMembers(userId, leadId, await leadIndex(userId))
-    if (!members.length) throw new Error('That conversation is gone.')
-    for (const member of members) await setThreadState(userId, member.id, input)
+    // A person: every one of their conversations (and their AI chat) pins or archives together.
+    const ids = await leadConversationIds(userId, leadId)
+    if (!ids.length) throw new Error('That conversation is gone.')
+    for (const id of ids) await setThreadState(userId, id, input)
     return
   }
   const conversation = await conversationForState(userId, threadId)
@@ -965,8 +1020,8 @@ export async function setThreadState(
 export async function deleteThread(userId: string, threadId: string) {
   const leadId = leadIdOf(threadId)
   if (leadId) {
-    // A person: every one of their conversations goes.
-    for (const member of await leadMembers(userId, leadId, await leadIndex(userId))) await deleteThread(userId, member.id)
+    // A person: every one of their conversations goes, and their AI chat.
+    for (const id of await leadConversationIds(userId, leadId)) await deleteThread(userId, id)
     return
   }
   const conversation = await conversationForState(userId, threadId)

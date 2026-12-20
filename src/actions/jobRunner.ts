@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { onAuthenticateUser } from '@/actions/auth'
 import { isPlatformOwner } from '@/lib/platform/platformOwner'
-import { loadInngestStatus, setActiveJobProvider, type JobProvider } from '@/lib/jobs/jobProvider'
+import { loadInngestStatus } from '@/lib/jobs/inngestStatus'
 import { JOB_EVENTS } from '@/inngest/client'
 import { sendInngestEvent } from '@/lib/jobs/inngestEvents'
 
@@ -17,15 +17,16 @@ async function requireOwner(): Promise<{ userId: string } | null> {
   return { userId: auth.user.id }
 }
 
-/** Makes trigger.dev or Inngest the one that runs the scheduled jobs. Takes effect at the next run. */
-export async function setJobRunner(provider: JobProvider): Promise<Result> {
+/** Starts the daily lead jobs now instead of waiting for 01:00 UTC. */
+export async function runDailyLeadJobsNow(): Promise<Result> {
   const owner = await requireOwner()
-  if (!owner) return { ok: false, error: 'Only platform owners can change the job runner.' }
-  if (provider !== 'trigger' && provider !== 'inngest') return { ok: false, error: 'Unknown job runner.' }
-  await setActiveJobProvider(provider, owner.userId)
-  revalidatePath('/integrations/cron-jobs')
-  revalidatePath('/integrations')
-  return { ok: true, message: `${provider === 'inngest' ? 'Inngest' : 'trigger.dev'} now runs the jobs, from the next scheduled run.` }
+  if (!owner) return { ok: false, error: 'Only platform owners can start jobs.' }
+  try {
+    await sendInngestEvent(JOB_EVENTS.leadIntelRunAll)
+    return { ok: true, message: 'Daily lead jobs started. Follow them in the Inngest dashboard.' }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Inngest did not accept the event.' }
+  }
 }
 
 /** Sends a ping and waits for the worker to write back: proves Inngest, the worker and the database. */

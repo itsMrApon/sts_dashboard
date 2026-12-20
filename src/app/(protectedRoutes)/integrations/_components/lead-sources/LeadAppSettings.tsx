@@ -38,7 +38,7 @@ const AUTH_LINE: Record<LeadAppKind, string> = {
 /**
  * Integrations → Twenty, listmonk or Mautic, on the shared integration page: the walkthrough and
  * prompts up top, then the address, the key (or login) and Connect as three cards. Saving checks
- * them with one small read first, so a saved connection is one that works. Importing is on Lead → Apps.
+ * them with one small read first, so a saved connection is one that works. Importing is on Lead → Import.
  */
 export function LeadAppSettings({
   kind,
@@ -73,9 +73,9 @@ export function LeadAppSettings({
         toast.success(`${info.label} ${connected ? 'saved' : 'connected'}`, {
           description:
             total === null
-              ? 'Import its contacts from Lead → Apps.'
-              : `${total.toLocaleString('en-US')} contacts ready to import from Lead → Apps.`,
-          action: { label: 'Open Lead → Apps', onClick: () => router.push('/lead/apps') },
+              ? 'Import its contacts from Lead → Import.'
+              : `${total.toLocaleString('en-US')} contacts ready to import from Lead → Import.`,
+          action: { label: 'Open Lead → Import', onClick: () => router.push('/lead/import') },
         })
         setValues({})
         router.refresh()
@@ -164,7 +164,7 @@ export function LeadAppSettings({
       id: 'connect',
       title: connected ? 'Connection live' : 'Connect this workspace',
       description: connected
-        ? `${info.label} is connected. ${info.imports} Import them from Lead → Apps.`
+        ? `${info.label} is connected. ${info.imports} Import them from Lead → Import.`
         : `Paste the address and ${info.fields.map((field) => field.label.toLowerCase()).join(' and ')} above, then Connect. STS checks them with one small read before it saves.`,
       icon: Activity,
       accent: 'text-rose-400',
@@ -172,7 +172,7 @@ export function LeadAppSettings({
       proof: {
         label: 'What comes in',
         lines: [
-          { text: `Lead → Apps → ${info.label}`, dim: false },
+          { text: `Lead → Import → ${info.label}`, dim: false },
           { text: 'name, email, phone, company', dim: true },
           { text: 'position, website, address, notes', dim: true },
         ],
@@ -187,7 +187,7 @@ export function LeadAppSettings({
               <button type="button" disabled={pending} onClick={disconnect} className={landingButton.danger}>
                 Disconnect
               </button>
-              <Link href="/lead/apps" className={landingButton.light}>
+              <Link href="/lead/import" className={landingButton.light}>
                 Import contacts
               </Link>
             </>
@@ -202,8 +202,8 @@ export function LeadAppSettings({
       label={info.label}
       backLabel="All partners"
       headerAction={
-        <Link href="/lead/apps" className={landingHeaderAction}>
-          Lead → Apps
+        <Link href="/lead/import" className={landingHeaderAction}>
+          Lead → Import
         </Link>
       }
       badge={`${info.label} integration`}

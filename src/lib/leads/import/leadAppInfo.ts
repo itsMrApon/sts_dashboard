@@ -1,7 +1,7 @@
 import type { ImportApp, ImportColumnMapping } from './leadImportApps'
 
 /**
- * The self-hosted apps a creator connects in Integrations and imports contacts from on Lead → Apps:
+ * The self-hosted apps a creator connects in Integrations and imports contacts from on Lead → Import:
  * Twenty (CRM), listmonk (newsletter) and Mautic (email marketing). Client-safe: names, fields and
  * help text only. The requests themselves are in leadAppClients.ts (server only).
  */
@@ -25,7 +25,7 @@ export type LeadAppInfo = {
   fields: LeadAppSecretField[]
   /** Where the creator finds what to paste, shown under the form. */
   help: string
-  /** What one import brings in, shown in its Lead → Apps dialog. */
+  /** What one import brings in, shown in its Lead → Import dialog. */
   imports: string
 }
 

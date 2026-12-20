@@ -6,7 +6,7 @@ import { prismaClient } from '@/lib/prismaClient'
 /**
  * Scheduled /ai jobs: "every weekday at 8, tell me who is waiting". A schedule keeps the job in
  * the creator's words, the days and local time it runs, and the Messages chat its runs post into.
- * The background runner (src/trigger/aiSchedules.ts, src/inngest) checks every 15 minutes; this
+ * The background runner (src/inngest/functions.ts) checks every 15 minutes; this
  * file owns the time maths and the rows. Running a job is lib/operator/scheduleRunner.ts.
  */
 

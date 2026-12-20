@@ -273,7 +273,7 @@ export async function testLeadAppConnection(kind: LeadAppKind, connection: LeadA
   return sheet.total
 }
 
-/** The address of each app the creator connected, or null. For Integrations and Lead → Apps. */
+/** The address of each app the creator connected, or null. For Integrations and Lead → Import. */
 export async function loadLeadAppUrls(userId: string): Promise<Record<LeadAppKind, string | null>> {
   const rows = await prismaClient.workspacePartnerConnector.findMany({
     where: { userId, kind: { in: [...LEAD_APP_KINDS] }, enabled: true },

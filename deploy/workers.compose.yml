@@ -37,8 +37,8 @@ services:
     init: true
     mem_limit: 1536m
     # The app reaches it at http://sts-scrape-agent:8100. The port is also published on the
-    # server's loopback only, so the Cloudflare tunnel can serve it as scrape.sudotechserve.com
-    # for the trigger.dev jobs. Every call still needs SCRAPE_AGENT_API_KEY.
+    # server's loopback only, so the Cloudflare tunnel can serve it as scrape.sudotechserve.com.
+    # Every call still needs SCRAPE_AGENT_API_KEY.
     ports:
       - "127.0.0.1:8100:8100"
     networks: [sts]

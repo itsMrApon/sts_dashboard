@@ -10,13 +10,13 @@ const FOLDERS = [
   { key: 'LIST', label: 'List', hint: 'every lead, scored, with its case file', href: '/lead/list' },
   { key: 'AUTOMATION', label: 'Automation', hint: 'find the best leads and act on them', href: '/lead/automation' },
   { key: 'CALENDAR', label: 'Calendar', hint: 'outreach, meetings and follow-ups', href: '/lead/calendar' },
-  { key: 'APPS', label: 'Apps', hint: 'bring leads in from n8n, Fathom, Maps, files and your own apps', href: '/lead/apps' },
+  { key: 'APPS', label: 'Import', hint: 'bring leads in from Google Maps, n8n, Fathom, files and your own apps', href: '/lead/import' },
 ] as const
 type Folder = (typeof FOLDERS)[number]
 
 /**
  * /lead: a tray of folders, one per Lead section. Hover pulls a folder up, a click opens its page.
- * Where leads come in from (n8n, Fathom, Maps, files, Twenty, listmonk, Mautic) is Lead → Apps.
+ * Where leads come in from (n8n, Fathom, Maps, files, Twenty, listmonk, Mautic) is Lead → Import.
  */
 export function LeadIntel() {
   const router = useRouter()

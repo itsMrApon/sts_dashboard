@@ -109,15 +109,6 @@ export function filterCurated(
     .slice(0, limit)
 }
 
-export function buildMapsFindPreview(niche: string, location: string): string {
-  const n = niche.trim()
-  const loc = location.trim()
-  if (n && loc) return `${n} in ${loc}`
-  if (n) return `${n} in …`
-  if (loc) return `… in ${loc}`
-  return 'business type in location'
-}
-
 export function mergeUniqueSuggestions(
   ...groups: Array<string[] | undefined>
 ): string[] {

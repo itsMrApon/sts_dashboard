@@ -2,6 +2,8 @@ import 'server-only'
 import { Prisma } from '@prisma/client'
 import { loadBrainSummary, type BrainSummary } from '@/app/(protectedRoutes)/ai-agents/brain/_lib/loadBrainSummary'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
+import { APPROACH_SLOT_MINUTES } from '@/lib/leads/approach'
+import { loadAutomationRules } from '@/lib/leads/automation/rulesStore'
 import { isTimeZone } from '@/lib/operator/schedules'
 import { prismaClient } from '@/lib/prismaClient'
 import { KIND_SEGMENT, SOCIAL_LIBRARY, type SocialChannel } from '@/lib/social/library'
@@ -159,42 +161,68 @@ function remainingStart(earlier: StoredFile[]): FileCard[] {
 
 /* ------------------------------------------------------------------ the daily file */
 
+/**
+ * The day's lead work, in the order of the approach flow: leads booked for today, missed slots to
+ * rebook, follow-ups that are due, then the best leads still to study and approve. A lead is never
+ * "reached out to" from here before it is approved: that is how pitching before asking starts.
+ */
 async function leadCard(userId: string, now: Date, timeZone: string): Promise<FileCard> {
   const tasks: FileTask[] = []
   const seen = new Set<string>()
-  const add = (id: string, title: string) => {
+  const add = (id: string, title: string, href: string) => {
     if (seen.has(id) || tasks.length >= PER_CARD) return
     seen.add(id)
-    tasks.push(task(`lead-${tasks.length + 1}`, title, `/lead/${id}`))
+    tasks.push(task(`lead-${tasks.length + 1}`, title, href))
   }
   const name = (lead: { name: string; company: string | null }) => lead.company || lead.name
+  const endOfDay = endOfLocalDay(now, timeZone)
+  const startOfDay = new Date(endOfDay.getTime() - DAY)
+  const at = (date: Date) => new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit' }).format(date)
+  const open = { approachedAt: null, outcome: null }
 
-  const due = await prismaClient.callIntelLead.findMany({
-    where: { userId, outboundStatus: { not: 'DONE' }, nextFollowUpAt: { lte: endOfLocalDay(now, timeZone) } },
-    orderBy: { nextFollowUpAt: 'asc' },
-    take: PER_CARD,
-    select: { id: true, name: true, company: true },
-  })
-  for (const lead of due) add(lead.id, `Follow up with ${name(lead)}`)
+  const [booked, missed] = await Promise.all([
+    prismaClient.callIntelLead.findMany({
+      where: { userId, ...open, approachAt: { gte: new Date(now.getTime() - APPROACH_SLOT_MINUTES * 60_000), lt: endOfDay } },
+      orderBy: { approachAt: 'asc' },
+      take: PER_CARD,
+      select: { id: true, name: true, company: true, approachAt: true },
+    }),
+    prismaClient.callIntelLead.findMany({
+      where: { userId, ...open, approachAt: { gte: new Date(startOfDay.getTime() - 7 * DAY), lt: new Date(now.getTime() - APPROACH_SLOT_MINUTES * 60_000) } },
+      orderBy: { approachAt: 'desc' },
+      take: PER_CARD,
+      select: { id: true, name: true, company: true },
+    }),
+  ])
+  for (const lead of booked) if (lead.approachAt) add(lead.id, `Approach ${name(lead)} at ${at(lead.approachAt)}`, `/lead/${lead.id}`)
+  for (const lead of missed) add(lead.id, `Rebook ${name(lead)}`, '/lead/calendar')
 
   if (tasks.length < PER_CARD) {
-    const stale = await prismaClient.callIntelLead.findMany({
-      where: { userId, outboundStatus: 'ON_PROCESS', updatedAt: { lte: new Date(now.getTime() - 3 * DAY) } },
-      orderBy: { updatedAt: 'asc' },
+    const due = await prismaClient.callIntelLead.findMany({
+      where: { userId, outcome: null, outboundStatus: { not: 'DONE' }, nextFollowUpAt: { lte: endOfDay } },
+      orderBy: { nextFollowUpAt: 'asc' },
       take: PER_CARD,
       select: { id: true, name: true, company: true },
     })
-    for (const lead of stale) add(lead.id, `Check in with ${name(lead)}`)
+    for (const lead of due) add(lead.id, `Follow up with ${name(lead)}`, `/lead/${lead.id}`)
   }
 
   if (tasks.length < PER_CARD) {
-    const fresh = await prismaClient.callIntelLead.findMany({
-      where: { userId, outboundStatus: 'NEW' },
-      orderBy: [{ mapsRating: { sort: 'desc', nulls: 'last' } }, { mapsReviewCount: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+    // the best-fitting leads nobody has approved yet: study them, then approve or skip
+    const { shortlist } = await loadAutomationRules(userId)
+    const toStudy = await prismaClient.callIntelLead.findMany({
+      where: {
+        userId,
+        approvedAt: null,
+        outcome: null,
+        outboundStatus: { not: 'DONE' },
+        webResearchJson: { path: ['playbookScore', 'overallScore'], gte: shortlist.minFit },
+      },
+      orderBy: { updatedAt: 'desc' },
       take: PER_CARD,
       select: { id: true, name: true, company: true },
     })
-    for (const lead of fresh) add(lead.id, `Reach out to ${name(lead)}`)
+    for (const lead of toStudy) add(lead.id, `Study ${name(lead)}, then approve or skip`, `/lead/${lead.id}`)
   }
 
   if (tasks.length === 0) tasks.push(task('lead-find', 'Find 10 new leads', '/lead/intel'))

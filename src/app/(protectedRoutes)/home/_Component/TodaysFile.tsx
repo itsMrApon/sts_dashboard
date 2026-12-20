@@ -27,48 +27,107 @@ const ICONS: Record<CardIcon, LucideIcon> = {
   grow: Rocket,
 }
 
-/** The card behind each list. */
-const CARD_SURFACE = '#15131c'
+/** The card behind each list: the Brain page's near-black (its dot grid is drawn by NOTEBOOK). */
+const CARD_SURFACE = '#0a0a0a'
 
 /** Below this stage width (phones, tablets) one card at a time, swiped; wider, a 2×2 grid. */
 const WIDE_STAGE = 1000
-/** Portrait cards when swiping; wider cards in the 2×2 grid. Defined here so it stays stable. */
-const cardRatio = (stageWidth: number) => (stageWidth < WIDE_STAGE ? 1.36 : 0.8)
+/**
+ * Card height ÷ width: portrait when swiping; in the 2×2 grid wide and low, because the grid's
+ * height is what runs out on laptop screens and wider cards wrap the tasks onto fewer lines, so
+ * every list fits without scrolling. Defined here so it stays stable.
+ */
+const cardRatio = (stageWidth: number) => (stageWidth < WIDE_STAGE ? 1.36 : 0.62)
+
+/** The Sales page's label style (its ALL · PRODUCTS · WEBINARS tabs), used for all the card text. */
+const SALES_LABEL = 'font-mono text-[12px] uppercase tracking-[0.14em]'
+
+/** A dotted notebook page: the Brain page's dot grid (same dots, spacing and strength). */
+const NOTEBOOK: React.CSSProperties = {
+  backgroundImage: 'radial-gradient(circle, rgb(148 163 184 / 0.105) 1.25px, transparent 1.25px)',
+  backgroundSize: '20px 20px',
+}
+
+/** Spacing from roomy to tight: a card steps down only while its list would otherwise scroll. */
+const DENSITY = [
+  { head: 'py-[0.9em]', list: 'gap-[1.1em] py-[1em]', leading: 'leading-5' },
+  { head: 'py-[0.7em]', list: 'gap-[0.65em] py-[0.65em]', leading: 'leading-5' },
+  { head: 'py-[0.6em]', list: 'gap-[0.5em] py-[0.5em]', leading: 'leading-4' },
+] as const
+
+/**
+ * The tightest spacing a card needs so its list fits without scrolling. Starts roomy again each time
+ * the card changes size (layout size only: the folder's scaling transforms don't count).
+ */
+function useFitDensity(cardRef: React.RefObject<HTMLDivElement | null>, listRef: React.RefObject<HTMLUListElement | null>, contentKey: string) {
+  const [fit, setFit] = React.useState({ size: '', density: 0 })
+
+  React.useLayoutEffect(() => {
+    const el = cardRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([entry]) => {
+      const size = `${Math.round(entry.contentRect.width)}x${Math.round(entry.contentRect.height)}`
+      setFit((current) => (current.size === size ? current : { size, density: 0 }))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [cardRef])
+
+  // new tasks or ticks can change the wrapping too
+  React.useLayoutEffect(() => {
+    setFit((current) => ({ ...current, density: 0 }))
+  }, [contentKey])
+
+  React.useLayoutEffect(() => {
+    const list = listRef.current
+    if (list && list.scrollHeight > list.clientHeight + 1 && fit.density < DENSITY.length - 1) {
+      setFit((current) => ({ ...current, density: current.density + 1 }))
+    }
+  }, [fit, listRef])
+
+  return DENSITY[fit.density]
+}
 
 function TaskCard({ card, busy, onDone }: { card: FileCard; busy: boolean; onDone: (taskId: string, done: boolean) => void }) {
   const Icon = ICONS[card.icon]
   const done = card.tasks.filter((task) => task.done).length
+  const cardRef = React.useRef<HTMLDivElement>(null)
+  const listRef = React.useRef<HTMLUListElement>(null)
+  const density = useFitDensity(cardRef, listRef, card.tasks.map((task) => task.title).join('|'))
   return (
     // `dark` so the checkboxes draw their dark look on this dark card
-    <div className="dark flex h-full flex-col p-[1.25em] text-left">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="inline-flex items-center gap-2 text-sm font-semibold text-neutral-100">
-          <Icon className="size-4 text-neutral-400" aria-hidden />
-          {card.title}
-        </h3>
-        <span className="text-xs tabular-nums text-neutral-400">
+    <div ref={cardRef} className="dark flex h-full flex-col text-left" style={NOTEBOOK}>
+      <div className={`flex shrink-0 items-center gap-[0.8em] border-b border-white/15 px-[1.25em] ${density.head}`}>
+        <Icon className="size-4 shrink-0 text-neutral-400" aria-hidden />
+        <h3 className={`min-w-0 flex-1 truncate font-medium text-neutral-100 ${SALES_LABEL}`}>{card.title}</h3>
+        <span className={`tabular-nums text-neutral-400 ${SALES_LABEL}`}>
           {done}/{card.tasks.length}
         </span>
       </div>
-      <ul className="mt-4 flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto">
+      {/* Lines of one task sit close; tasks are spaced well apart, so each reads as one item. */}
+      {/* Scrolls only if even the tightest spacing can't fit (a very short window). */}
+      <ul ref={listRef} className={`flex min-h-0 flex-1 flex-col overflow-y-auto ${density.list}`}>
         {card.tasks.map((task) => (
-          <li key={task.id} className="flex items-start gap-2">
+          <li key={task.id} className="flex items-start gap-2 pl-[1.25em] pr-[0.85em]">
             <TaskCheckbox
               className="min-w-0 flex-1"
+              labelClassName={`${SALES_LABEL} ${density.leading}`}
               label={task.title}
               checked={task.done}
               disabled={busy}
               onCheckedChange={(checked) => onDone(task.id, checked)}
             />
             {task.href ? (
-              <Link
-                href={task.href}
-                aria-label={`Open: ${task.title}`}
-                title="Open"
-                className="-my-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-violet-400"
-              >
-                <ArrowUpRight className="size-4" aria-hidden />
-              </Link>
+              <span className={`flex shrink-0 items-center ${density.leading === 'leading-4' ? 'h-4' : 'h-5'}`}>
+                <Link
+                  href={task.href}
+                  aria-label={`Open: ${task.title}`}
+                  title="Open"
+                  className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-violet-400"
+                >
+                  <ArrowUpRight className="size-4" aria-hidden />
+                </Link>
+              </span>
             ) : null}
           </li>
         ))}

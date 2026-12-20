@@ -310,8 +310,8 @@ const CSS =
   ".ffl-ruled:after{content:'';position:absolute;inset:9% 11% 12%;background:repeating-linear-gradient(180deg,transparent 0 3.2%,rgba(50,40,84,.11) 3.2% 3.5%)}" +
   ".ffl-sheet{position:absolute;left:0;top:0;z-index:2}" +
   ".ffl-in{position:absolute;inset:0;display:flex;flex-direction:column;padding:var(--ffl-m);background:var(--ffl-paper);border-radius:2px;box-shadow:0 0 0 1px rgba(20,14,40,.16),0 10px 24px -10px rgba(0,0,0,.62);transition:transform .38s cubic-bezier(.2,.8,.2,1),box-shadow .38s;overflow:hidden}" +
-  ".ffl-plain{padding:0;border-radius:0;background:var(--ffl-surface,var(--ffl-paper));font-size:var(--ffl-c);box-shadow:0 0 0 1px rgba(255,255,255,.06),0 14px 30px -12px rgba(0,0,0,.7)}" +
-  ".ffl-open .ffl-sheet:hover .ffl-plain{box-shadow:0 0 0 1px rgba(255,255,255,.08),0 28px 46px -14px rgba(0,0,0,.75)}" +
+  ".ffl-plain{padding:0;border-radius:0;background:var(--ffl-surface,var(--ffl-paper));font-size:var(--ffl-c);box-shadow:0 14px 30px -12px rgba(0,0,0,.7)}" +
+  ".ffl-open .ffl-sheet:hover .ffl-in.ffl-plain{box-shadow:0 28px 46px -14px rgba(0,0,0,.75)}" +
   ".ffl-photo{position:relative;flex:1 1 0;min-height:0;overflow:hidden;background:var(--ffl-deep);transition:filter .4s}" +
   ".ffl-photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}" +
   ".ffl-cap{flex:none;display:grid;grid-template-columns:1fr auto;column-gap:8px;row-gap:3px;align-items:baseline;padding-top:var(--ffl-m);color:#16121f;font-size:var(--ffl-c);line-height:1.25}" +

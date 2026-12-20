@@ -32,6 +32,8 @@ export interface TaskCheckboxProps {
   disabled?: boolean
   /** Additional classes merged onto the row wrapper */
   className?: string
+  /** Additional classes merged onto the label text (font, size, case) */
+  labelClassName?: string
 }
 
 /** Snappy spring for micro moves (box fill scaling in) */
@@ -100,6 +102,7 @@ export function TaskCheckbox({
   size = 'md',
   disabled = false,
   className,
+  labelClassName,
 }: TaskCheckboxProps) {
   const shouldReduceMotion = useReducedMotion()
   const [internalChecked, setInternalChecked] = useState(defaultChecked)
@@ -219,6 +222,7 @@ export function TaskCheckbox({
             'relative w-fit transition-colors',
             checked ? 'text-neutral-400 duration-200 dark:text-neutral-500' : 'text-neutral-900 duration-150 dark:text-neutral-100',
             sizes.label,
+            labelClassName,
           )}
         >
           {label}

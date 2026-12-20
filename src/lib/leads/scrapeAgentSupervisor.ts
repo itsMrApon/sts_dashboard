@@ -231,6 +231,8 @@ export async function scrapeLeadWebsitesManaged(
     }
   }
 
+  // The agent being down (not running locally, or it failed to start) is a failed scrape like any
+  // other: callers get it in `errors` instead of a thrown error (a 500 on the lead page).
   return withScrapeAgent(async () => {
     let scraped = 0
     let failed = 0
@@ -270,6 +272,10 @@ export async function scrapeLeadWebsitesManaged(
     }
 
     return { scraped, failed, errors }
+  }).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : 'Scrape agent unavailable'
+    console.warn('[scrape-agent] not reachable:', message)
+    return { scraped: 0, failed: withSites.length, errors: [message] }
   })
 }
 

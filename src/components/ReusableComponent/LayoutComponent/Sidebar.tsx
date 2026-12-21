@@ -1,19 +1,20 @@
 'use client'
 import React from 'react'
-import STS from '@/icons/sts'
+import { BusinessLogo } from '@/components/business/BusinessLogo'
 import { usePathname } from 'next/navigation'
 import { sidebarData } from '@/lib/data'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import Link from 'next/link'
 import AccountButton from '@/components/ReusableComponent/AccountButton'
 
-const Sidebar = () => {
+/** `logo`: the creator's logo (a data: URL); the STS mark when null. */
+const Sidebar = ({ logo }: { logo: string | null }) => {
   const pathname = usePathname()
   return (
     // Side rail from md up; phones use MobileNav (bottom tab bar).
     <div className="hidden md:flex w-28 h-screen sticky top-0 shrink-0 py-10 px-6 border bg-background border-border flex-col items-center justify-start gap-10">
-      <div className='text-foreground'>
-        <STS className="" />
+      <div className="text-foreground">
+        <BusinessLogo src={logo} className={logo ? 'size-8 rounded-md' : 'size-6'} />
       </div>
       <div className="w-full h-full justify-between items-center flex flex-col">
       {/* more icons */}

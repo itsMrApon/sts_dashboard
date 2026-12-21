@@ -1,7 +1,8 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { Globe, LayoutTemplate, Mail, MailOpen, MessageCircle, NotebookPen, Smartphone, Sparkles, WandSparkles } from 'lucide-react'
+import { Globe, LayoutTemplate, Mail, MailOpen, MessageCircle, NotebookPen, Smartphone, WandSparkles } from 'lucide-react'
+import { AiAppLogoIcon } from './aiAppLogos'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import type { InboxSource } from '@/lib/messages/inbox'
@@ -56,7 +57,7 @@ export function modeIcon(mode: SendMode, via: InboxSource, className = 'size-4')
   if (mode === 'channel') return channelIcon(via, className)
   if (mode === 'wa-app') return <Smartphone className={className} />
   if (mode === 'mail-app') return <MailOpen className={className} />
-  return <Sparkles className={className} />
+  return <AiAppLogoIcon app={mode} className={className} />
 }
 
 /** What the box says while it is empty: where the message will go. */
@@ -163,7 +164,7 @@ export function SendModeMenu({
       ...(waPhone ? [{ key: 'wa-app', label: 'Open in my WhatsApp', icon: <Smartphone />, onPick: () => onMode('wa-app'), picked: mode === 'wa-app' }] : []),
       ...(email ? [{ key: 'mail-app', label: 'Open in my email app', icon: <MailOpen />, onPick: () => onMode('mail-app'), picked: mode === 'mail-app' }] : []),
     ],
-    AI_APPS.map((app) => ({ key: app.id, label: `Ask ${app.label}`, icon: <Sparkles />, onPick: () => onMode(app.id), picked: mode === app.id })),
+    AI_APPS.map((app) => ({ key: app.id, label: `Ask ${app.label}`, icon: <AiAppLogoIcon app={app.id} />, onPick: () => onMode(app.id), picked: mode === app.id })),
   ].filter((group) => group.length > 0)
 
   return (

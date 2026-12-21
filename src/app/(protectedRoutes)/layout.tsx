@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation'
 import Header from '@/components/ReusableComponent/LayoutComponent/Header'
 import { startPerf, timeAsync } from '@/lib/dev/perf'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
+import { getBusinessLogo } from '@/lib/business/logoStore'
 import { CONNECTION_LOST_MESSAGE } from '@/lib/prismaErrors'
 
 type Props = {
@@ -35,9 +36,11 @@ const Layout = async ({ children }: Props) => {
   }
 
   // Single-business model: every creator names their business once before using the app.
-  const business = await timeAsync('route.layout.protected.business', () =>
-    getCreatorBusiness(userExists.user!.id),
-  )
+  // The logo is read alongside, so it adds no wait.
+  const [business, logo] = await Promise.all([
+    timeAsync('route.layout.protected.business', () => getCreatorBusiness(userExists.user!.id)),
+    getBusinessLogo(userExists.user.id).catch(() => null),
+  ])
   if (!business) {
     redirect('/onboarding')
   }
@@ -48,7 +51,7 @@ const Layout = async ({ children }: Props) => {
 
   const rendered = (
     <div className="flex w-full min-h-screen">
-      <Sidebar />
+      <Sidebar logo={logo} />
       {/* min-w-0: lets wide children shrink instead of pushing the page sideways on phones.
           overflow-x-clip (not hidden): hidden makes this a scroll container, which breaks sticky panels. */}
       <div className="container mx-auto flex w-full min-w-0 min-h-screen flex-col overflow-x-clip px-4 scrollbar-hide">

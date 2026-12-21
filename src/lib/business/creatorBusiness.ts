@@ -6,6 +6,7 @@ import { DEFAULT_LLM_MODEL } from '@/lib/llm/defaultModel'
 import { DEFAULT_AGENT_ENGINE } from '@/lib/agents/engineOptions'
 import { VERTICALS, sanitizeSiteContent } from '@/lib/business/siteContent'
 import { normalizeOnboardingStep, type OnboardingResumeStep } from '@/lib/business/onboarding'
+import { isLogoDataUrl } from '@/lib/business/logo'
 
 /**
  * Single-business model: 1 creator = 1 workspace = 1 business profile = 1 shared AI (room).
@@ -106,8 +107,8 @@ export async function requireCreatorBusiness(userId: string): Promise<CreatorBus
   return business
 }
 
-/** Onboarding asks three things: name, type (a VERTICALS id) and location. */
-export type CreateBusinessInput = { name: string; type?: string | null; location?: string | null }
+/** Onboarding asks name (and an optional logo), type (a VERTICALS id) and location. */
+export type CreateBusinessInput = { name: string; type?: string | null; location?: string | null; logo?: string | null }
 
 /**
  * Creates profile + workspace + the one shared AI agent atomically.
@@ -131,7 +132,7 @@ export async function createCreatorBusiness(
   try {
     await prismaClient.$transaction(async (tx) => {
       const profile = await tx.publishProfile.create({
-        data: { userId, name },
+        data: { userId, name, logo: isLogoDataUrl(input.logo) ? input.logo : null },
         select: { id: true },
       })
       await tx.workspace.create({

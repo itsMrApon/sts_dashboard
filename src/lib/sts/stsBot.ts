@@ -79,11 +79,3 @@ export function isLegacyAiAsk(text: string): boolean {
 export function withoutSts(text: string): string {
   return text.replace(/^\s*@sts\b\s*/i, '').replace(/^\s*\/ai\b\s*/i, '').trim()
 }
-
-/** Ideas shown under the new-chat box. */
-export const STS_SUGGESTIONS = [
-  'Who is waiting for a reply?',
-  'Follow up with everyone who asked about the price this week',
-  'Which leads should I email today?',
-  'Every weekday at 8am, tell me who is waiting for a reply',
-]

@@ -1,7 +1,6 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { BotFace } from '@/lib/sts/botFace'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
 import { toast } from '@/lib/toast'
@@ -44,7 +43,8 @@ export function MessagesButton({ className }: { className?: string }) {
     threads: InboxThread[]
     canEmail: boolean
     partnerAssistant: PartnerAssistantInfo | null
-    botFace?: BotFace
+    /** The creator's logo, drawn as the @sts bot. */
+    logo?: string | null
   } | null>(null)
   const [waiting, setWaiting] = useState(0)
   /** The lead "Call next lead" opened (their call guide is ready); a new one remounts the inbox on it. */
@@ -166,7 +166,7 @@ export function MessagesButton({ className }: { className?: string }) {
             threads={data.threads}
             canEmail={data.canEmail}
             partnerAssistant={data.partnerAssistant}
-            botFace={data.botFace}
+            logo={data.logo ?? null}
             onRefresh={() => void load()}
             initialOpenId={startId}
             startNewChat={startNewChat}

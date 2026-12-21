@@ -638,7 +638,7 @@ model Workspace {
   publishedAt          DateTime?
   /// Setup guide progress: agent | tools | keys. Null = finished (and every pre-existing workspace).
   onboardingStep       String?           @db.VarChar(16)
-  /// The face of the creator's Messages bot (@sts): plain | colour | wash. Null = plain.
+  /// Unused since the bot became the creator's logo (Business.logo). Kept so deploys stay additive; drop later.
   botFace              String?           @db.VarChar(16)
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt

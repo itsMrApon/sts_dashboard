@@ -51,7 +51,6 @@ import {
 import type { WhatsAppTemplate } from '@/lib/whatsapp/kapso'
 import type { InboxMessage, InboxSource, InboxThread, ThreadDetail } from '@/lib/messages/inbox'
 import { isDeliverableEmail } from '@/lib/email/deliverable'
-import { LiveOrbFace } from '@/components/ui/live-orb'
 import {
   SendModeMenu,
   internationalDigits,
@@ -65,10 +64,10 @@ import {
   type SendMode,
 } from './sendModes'
 import type { PartnerAssistantInfo } from '@/actions/messages'
-import { pickStsBackend, STS_SUGGESTIONS } from '@/lib/sts/stsBot'
-import { botFaceProps, type BotFace } from '@/lib/sts/botFace'
-import { BotFacePicker } from './BotFacePicker'
-import { normalizePartnerKind } from '@/lib/tenants/tenantServices'
+import { pickStsBackend } from '@/lib/sts/stsBot'
+import { BusinessLogo } from '@/components/business/BusinessLogo'
+import { LogoButton } from '@/components/business/LogoButton'
+import { setMyLogoAction } from '@/actions/business'
 import { toolPartsAsText } from '@/lib/messages/toolParts'
 import { AiSurfaces, ToolCards } from './AiChatParts'
 import { LeadWorkspace, type LeadFollowUps } from './LeadWorkspace'
@@ -81,8 +80,8 @@ import type { A2uiChatAction } from './a2ui/A2uiView'
 /** A customer's private chat beside their messages: Note habits and @sts answers. */
 type PrivateChat = { thread: ThreadDetail; onChange: (next: ThreadDetail) => void; leadId: string }
 
-/** The @sts bot's face, picked at onboarding (or in New chat), drawn beside each answer. */
-const BotFaceContext = createContext<{ face: BotFace; setFace: (face: BotFace) => void }>({ face: 'plain', setFace: () => {} })
+/** The @sts bot's look: the creator's logo (onboarding, or New chat), the STS mark when null. */
+const BotLogoContext = createContext<{ logo: string | null; setLogo: (logo: string | null) => void }>({ logo: null, setLogo: () => {} })
 
 const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 
@@ -140,11 +139,11 @@ export function MessageInbox({
   urlParam = 't',
   className,
   partnerAssistant = null,
-  botFace: initialBotFace = 'plain',
+  logo: initialLogo = null,
   callLeadId = null,
 }: {
-  /** The @sts bot's face. */
-  botFace?: BotFace
+  /** The creator's logo, drawn as the @sts bot; null for the STS mark. */
+  logo?: string | null
   threads: InboxThread[]
   /** Whether email can be sent; a lead's thread works it out itself, so this is informational. */
   canEmail?: boolean
@@ -177,8 +176,8 @@ export function MessageInbox({
   /** The first message of a chat just created from the new-chat box, sent once it opens. */
   const [firstAsk, setFirstAsk] = useState<{ threadId: string; text: string } | null>(null)
   const [starting, setStarting] = useState(false)
-  const [botFace, setBotFace] = useState<BotFace>(initialBotFace)
-  const botFaceValue = useMemo(() => ({ face: botFace, setFace: setBotFace }), [botFace])
+  const [botLogo, setBotLogo] = useState<string | null>(initialLogo)
+  const botLogoValue = useMemo(() => ({ logo: botLogo, setLogo: setBotLogo }), [botLogo])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -384,7 +383,7 @@ export function MessageInbox({
   ]
 
   return (
-    <BotFaceContext.Provider value={botFaceValue}>
+    <BotLogoContext.Provider value={botLogoValue}>
     {/* data-sakuga="off": the chatcn sidebar puts icons first in its buttons, which the app's
         "no leading icon" rule would otherwise hide. */}
     <div
@@ -547,7 +546,7 @@ export function MessageInbox({
       </section>
 
     </div>
-    </BotFaceContext.Provider>
+    </BotLogoContext.Provider>
   )
 }
 
@@ -573,8 +572,8 @@ const LEAD_QUERY = /^@(?!sts(?:\s|$))(.*)$/i
 /** `@name`: the leads matching what was typed after @. Picked by id, so names with spaces are fine. */
 function LeadMenu({ leads, query, onPick }: { leads: LeadPick[] | null; query: string; onPick: (lead: LeadPick) => void }) {
   return (
-    // Below the box (it sits mid-panel), scrolling past a few rows, so it never runs off the panel.
-    <div role="listbox" aria-label="Leads" className="border-border bg-popover absolute top-full right-0 z-30 mt-2 max-h-72 w-80 overflow-y-auto overscroll-contain rounded-xl border p-1 shadow-lg">
+    // Above the box on phones (it sits at the bottom there), below it on wider screens (mid-panel).
+    <div role="listbox" aria-label="Leads" className="border-border bg-popover absolute right-0 bottom-full z-30 mb-2 max-h-72 md:top-full md:bottom-auto md:mt-2 md:mb-0 w-80 overflow-y-auto overscroll-contain rounded-xl border p-1 shadow-lg">
       {leads === null ? (
         <p className="text-muted-foreground flex items-center gap-2 px-2.5 py-2 text-xs">
           <Loader2 className="size-3 animate-spin" /> Finding leads…
@@ -608,6 +607,16 @@ function LeadMenu({ leads, query, onPick }: { leads: LeadPick[] | null; query: s
   )
 }
 
+/** The new-chat box's hint, one line at a time: what @sts can do. */
+const NEW_CHAT_HINTS = [
+  'Ask @sts anything about your business',
+  'Type @ to pick a lead',
+  'Who is waiting for a reply?',
+  'Which leads should I email today?',
+  'Every weekday at 8am, tell me who is waiting for a reply',
+]
+const NEW_CHAT_HINT_MS = 6000
+
 /**
  * What the panel opens on, like claude.ai/new: one box to ask your connected apps. Nothing is saved
  * until you send; the first message makes the chat and files it in the list under its own title.
@@ -633,13 +642,35 @@ function NewChatView({
   const [pickedLead, setPickedLead] = useState<LeadPick | null>(null)
   const leadQuery = pickedLead ? null : (LEAD_QUERY.exec(text)?.[1] ?? null)
   const [leadResults, setLeadResults] = useState<{ query: string; leads: LeadPick[] } | null>(null)
-  const bot = useContext(BotFaceContext)
-  const [facePicker, setFacePicker] = useState(false)
-  // One idea per connected app: @sts reaches it when the question names it.
-  const appIdeas = [...new Map((partner?.connectedPartners ?? []).map((p) => [normalizePartnerKind(p.kind), p.label])).values()]
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((label) => `What is new in ${label} this week?`)
+  const bot = useContext(BotLogoContext)
+
+  // The bot is your logo: pick a new one here (also set at onboarding). Shown at once, undone if
+  // the save fails.
+  async function changeLogo(next: string) {
+    const before = bot.logo
+    bot.setLogo(next)
+    const res = await setMyLogoAction(next).catch(() => ({ ok: false as const, error: 'Could not save your logo.' }))
+    if (!res.ok) {
+      bot.setLogo(before)
+      toast.error(res.error)
+    }
+  }
+  // The box's hint, one line at a time while it is empty.
+  // A connected app adds its own line: @sts uses an app when the question names it.
+  const appLabel = partner?.connectedPartners?.find((p) => p.label)?.label
+  const hints = appLabel ? [...NEW_CHAT_HINTS, `What is new in ${appLabel} this week?`] : NEW_CHAT_HINTS
+  const [hintIndex, setHintIndex] = useState(0)
+  const cycling = Boolean(partner) && !pickedLead && !text
+  useEffect(() => {
+    if (!cycling) return
+    const timer = window.setInterval(() => setHintIndex((i) => i + 1), NEW_CHAT_HINT_MS)
+    return () => window.clearInterval(timer)
+  }, [cycling])
+  const placeholder = !partner
+    ? 'Set up your business first to start a chat'
+    : pickedLead
+      ? `Ask about ${pickedLead.name}, or press Enter to open them`
+      : hints[hintIndex % hints.length]
 
   // The lead picker searches as you type after "@" (the latest leads when nothing is typed yet).
   useEffect(() => {
@@ -675,33 +706,24 @@ function NewChatView({
         <ShowListButton onClick={onShowList} waiting={waiting} />
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4">
-        <div className="w-full max-w-xl space-y-5">
-          <div className="flex flex-col items-center gap-3">
-            {/* The bot's face: click to pick another (also picked at onboarding). */}
-            <button
-              type="button"
-              onClick={() => setFacePicker((open) => !open)}
-              aria-expanded={facePicker}
-              aria-label="Change your bot's face"
-              title="Change your bot's face"
-              className="rounded-full"
-            >
-              <LiveOrbFace size={36} {...botFaceProps(bot.face)} />
-            </button>
-            {facePicker ? (
-              <BotFacePicker
-                value={bot.face}
-                onPicked={(face) => {
-                  bot.setFace(face)
-                  setFacePicker(false)
-                }}
-              />
-            ) : null}
+      {/* Phones: face and title centred, the box at the bottom. Wider: all of it centred. */}
+      <div className="flex min-h-0 flex-1 flex-col items-center px-4 md:justify-center">
+        <div className="flex w-full max-w-xl flex-1 flex-col md:flex-none md:gap-5">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 md:flex-none">
+            {/* The bot is your logo: click to upload another. */}
+            <LogoButton
+              value={bot.logo}
+              onPick={changeLogo}
+              onError={(message) => toast.error(message)}
+              label="Change your logo"
+              className="text-foreground size-12 rounded-xl"
+              logoClassName={bot.logo ? 'size-10 rounded-md' : 'size-8'}
+            />
             <h2 className="text-center text-2xl font-semibold tracking-tight">What should we work on?</h2>
           </div>
 
           <form
+            className="pb-[max(1rem,env(safe-area-inset-bottom))] md:pb-0"
             onSubmit={(e) => {
               e.preventDefault()
               send()
@@ -748,13 +770,7 @@ function NewChatView({
                     send()
                   }
                 }}
-                placeholder={
-                  pickedLead
-                    ? `Ask about ${pickedLead.name}, or press Enter to open them`
-                    : partner
-                      ? 'Ask @sts anything about your business, or type @ to pick a lead'
-                      : 'Set up your business first to start a chat'
-                }
+                placeholder={placeholder}
                 disabled={!partner}
                 aria-label="New chat"
                 rows={2}
@@ -776,49 +792,16 @@ function NewChatView({
                 ) : null}
               </div>
             </div>
+            {!partner ? (
+              <p className="text-muted-foreground mt-2 text-center text-xs">
+                Chats run in your business room.{' '}
+                <Link href="/services" className="text-foreground underline underline-offset-2">
+                  Set up your business
+                </Link>{' '}
+                first.
+              </p>
+            ) : null}
           </form>
-
-          <div className="flex flex-wrap justify-center gap-2">
-            {partner ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setPickedLead(null)
-                  setText('@')
-                }}
-                className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors"
-              >
-                @ · ask about a lead
-              </button>
-            ) : null}
-            {partner
-              ? [...STS_SUGGESTIONS, ...appIdeas].map((idea) => (
-                  <button
-                    key={idea}
-                    type="button"
-                    onClick={() => setText(idea)}
-                    className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors"
-                  >
-                    {idea}
-                  </button>
-                ))
-              : null}
-            {partner && appIdeas.length === 0 ? (
-              <Link href="/integrations" className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors">
-                Connect an app
-              </Link>
-            ) : null}
-          </div>
-
-          {!partner ? (
-            <p className="text-muted-foreground text-center text-sm">
-              Chats run in your business room.{' '}
-              <Link href="/services" className="text-foreground underline underline-offset-2">
-                Set up your business
-              </Link>{' '}
-              first.
-            </p>
-          ) : null}
         </div>
       </div>
     </div>
@@ -896,7 +879,7 @@ function ThreadView({
   // A customer's chat: the box sends where its mode list says. On a lead that starts at Note habits
   // (private), unless a draft for them is waiting; elsewhere at their own channel.
   const isCustomer = !isPartner && !isLeadNotes && !isMemoryReview
-  const botFace = useContext(BotFaceContext).face
+  const botLogo = useContext(BotLogoContext).logo
   // Their private side (Note habits, @sts answers): the lead's, from the lead panel; else this
   // conversation's own, loaded here once it exists and made the first time it is used.
   const [ownPrivate, setOwnPrivate] = useState<ThreadDetail | null>(null)
@@ -1377,7 +1360,7 @@ function ThreadView({
               </div>
             ) : (
               <div key={m.id} className="flex flex-col gap-2.5">
-                <LiveOrbFace size={18} label="sts" {...botFaceProps(botFace)} />
+                <BusinessLogo src={botLogo} label="sts" className="size-[18px]" />
                 {m.text ? <PartnerAnswer text={m.text} /> : null}
                 {m.tools?.length ? (
                   <ToolCards threadId={thread.id} tools={m.tools} onChange={onChange} onDeniedWithReason={(reason) => sendToPartner(reason)} />
@@ -1745,7 +1728,7 @@ function PrivateLine({
   onAction: (action: A2uiChatAction) => void
   onDeniedWithReason: (reason: string) => void
 }) {
-  const face = useContext(BotFaceContext).face
+  const botLogo = useContext(BotLogoContext).logo
   if (message.who === 'you') {
     return message.habit ? (
       <div className="flex flex-col items-end">
@@ -1760,7 +1743,7 @@ function PrivateLine({
   }
   return (
     <div className="flex gap-2.5">
-      <LiveOrbFace size={18} label="sts" className="mt-0.5" {...botFaceProps(face)} />
+      <BusinessLogo src={botLogo} label="sts" className="mt-0.5 size-[18px]" />
       <div className="flex min-w-0 flex-1 flex-col gap-2.5">
         {message.text ? <PartnerAnswer text={message.text} /> : null}
         {message.tools?.length ? (

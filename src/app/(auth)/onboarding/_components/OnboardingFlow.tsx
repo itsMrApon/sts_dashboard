@@ -17,8 +17,8 @@ import { WARP_CAROUSEL_CARDS, WarpCarousel, type WarpCard } from '@/components/u
 import { PartnerLogo } from '../../../(protectedRoutes)/integrations/_components/PartnerLogos'
 import { CARD_CHIP, CARD_GHOST, CARD_INPUT, CARD_PRIMARY, PALETTES, StepCard } from '@/components/ReusableComponent/StepCard'
 import { useGuideVoice } from './useGuideVoice'
-import { BotFacePicker } from '@/components/messages/BotFacePicker'
-import type { BotFace } from '@/lib/sts/botFace'
+import { BusinessLogo } from '@/components/business/BusinessLogo'
+import { LogoButton } from '@/components/business/LogoButton'
 
 /**
  * One small step per card. The first four come before the workspace exists. The agent is built
@@ -146,7 +146,8 @@ type Props = {
   businessName: string | null
   savedKeys: Record<KeyField, boolean>
   /** The face of the Messages bot (@sts), picked on the last card. */
-  botFace: BotFace
+  /** The saved logo (a data: URL) when the business exists; null shows the STS mark. */
+  logo: string | null
 }
 
 /** "A", "A and B", "A, B and C" (names kept exactly as written). */
@@ -155,7 +156,7 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }
 
-export function OnboardingFlow({ start, businessName: initialBusinessName, savedKeys, botFace }: Props) {
+export function OnboardingFlow({ start, businessName: initialBusinessName, savedKeys, logo: savedLogo }: Props) {
   const [card, setCard] = useState<CardId>(start)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -167,6 +168,8 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
   const [voiceReady, setVoiceReady] = useState(savedKeys.cartesia)
   // Business
   const [name, setName] = useState(initialBusinessName ?? '')
+  /** Picked on the name card, saved with the business; null keeps the STS mark. */
+  const [logo, setLogo] = useState<string | null>(savedLogo)
   const [type, setType] = useState('')
   const [location, setLocation] = useState('')
   // Agent
@@ -268,7 +271,7 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
 
   const submitBusiness = () =>
     run(async () => {
-      const result = await createMyBusiness({ name, type, location })
+      const result = await createMyBusiness({ name, type, location, logo })
       if (!result.ok) return result.error
       go('service')
       return null
@@ -442,12 +445,31 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
             if (name.trim()) go('type')
           }}
         >
-          <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Business name" maxLength={120} autoFocus className={CARD_INPUT} />
+          {/* The logo beside the name: top left of the app and your bot in Messages. */}
+          <div className="flex gap-2">
+            <LogoButton
+              value={logo}
+              onPick={(picked) => {
+                setError(null)
+                setLogo(picked)
+              }}
+              onError={setError}
+              label={logo ? 'Change your logo' : 'Add your logo'}
+              className="size-11 rounded-xl border border-dashed border-white/30 bg-white/10 text-white transition-colors hover:border-white/55 hover:bg-white/15"
+            />
+            <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Business name" maxLength={120} autoFocus className={CARD_INPUT} />
+          </div>
         </form>
       )
       footer = (
         <>
-          <span />
+          {logo ? (
+            <button type="button" onClick={() => setLogo(null)} className={CARD_GHOST}>
+              Remove logo
+            </button>
+          ) : (
+            <span className="text-xs text-white/70">Logo optional: SVG, PNG, JPG or WebP.</span>
+          )}
           <button type="submit" form="name-form" disabled={!name.trim()} className={CARD_PRIMARY}>
             Next <ArrowRight className="h-4 w-4" />
           </button>
@@ -699,11 +721,11 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
           {agentBuild?.starter && agentBuild.status !== 'building' ? (
             <p className="text-xs text-white/70">Some use a starter prompt: edit it in AI Agents.</p>
           ) : null}
-          {/* Your own bot in Messages: ask @sts anything. Its face sits beside each answer. */}
-          <div className="flex flex-col gap-2">
-            <p className="text-xs text-white/85">Your bot in Messages is @sts. Pick its face:</p>
-            <BotFacePicker value={botFace} tone="onDark" />
-          </div>
+          {/* Your own bot in Messages: ask @sts anything. Your logo sits beside each answer. */}
+          <p className="flex items-center gap-2 text-xs text-white/85">
+            <BusinessLogo src={logo} className="size-5 text-white" />
+            Your bot in Messages is @sts. Ask it anything.
+          </p>
         </div>
       )
       footer = (

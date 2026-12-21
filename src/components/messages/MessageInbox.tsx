@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } f
 import { useRouter } from 'next/navigation'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
-import { guardAction } from '@/lib/clientActionErrors'
+import { describeActionError, guardAction } from '@/lib/clientActionErrors'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -41,7 +41,6 @@ import {
   saveAssistantTurnAction,
   setThreadStateAction,
   discardDraftAction,
-  loadThreadAction,
   listWhatsAppTemplatesAction,
   sendReplyAction,
   sendWhatsAppTemplateAction,
@@ -56,6 +55,7 @@ import { normalizePartnerKind } from '@/lib/tenants/tenantServices'
 import { toolPartsAsText } from '@/lib/messages/toolParts'
 import { AiSurfaces, ToolCards } from './AiChatParts'
 import { LeadWorkspace } from './LeadWorkspace'
+import { fetchThread, isAbort } from './inboxFetch'
 import { callNextLead } from './openMessages'
 import type { A2uiChatAction } from './a2ui/A2uiView'
 
@@ -155,44 +155,73 @@ export function MessageInbox({
     return () => window.clearInterval(timer)
   }, [])
 
+  /** Opening the chat failed (network, server): shown with a Retry instead of an endless spinner. */
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
+
+  // Opening a chat. Each open has its own request, cut off when another chat is opened first, so a
+  // late answer can never show the wrong chat or close the one now open.
   useEffect(() => {
     const url = new URL(window.location.href)
     if (openId) url.searchParams.set(urlParam, openId)
     else url.searchParams.delete(urlParam)
     window.history.replaceState(window.history.state, '', url)
     setThread(null)
+    setLoadError(null)
     if (!openId) return
-    startLoading(
-      guardAction(async () => {
-        const res = await loadThreadAction({ id: openId })
-        if (res.ok) setThread(res.data)
-        else {
-          toast.error(res.error)
-          setOpenId(null)
-        }
-      }),
-    )
-  }, [openId, urlParam])
+    const controller = new AbortController()
+    fetchThread(openId, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return
+        if (res.ok) return setThread(res.data)
+        if (res.status >= 500) return setLoadError(res.error)
+        toast.error(res.error)
+        setOpenId(null)
+        // Gone (deleted, or the lead was removed elsewhere): the list drops it too.
+        refreshRef.current()
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted || isAbort(error)) return
+        setLoadError(describeActionError(error, 'Could not open this conversation.'))
+      })
+    return () => controller.abort()
+  }, [openId, urlParam, reloadKey])
 
-  // The open conversation stays fresh (quietly; a draft you are typing is kept by the composer).
+  // The open conversation stays fresh, quietly (a draft you are typing is kept by the composer). One
+  // check at a time: the next starts only after the last answered.
   useEffect(() => {
     if (!openId) return
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return
-      loadThreadAction({ id: openId })
-        .then((res) => {
-          if (!res.ok) return
+    const controller = new AbortController()
+    let timer: number | undefined
+    const tick = async () => {
+      if (document.visibilityState === 'visible') {
+        // A check the browser cut off (reload, sleep, network blip) just waits for the next one.
+        const res = await fetchThread(openId, controller.signal).catch(() => null)
+        if (controller.signal.aborted) return
+        if (res && !res.ok && res.status === 404) {
+          // It went while open: deleted elsewhere, or the lead was merged into another lead with the
+          // same email (it is deleted then). Close it and reload the list instead of leaving a dead
+          // chat whose every button answers "That conversation is gone".
+          toast.info('This conversation moved or was removed', { description: 'If the lead was merged, open them from the list.' })
+          setOpenId(null)
+          refreshRef.current()
+          return
+        }
+        if (res?.ok) {
           setThread((current) =>
             current && current.id === res.data.id && current.messages.length === res.data.messages.length && current.aiPaused === res.data.aiPaused
               ? current
               : res.data,
           )
-        })
-        // A background check that the browser cut off (reload, sleep, network blip) just waits for
-        // the next one; left uncaught it surfaced as "Failed to fetch".
-        .catch(() => {})
-    }, THREAD_REFRESH_MS)
-    return () => window.clearInterval(timer)
+        }
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(tick, THREAD_REFRESH_MS)
+    }
+    timer = window.setTimeout(tick, THREAD_REFRESH_MS)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
   }, [openId])
 
   const listed = threads
@@ -393,7 +422,18 @@ export function MessageInbox({
           />
         ) : !thread ? (
           <div className="text-muted-foreground flex flex-1 items-center justify-center gap-2 text-sm">
-            <Loader2 className="size-4 animate-spin" /> Loading…
+            {loadError ? (
+              <>
+                {loadError}
+                <Button size="sm" variant="outline" onClick={() => setReloadKey((key) => key + 1)}>
+                  Try again
+                </Button>
+              </>
+            ) : (
+              <>
+                <Loader2 className="size-4 animate-spin" /> Loading…
+              </>
+            )}
           </div>
         ) : thread.lead && thread.id.startsWith('lead:') ? (
           <LeadWorkspace

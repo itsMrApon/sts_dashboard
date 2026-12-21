@@ -7,10 +7,10 @@ import { toast } from '@/lib/toast'
 import { nextLeadToCallAction } from '@/actions/leadWorkspace'
 import { openMemoryReviewAction } from '@/actions/memoryReview'
 import { CurvedPanel, MenuToggle } from '@/components/ui/curved-menu'
-import { listInboxAction } from '@/actions/messages'
 import type { InboxThread } from '@/lib/messages/inbox'
-import type { PartnerAssistantInfo } from '@/actions/messages'
+import type { PartnerAssistantInfo } from '@/lib/messages/inboxData'
 import { MessageInbox } from './MessageInbox'
+import { fetchInbox } from './inboxFetch'
 import { CALL_NEXT_LEAD, MEMORY_REVIEW, NEW_PARTNER_CHAT, OPEN_MESSAGES_EVENT, WEBSITE_VISITORS } from './openMessages'
 
 /** Leads "Call next lead" already opened in this browser tab: tapping again moves on. */
@@ -53,11 +53,20 @@ export function MessagesButton({ className }: { className?: string }) {
   const openRef = useRef(open)
   openRef.current = open
 
-  const load = useCallback(async () => {
-    const res = await listInboxAction().catch(() => null)
-    if (!res?.ok) return
-    setData(res.data)
-    setWaiting(res.data.threads.filter((t) => t.needsReply).length)
+  /** One list load at a time: a refresh asked for while one is running waits for it instead of piling up. */
+  const loading = useRef<Promise<void> | null>(null)
+  const load = useCallback(() => {
+    loading.current ??= fetchInbox()
+      .then((res) => {
+        if (!res.ok) return
+        setData(res.data)
+        setWaiting(res.data.threads.filter((t) => t.needsReply).length)
+      })
+      .catch(() => {})
+      .finally(() => {
+        loading.current = null
+      })
+    return loading.current
   }, [])
 
   const callNext = useCallback(async () => {

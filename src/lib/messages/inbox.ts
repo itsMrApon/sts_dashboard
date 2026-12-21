@@ -193,6 +193,17 @@ async function ownedConversations(userId: string, filter: { id?: string; externa
 
 type Conversation = Awaited<ReturnType<typeof ownedConversations>>[number]
 
+/** The stored conversation behind a thread id: its own id, or an offer chat's key (Projects → Pipeline links). */
+async function conversationFor(userId: string, threadId: string): Promise<Conversation | null> {
+  if (threadId.startsWith('offer:')) {
+    const [found] = await ownedConversations(userId, { externalIds: [threadId.slice(0, 128)] })
+    return found ?? null
+  }
+  if (!isUuid(threadId)) return null
+  const [found] = await ownedConversations(userId, { id: threadId })
+  return found ?? null
+}
+
 /** `mine`: a partner chat, where the creator wrote the user turns and the assistant answered. */
 function toInboxMessages(stored: StoredMessage[], prefix = '', mine = false): InboxMessage[] {
   return stored.map((m, i) => ({
@@ -339,16 +350,27 @@ function transcriptLines(transcript: unknown): { role: 'user' | 'agent'; text: s
 
 /* ------------------------------------------------------------------- read */
 
-/** Every conversation as its own thread (one per channel), drafts not yet applied. */
-async function channelThreads(userId: string, index: LeadIndex): Promise<InboxThread[]> {
-  const conversations = await ownedConversations(userId)
-  const contacts = await contactsFor(userId, conversations)
-  return conversations.map((c) => describeConversation(c, index, contacts))
+/**
+ * What a thread's reply rules need to know about the creator's connections. Read once per request,
+ * alongside the conversations: each lookup is a database round trip, and the database can be far
+ * from the server (about 0.3 s each in production).
+ */
+type ReplyContext = { whatsAppConnected: boolean; canEmail: boolean }
+
+async function replyContext(userId: string): Promise<ReplyContext> {
+  const [whatsApp, email] = await Promise.all([decryptedApiKey(userId), emailSourceFor(userId)])
+  return { whatsAppConnected: Boolean(whatsApp), canEmail: email === 'creator' }
 }
 
+const DRAFT_SELECT = { conversationId: true, kind: true, source: true, subject: true, body: true, note: true, updatedAt: true } as const
+
 /** The channel threads that belong to one lead (their person thread). */
-async function leadMembers(userId: string, leadId: string, index: LeadIndex) {
-  return (await channelThreads(userId, index)).filter((t) => t.lead?.id === leadId && t.source !== 'assistant')
+async function leadMembers(userId: string, leadId: string) {
+  const [index, conversations] = await Promise.all([leadIndex(userId), ownedConversations(userId)])
+  const contacts = await contactsFor(userId, conversations)
+  return conversations
+    .map((c) => describeConversation(c, index, contacts))
+    .filter((t) => t.lead?.id === leadId && t.source !== 'assistant')
 }
 
 /** One list row for everything with a lead: the latest conversation leads the way. */
@@ -374,12 +396,16 @@ function personRow(lead: InboxLead, members: InboxThread[]): InboxThread {
 }
 
 export async function listInbox(userId: string): Promise<InboxThread[]> {
-  const index = await leadIndex(userId)
-  const all = await channelThreads(userId, index)
-  const drafts = await prismaClient.messageDraft.findMany({
-    where: { userId, conversationId: { in: all.map((t) => t.conversationId).filter((id): id is string => Boolean(id)) } },
-    select: { conversationId: true, subject: true, body: true, updatedAt: true },
-  })
+  // Independent reads go out together: every sequential query costs a full round trip.
+  const [index, conversations] = await Promise.all([leadIndex(userId), ownedConversations(userId)])
+  const [contacts, drafts] = await Promise.all([
+    contactsFor(userId, conversations),
+    prismaClient.messageDraft.findMany({
+      where: { userId, conversationId: { in: conversations.map((c) => c.id) } },
+      select: { conversationId: true, subject: true, body: true, updatedAt: true },
+    }),
+  ])
+  const all = conversations.map((c) => describeConversation(c, index, contacts))
   const draftBy = new Map(drafts.map((d) => [d.conversationId, d]))
   const rows = all
     .map((t) => {
@@ -432,25 +458,39 @@ function windowNote(messages: InboxMessage[], channel: string): { open: boolean;
 export async function loadThread(userId: string, threadId: string): Promise<ThreadDetail | null> {
   const leadId = leadIdOf(threadId)
   if (leadId) return loadLeadThread(userId, leadId)
-  const thread = await loadThreadWithoutDraft(userId, threadId)
+  const draftOf = (conversationId: string) => prismaClient.messageDraft.findFirst({ where: { userId, conversationId }, select: DRAFT_SELECT })
+  // A conversation's own id is its draft's key: look both up at once (the userId keeps it the owner's).
+  const [thread, early] = await Promise.all([loadThreadWithoutDraft(userId, threadId), isUuid(threadId) ? draftOf(threadId) : null])
   if (!thread) return null
-  const draft = thread.conversationId
-    ? await prismaClient.messageDraft.findFirst({
-        where: { userId, conversationId: thread.conversationId },
-        select: { kind: true, source: true, subject: true, body: true, note: true, updatedAt: true },
-      })
-    : null
+  const draft = thread.conversationId === threadId ? early : thread.conversationId ? await draftOf(thread.conversationId) : null
   return { ...thread, draft: draft ? toDraftView(draft) : null, hasDraft: Boolean(draft) }
 }
 
-/** Calls with a lead (phone or the AI on a project) that are not already in one of their chats. */
-async function leadCalls(userId: string, leadId: string, seen: Set<string>): Promise<InboxMessage[]> {
-  const calls = await prismaClient.callTranscript.findMany({
+/**
+ * A thread as Messages opens it: a link to one of a lead's conversations opens the lead's whole
+ * thread, as the list shows it. Null when it is not (or no longer) the creator's.
+ */
+export async function openThread(userId: string, threadId: string): Promise<ThreadDetail | null> {
+  if (typeof threadId !== 'string' || !threadId || threadId.length > 160) return null
+  const thread = await loadThread(userId, threadId)
+  if (thread?.lead && thread.source !== 'assistant' && !thread.replyChannels) {
+    const person = await loadThread(userId, leadThreadId(thread.lead.id))
+    if (person) return person
+  }
+  return thread
+}
+
+/** Calls with a lead (phone or the AI on a project); the ones already in one of their chats are skipped later. */
+function leadCalls(userId: string, leadId: string) {
+  return prismaClient.callTranscript.findMany({
     where: { userId, leadId },
     orderBy: { createdAt: 'desc' },
     take: 20,
     select: { id: true, createdAt: true, duration: true, summary: true, outcome: true, transcript: true },
   })
+}
+
+function leadCallMessages(calls: Awaited<ReturnType<typeof leadCalls>>, seen: Set<string>): InboxMessage[] {
   return calls
     .filter((call) => !seen.has(call.id))
     .map((call) => ({
@@ -467,20 +507,27 @@ async function leadCalls(userId: string, leadId: string, seen: Set<string>): Pro
  * project chats) and calls in one timeline, and every channel a reply can go on.
  */
 async function loadLeadThread(userId: string, leadId: string): Promise<ThreadDetail | null> {
-  const index = await leadIndex(userId)
-  const [row, members, notesRows] = await Promise.all([
+  // One batch of reads, then the conversations already read are turned into the timeline: no
+  // conversation is fetched twice (this used to be a dozen queries one after another).
+  const [index, row, conversations, notesRows, ctx, calls] = await Promise.all([
+    leadIndex(userId),
     prismaClient.callIntelLead.findFirst({
       where: { id: leadId, userId },
       select: { id: true, name: true, company: true, outboundStatus: true, email: true, phone: true },
     }),
-    leadMembers(userId, leadId, index),
+    ownedConversations(userId),
     ownedConversations(userId, { externalIds: [leadNotesKey(leadId)] }),
+    replyContext(userId),
+    leadCalls(userId, leadId),
   ])
   if (!row) return null
   const lead = leadView(row)
-  const details = (await Promise.all(members.map((m) => loadThreadWithoutDraft(userId, m.id, index))))
-    .filter((d): d is Omit<ThreadDetail, 'draft'> => Boolean(d))
-    .sort(byLatest)
+  const contacts = await contactsFor(userId, conversations)
+  const memberRows = conversations
+    .map((conversation) => ({ conversation, thread: describeConversation(conversation, index, contacts) }))
+    .filter(({ thread }) => thread.lead?.id === leadId && thread.source !== 'assistant')
+  const members = memberRows.map((m) => m.thread)
+  const details = (await Promise.all(memberRows.map((m) => threadDetailOf(userId, m.conversation, m.thread, ctx)))).sort(byLatest)
 
   const messages: InboxMessage[] = []
   const seenCalls = new Set<string>()
@@ -490,7 +537,7 @@ async function loadLeadThread(userId: string, leadId: string): Promise<ThreadDet
       messages.push({ ...m, id: `${d.id}:${m.id}`, channel: m.channel ?? d.source })
     }
   }
-  messages.push(...(await leadCalls(userId, leadId, seenCalls)))
+  messages.push(...leadCallMessages(calls, seenCalls))
   messages.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
 
   // One way to answer per channel: the most recent conversation on it.
@@ -508,11 +555,10 @@ async function loadLeadThread(userId: string, leadId: string): Promise<ThreadDet
     })
   }
   // WhatsApp: past the 24-hour window (or before they ever wrote), only an approved template can go.
-  const whatsAppConnected = Boolean(await decryptedApiKey(userId))
+  const { whatsAppConnected, canEmail } = ctx
   const waNumber = digits(row.phone)
   const waTemplateNote = 'More than 24 hours since they last wrote on WhatsApp (or they never have), so WhatsApp only allows an approved template. Once they answer, you can write freely.'
   const email = isDeliverableEmail(row.email) ? row.email.toLowerCase() : null
-  const canEmail = (await emailSourceFor(userId)) === 'creator'
 
   // A project attendee: email and WhatsApp go through their project chat (the newest), so the
   // project's AI sees what you wrote and their answers come back to the same chat.
@@ -591,7 +637,7 @@ async function loadLeadThread(userId: string, leadId: string): Promise<ThreadDet
     ? await prismaClient.messageDraft.findFirst({
         where: { userId, conversationId: { in: conversationIds } },
         orderBy: { updatedAt: 'desc' },
-        select: { conversationId: true, kind: true, source: true, subject: true, body: true, note: true, updatedAt: true },
+        select: DRAFT_SELECT,
       })
     : null
 
@@ -641,18 +687,20 @@ async function loadLeadThread(userId: string, leadId: string): Promise<ThreadDet
   }
 }
 
-async function loadThreadWithoutDraft(userId: string, threadId: string, known?: LeadIndex): Promise<Omit<ThreadDetail, 'draft'> | null> {
-  const index = known ?? (await leadIndex(userId))
-
-  // Projects → Pipeline links to a buyer's chat by its key.
-  const [conversation] = threadId.startsWith('offer:')
-    ? await ownedConversations(userId, { externalIds: [threadId.slice(0, 128)] })
-    : isUuid(threadId)
-      ? await ownedConversations(userId, { id: threadId })
-      : []
+async function loadThreadWithoutDraft(userId: string, threadId: string): Promise<Omit<ThreadDetail, 'draft'> | null> {
+  const [index, conversation, ctx] = await Promise.all([leadIndex(userId), conversationFor(userId, threadId), replyContext(userId)])
   if (!conversation) return null
   const contacts = await contactsFor(userId, [conversation])
-  const thread = describeConversation(conversation, index, contacts)
+  return threadDetailOf(userId, conversation, describeConversation(conversation, index, contacts), ctx)
+}
+
+/** One conversation's messages and reply rules, from a row already read. */
+async function threadDetailOf(
+  userId: string,
+  conversation: Conversation,
+  thread: InboxThread,
+  ctx: ReplyContext,
+): Promise<Omit<ThreadDetail, 'draft'>> {
   const stored = readStoredMessages(conversation.messages)
   const messages = toInboxMessages(stored, '', thread.source === 'assistant')
   if (thread.source === 'assistant') {
@@ -672,14 +720,14 @@ async function loadThreadWithoutDraft(userId: string, threadId: string, known?: 
   }
 
   if (thread.source === 'whatsapp') {
-    if (!(await decryptedApiKey(userId))) return { ...thread, messages, canReply: false, replyNote: 'Connect WhatsApp in Integrations to reply.' }
+    if (!ctx.whatsAppConnected) return { ...thread, messages, canReply: false, replyNote: 'Connect WhatsApp in Integrations to reply.' }
     const window = windowNote(messages, 'WhatsApp')
     return { ...thread, messages, canReply: window.open, replyNote: window.open ? `${window.note} Replying takes the chat over from the AI.` : window.note }
   }
   if (thread.source === 'email') {
     const lastSubject = [...stored].reverse().find((m) => m.subject)?.subject
     const replySubject = lastSubject ? (/^re:/i.test(lastSubject) ? lastSubject : `Re: ${lastSubject}`) : 'Hello'
-    if ((await emailSourceFor(userId)) !== 'creator') {
+    if (!ctx.canEmail) {
       return { ...thread, messages, canReply: false, replyNote: 'Connect your email in Integrations to send from your own address.', replySubject }
     }
     return { ...thread, messages, canReply: true, replyNote: 'Sent from your mailbox; their answer arrives in your email inbox.', replySubject }
@@ -882,7 +930,7 @@ export async function setThreadAiPaused(userId: string, threadId: string, paused
   const leadId = leadIdOf(threadId)
   if (leadId) {
     // A person: the AI goes quiet (or answers again) everywhere it answers them on its own.
-    const members = (await leadMembers(userId, leadId, await leadIndex(userId))).filter((m) => AI_SOURCES.has(m.source) && m.conversationId)
+    const members = (await leadMembers(userId, leadId)).filter((m) => AI_SOURCES.has(m.source) && m.conversationId)
     if (!members.length) throw new Error('The AI does not answer them on any channel.')
     await prismaClient.messageConversation.updateMany({
       where: { id: { in: members.map((m) => m.conversationId!) } },
@@ -890,11 +938,7 @@ export async function setThreadAiPaused(userId: string, threadId: string, paused
     })
     return
   }
-  const [conversation] = threadId.startsWith('offer:')
-    ? await ownedConversations(userId, { externalIds: [threadId.slice(0, 128)] })
-    : isUuid(threadId)
-      ? await ownedConversations(userId, { id: threadId })
-      : []
+  const conversation = await conversationFor(userId, threadId)
   if (!conversation) throw new Error('That conversation is gone.')
   await prismaClient.messageConversation.update({ where: { id: conversation.id }, data: { aiPausedAt: paused ? new Date() : null } })
 }
@@ -959,23 +1003,11 @@ export async function ensureLeadNotesChat(userId: string, leadId: string): Promi
 
 /* ------------------------------------------------------------ list state */
 
-/**
- * The stored conversation behind a thread id, for pin / archive / rename.
- */
-async function conversationForState(userId: string, threadId: string) {
-  if (threadId.startsWith('offer:')) {
-    const [found] = await ownedConversations(userId, { externalIds: [threadId.slice(0, 128)] })
-    return found ?? null
-  }
-  if (!isUuid(threadId)) return null
-  const [found] = await ownedConversations(userId, { id: threadId })
-  return found ?? null
-}
 
 /** Every stored conversation in a lead's thread: theirs, and their AI chat. */
 async function leadConversationIds(userId: string, leadId: string): Promise<string[]> {
   const [members, notes] = await Promise.all([
-    leadMembers(userId, leadId, await leadIndex(userId)),
+    leadMembers(userId, leadId),
     ownedConversations(userId, { externalIds: [leadNotesKey(leadId)] }),
   ])
   return [...members.map((m) => m.id), ...notes.map((n) => n.id)]
@@ -996,7 +1028,7 @@ export async function setThreadState(
     for (const id of ids) await setThreadState(userId, id, input)
     return
   }
-  const conversation = await conversationForState(userId, threadId)
+  const conversation = await conversationFor(userId, threadId)
   if (!conversation) throw new Error('That conversation is gone.')
   const data: { pinnedAt?: Date | null; archivedAt?: Date | null; title?: string | null } = {}
   if (input.pinned !== undefined) data.pinnedAt = input.pinned ? new Date() : null
@@ -1024,7 +1056,7 @@ export async function deleteThread(userId: string, threadId: string) {
     for (const id of await leadConversationIds(userId, leadId)) await deleteThread(userId, id)
     return
   }
-  const conversation = await conversationForState(userId, threadId)
+  const conversation = await conversationFor(userId, threadId)
   if (!conversation) return
   // Deleting a scheduled /ai job's chat stops the job too.
   await prismaClient.aiSchedule.deleteMany({ where: { userId, threadId: conversation.id } })

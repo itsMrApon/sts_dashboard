@@ -1,26 +1,22 @@
 'use server'
 
 import { onAuthenticateUser } from '@/actions/auth'
-import { getPartnerConnectorsForWorkspace } from '@/actions/inboundConnectors'
-import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { COMPOSE_KINDS, composeThreadDraft, type ComposeKind } from '@/lib/messages/compose'
 import { deleteDraft } from '@/lib/messages/drafts'
 import { decideToolPart } from '@/lib/messages/toolApprovals'
-import { emailSourceFor } from '@/lib/email/sendEmail'
+import { inboxDataFor, type InboxData, type PartnerAssistantInfo } from '@/lib/messages/inboxData'
 import { whatsAppTemplatesFor } from '@/lib/whatsapp/templates'
 import type { WhatsAppTemplate } from '@/lib/whatsapp/kapso'
 import {
   createAssistantChat,
   deleteThread,
   saveAssistantTurn,
-  listInbox,
   loadThread,
   sendInboxReply,
-  leadThreadId,
+  openThread,
   sendLeadWhatsAppTemplate,
   setThreadAiPaused,
   setThreadState,
-  type InboxThread,
   type ThreadDetail,
 } from '@/lib/messages/inbox'
 
@@ -36,15 +32,8 @@ const message = (error: unknown) => (error instanceof Error ? error.message : 'S
 export async function loadThreadAction(input: { id: string }): Promise<Result<ThreadDetail>> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
-  if (typeof input?.id !== 'string' || !input.id || input.id.length > 160) return { ok: false, error: 'That conversation is gone.' }
-  const thread = await loadThread(userId, input.id)
-  if (!thread) return { ok: false, error: 'That conversation is gone.' }
-  // A link to one of a lead's conversations opens the lead's whole thread, as the list shows it.
-  if (thread.lead && thread.source !== 'assistant' && !thread.replyChannels) {
-    const person = await loadThread(userId, leadThreadId(thread.lead.id))
-    if (person) return { ok: true, data: person }
-  }
-  return { ok: true, data: thread }
+  const thread = await openThread(userId, input?.id)
+  return thread ? { ok: true, data: thread } : { ok: false, error: 'That conversation is gone.' }
 }
 
 export async function sendReplyAction(input: { id: string; text: string; subject?: string; via?: string }): Promise<Result<ThreadDetail>> {
@@ -134,33 +123,12 @@ export async function discardDraftAction(input: { id: string }): Promise<Result<
   return { ok: true, data: null }
 }
 
-/** Everything the Messages panel needs: the conversations and whether email can be sent. */
-/** What the partner assistant conversation needs: the business room and the apps connected to it. */
-export type PartnerAssistantInfo = { tenantId: string; connectedPartners: { id: string; kind: string; label: string }[] }
+export type { InboxData, PartnerAssistantInfo }
 
-async function partnerAssistantFor(userId: string): Promise<PartnerAssistantInfo | null> {
-  const business = await getCreatorBusiness(userId)
-  if (!business?.workspaceId) return null
-  const connectors = await getPartnerConnectorsForWorkspace(business.workspaceId, userId).catch(() => [])
-  return {
-    tenantId: business.workspaceId,
-    connectedPartners: connectors
-      .filter((connector) => connector.enabled)
-      .map((connector) => ({ id: connector.id, kind: connector.kind, label: connector.label })),
-  }
-}
-
-export async function listInboxAction(): Promise<
-  Result<{ threads: InboxThread[]; canEmail: boolean; partnerAssistant: PartnerAssistantInfo | null }>
-> {
+export async function listInboxAction(): Promise<Result<InboxData>> {
   const userId = await currentUserId()
   if (!userId) return { ok: false, error: 'Sign in again.' }
-  const [threads, source, partnerAssistant] = await Promise.all([
-    listInbox(userId),
-    emailSourceFor(userId),
-    partnerAssistantFor(userId),
-  ])
-  return { ok: true, data: { threads, canEmail: source === 'creator', partnerAssistant } }
+  return { ok: true, data: await inboxDataFor(userId) }
 }
 
 /** Starts a new partner chat in Messages and returns its id. */

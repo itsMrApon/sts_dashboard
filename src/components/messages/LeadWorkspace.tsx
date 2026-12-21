@@ -33,8 +33,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { getLeadPanelAction, type LeadPanelData } from '@/actions/leadWorkspace'
-import { prepareLeadOnOpen } from '@/actions/callIntel'
-import { loadThreadAction, setAiPausedAction } from '@/actions/messages'
+import { setAiPausedAction } from '@/actions/messages'
+import { fetchThread, prepareLead } from './inboxFetch'
 import { approveLeadResearch, skipLeadResearch } from '@/actions/whatsappLeads'
 import type { ThreadDetail } from '@/lib/messages/inbox'
 import type { WebResearchDossier } from '@/lib/leads/webResearch'
@@ -116,21 +116,29 @@ export function LeadWorkspace(props: Props) {
 
   useEffect(() => {
     void loadPanel()
-    // Opening a lead fills in what is missing (research, website scan, fit), once.
+    // Opening a lead fills in what is missing (research, website scan, fit), once. It can take a
+    // minute, so it is a plain request: other chats open meanwhile, and leaving the lead drops it
+    // here (the server still finishes, so it is not paid for twice).
+    const controller = new AbortController()
     setPreparing(true)
-    prepareLeadOnOpen(leadId)
+    prepareLead(leadId, controller.signal)
       .then((res) => {
-        if (res.ok && res.data?.ran.length) void loadPanel()
+        if (!controller.signal.aborted && res?.ran.length) void loadPanel()
       })
       .catch(() => {})
-      .finally(() => setPreparing(false))
+      .finally(() => {
+        if (!controller.signal.aborted) setPreparing(false)
+      })
+    return () => controller.abort()
   }, [leadId, loadPanel])
 
   useEffect(() => {
     if (!thread.notesThreadId) return
-    loadThreadAction({ id: thread.notesThreadId })
-      .then((res) => setNotes(res.ok ? res.data : emptyNotes(thread)))
-      .catch(() => setNotes(emptyNotes(thread)))
+    const controller = new AbortController()
+    fetchThread(thread.notesThreadId, controller.signal)
+      .then((res) => !controller.signal.aborted && setNotes(res.ok ? res.data : emptyNotes(thread)))
+      .catch(() => !controller.signal.aborted && setNotes(emptyNotes(thread)))
+    return () => controller.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per chat
   }, [thread.notesThreadId])
 

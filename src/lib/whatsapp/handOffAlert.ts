@@ -26,7 +26,7 @@ export async function sendHandOffAlert(input: {
       '',
       input.lastMessage.slice(0, 1500),
       '',
-      'Reply from WhatsApp on your phone (or from Messages). The AI stays quiet in this chat until 30 minutes after your last reply.',
+      'Reply from WhatsApp on your phone (or from Messages). The AI stays quiet in this chat until you tap Hand back to Chat AI in Messages.',
     ].join('\n')
     const result = await sendTelegramMessage(telegram.token, telegram.chatId, text, {
       // Telegram only accepts public https links on buttons.

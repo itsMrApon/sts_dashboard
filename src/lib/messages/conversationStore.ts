@@ -31,6 +31,11 @@ export type StoredMessage = {
   /** The owner's AI chats: the tools this answer called (with approvals) and the UI it drew. */
   tools?: ToolPart[]
   ui?: UiSurface[]
+  /**
+   * A lead's private AI chat: a Note habit the creator wrote about this customer (how to treat
+   * them). Saved without an AI reply; never in a conversation the customer sees.
+   */
+  habit?: true
 }
 
 export type StoredCall = {

@@ -14,6 +14,8 @@ import {
   loadThread,
   sendInboxReply,
   openThread,
+  saveCustomerHabit,
+  openPrivateChat,
   sendLeadWhatsAppTemplate,
   setThreadAiPaused,
   setThreadState,
@@ -46,6 +48,37 @@ export async function sendReplyAction(input: { id: string; text: string; subject
   }
   const thread = await loadThread(userId, input.id)
   return thread ? { ok: true, data: thread } : { ok: false, error: 'Sent, but the conversation could not be reloaded.' }
+}
+
+type PrivateTarget = { leadId?: string; threadId?: string }
+const privateTarget = (input: PrivateTarget | null | undefined) =>
+  typeof input?.leadId === 'string' && input.leadId ? { leadId: input.leadId } : typeof input?.threadId === 'string' && input.threadId ? { threadId: input.threadId } : null
+
+/** Note habits: a rule about one customer (their lead, or their conversation), saved in their private chat. */
+export async function saveHabitAction(input: PrivateTarget & { text: string }): Promise<Result<ThreadDetail>> {
+  const userId = await currentUserId()
+  if (!userId) return { ok: false, error: 'Sign in again.' }
+  const target = privateTarget(input)
+  if (!target || typeof input.text !== 'string') return { ok: false, error: 'Write the habit first.' }
+  try {
+    const chat = await saveCustomerHabit(userId, target, input.text)
+    return chat ? { ok: true, data: chat } : { ok: false, error: 'Saved, but the chat could not be reloaded.' }
+  } catch (error) {
+    return { ok: false, error: message(error) }
+  }
+}
+
+/** A customer's private chat, made if needed: where @sts answers about them are saved. */
+export async function openPrivateChatAction(input: PrivateTarget): Promise<Result<ThreadDetail>> {
+  const userId = await currentUserId()
+  if (!userId) return { ok: false, error: 'Sign in again.' }
+  const target = privateTarget(input)
+  if (!target) return { ok: false, error: 'That conversation is gone.' }
+  try {
+    return { ok: true, data: await openPrivateChat(userId, target) }
+  } catch (error) {
+    return { ok: false, error: message(error) }
+  }
 }
 
 export async function setAiPausedAction(input: { id: string; paused: boolean }): Promise<Result<null>> {

@@ -77,6 +77,8 @@ export type InboxMessage = {
   /** The owner's AI chats: tools the answer called and UI it drew. */
   tools?: ToolPart[]
   ui?: UiSurface[]
+  /** A lead's private AI chat: a Note habit the creator wrote about them (no AI reply). */
+  habit?: true
 }
 
 /** A way to answer a person (lead threads): one per channel they can be reached on. */
@@ -107,6 +109,11 @@ export type ThreadDetail = InboxThread & {
   replyVia?: InboxSource
   /** Lead threads: their own AI chat, once it has been started. */
   notesThreadId?: string | null
+  /** One conversation (not a lead's thread): its private side (Note habits, @sts) once it exists; the lead's AI chat for a lead. */
+  aboutThreadId?: string | null
+  /** Lead threads: their phone and email, shown at the top of the lead without waiting for its panel. */
+  phone?: string | null
+  email?: string | null
 }
 
 const REPLY_WINDOW_MS = 24 * 60 * 60 * 1000
@@ -131,6 +138,13 @@ const leadIdOfNotes = (externalId: string) => {
   const id = externalId.startsWith(LEAD_NOTES_PREFIX) ? externalId.slice(LEAD_NOTES_PREFIX.length) : ''
   return isUuid(id) ? id : null
 }
+/**
+ * A customer conversation's private side when they are not a lead: your Note habits and @sts
+ * questions about them, never shown to them, and hidden from the list (it shows inside their chat).
+ */
+const ABOUT_PREFIX = 'assistant:about:'
+const aboutChatKey = (conversationId: string) => `${ABOUT_PREFIX}${conversationId}`
+
 /** Channels where the business's AI answers on its own (and you can take over). */
 const AI_SOURCES = new Set<InboxSource>(['whatsapp', 'website', 'offer'])
 const byLatest = (a: { lastAt: string | null }, b: { lastAt: string | null }) => ((a.lastAt ?? '') < (b.lastAt ?? '') ? 1 : -1)
@@ -218,6 +232,7 @@ function toInboxMessages(stored: StoredMessage[], prefix = '', mine = false): In
     ...(m.via ? { channel: m.via } : {}),
     ...(m.tools?.length ? { tools: m.tools } : {}),
     ...(m.ui?.length ? { ui: m.ui } : {}),
+    ...(m.habit ? { habit: true as const } : {}),
   }))
 }
 
@@ -405,7 +420,7 @@ export async function listInbox(userId: string): Promise<InboxThread[]> {
       select: { conversationId: true, subject: true, body: true, updatedAt: true },
     }),
   ])
-  const all = conversations.map((c) => describeConversation(c, index, contacts))
+  const all = conversations.filter((c) => !c.externalId.startsWith(ABOUT_PREFIX)).map((c) => describeConversation(c, index, contacts))
   const draftBy = new Map(drafts.map((d) => [d.conversationId, d]))
   const rows = all
     .map((t) => {
@@ -684,14 +699,28 @@ async function loadLeadThread(userId: string, leadId: string): Promise<ThreadDet
     replyVia: via?.source,
     draft: draft ? toDraftView(draft) : null,
     notesThreadId: notesRows[0]?.id ?? null,
+    phone: row.phone?.trim() || null,
+    email,
   }
 }
 
 async function loadThreadWithoutDraft(userId: string, threadId: string): Promise<Omit<ThreadDetail, 'draft'> | null> {
-  const [index, conversation, ctx] = await Promise.all([leadIndex(userId), conversationFor(userId, threadId), replyContext(userId)])
+  // A uuid thread is its conversation's id, so its private side is looked up at the same time.
+  const [index, conversation, ctx, aboutRows] = await Promise.all([
+    leadIndex(userId),
+    conversationFor(userId, threadId),
+    replyContext(userId),
+    isUuid(threadId) ? ownedConversations(userId, { externalIds: [aboutChatKey(threadId)] }) : Promise.resolve(null),
+  ])
   if (!conversation) return null
   const contacts = await contactsFor(userId, [conversation])
-  return threadDetailOf(userId, conversation, describeConversation(conversation, index, contacts), ctx)
+  const detail = await threadDetailOf(userId, conversation, describeConversation(conversation, index, contacts), ctx)
+  if (detail.source === 'assistant') return detail
+  // Their private side: the lead's AI chat when they are a lead, else this conversation's own.
+  const about = detail.lead
+    ? await ownedConversations(userId, { externalIds: [leadNotesKey(detail.lead.id)] })
+    : (aboutRows ?? (await ownedConversations(userId, { externalIds: [aboutChatKey(conversation.id)] })))
+  return { ...detail, aboutThreadId: about[0]?.id ?? null }
 }
 
 /** One conversation's messages and reply rules, from a row already read. */
@@ -705,10 +734,10 @@ async function threadDetailOf(
   const messages = toInboxMessages(stored, '', thread.source === 'assistant')
   if (thread.source === 'assistant') {
     const replyNote = thread.leadNotes
-      ? 'Only you and your AI see this. Ask about them, or type what they told you and it is saved on the lead.'
+      ? 'Only you see this. Note habits for their AI, or ask @sts about them.'
       : thread.memoryReview
         ? 'Keep, drop, or type the right version. It goes to Brain → Memory.'
-        : 'Type / to pick an app. Changes wait for you to allow them.'
+        : 'Ask sts anything; name an app (n8n, Medusa…) to use it. Changes wait for you to allow them.'
     return { ...thread, messages: await withAgentRequestStates(userId, messages), canReply: true, replyNote }
   }
   if (thread.source === 'instagram') {
@@ -1001,6 +1030,41 @@ export async function ensureLeadNotesChat(userId: string, leadId: string): Promi
   return conversation.id
 }
 
+/** The private side of one customer conversation (someone who is not a lead), made the first time it is used. */
+async function ensureAboutChat(userId: string, threadId: string): Promise<string | null> {
+  const conversation = await conversationFor(userId, threadId)
+  if (!conversation || conversation.externalId.startsWith('assistant:')) return null
+  const [existing] = await ownedConversations(userId, { externalIds: [aboutChatKey(conversation.id)] })
+  if (existing) return existing.id
+  const business = await getCreatorBusiness(userId)
+  if (!business) throw new Error('Set up your business first.')
+  const created = await appendToConversation({ roomName: business.roomName, userId, externalId: aboutChatKey(conversation.id), messages: [] })
+  return created.id
+}
+
+/** A customer's private chat (their lead's AI chat, or the private side of their conversation), made if needed. */
+export async function openPrivateChat(userId: string, target: { leadId: string } | { threadId: string }) {
+  const id = 'leadId' in target ? await ensureLeadNotesChat(userId, target.leadId) : await ensureAboutChat(userId, target.threadId)
+  if (!id) throw new Error('That conversation is gone.')
+  const chat = await loadThread(userId, id)
+  if (!chat) throw new Error('That conversation is gone.')
+  return chat
+}
+
+/**
+ * Note habits: a rule about how to treat this customer ("prefers WhatsApp after 6pm", "never push
+ * the premium plan"), saved in their private chat with no AI reply. Only the creator sees it; the
+ * customer's AI follows it (lib/leads/habits). Returns that chat.
+ */
+export async function saveCustomerHabit(userId: string, target: { leadId: string } | { threadId: string }, rawText: string) {
+  // Bangla and every other script stay exactly as typed.
+  const text = rawText.trim().slice(0, REPLY_MAX)
+  if (!text) throw new Error('Write the habit first.')
+  const chat = await openPrivateChat(userId, target)
+  await appendToConversationById(chat.id, [{ role: 'user', from: 'creator', content: text, habit: true, timestamp: new Date().toISOString() }])
+  return loadThread(userId, chat.id)
+}
+
 /* ------------------------------------------------------------ list state */
 
 
@@ -1060,7 +1124,9 @@ export async function deleteThread(userId: string, threadId: string) {
   if (!conversation) return
   // Deleting a scheduled /ai job's chat stops the job too.
   await prismaClient.aiSchedule.deleteMany({ where: { userId, threadId: conversation.id } })
-  await prismaClient.messageConversation.delete({ where: { id: conversation.id } })
+  // Its private side (Note habits, @sts) goes with it.
+  const about = await ownedConversations(userId, { externalIds: [aboutChatKey(conversation.id)] })
+  await prismaClient.messageConversation.deleteMany({ where: { id: { in: [conversation.id, ...about.map((c) => c.id)] } } })
 }
 
 /**

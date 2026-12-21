@@ -39,12 +39,6 @@ type KapsoMessageEvent = {
   phone_number_id?: string
 }
 
-/**
- * A chat the creator took over (a reply from their phone or from Messages, or Take over) goes back
- * to the AI after this long without anything from them: when the customer writes again, it answers.
- */
-const HAND_BACK_MS = 30 * 60 * 1000
-
 /** Someone whose last message was longer ago than this is welcomed back, not answered cold. */
 const RETURNING_AFTER_MS = 12 * 60 * 60 * 1000
 
@@ -61,9 +55,12 @@ export function isOutgoing(event: KapsoMessageEvent, eventName: string | null): 
   return eventName === 'whatsapp.message.sent' || event.message?.kapso?.direction === 'outbound'
 }
 
-/** True while the creator still holds the chat; false once it was never taken or has gone back. */
-function stillTakenOver(pausedAt: Date | null | undefined, now = Date.now()): boolean {
-  return Boolean(pausedAt && now - pausedAt.getTime() < HAND_BACK_MS)
+/**
+ * True while the creator holds the chat. A reply from their phone or from Messages, or Take over,
+ * takes it; only Hand back to Chat AI in Messages gives it back. There is no timer.
+ */
+function stillTakenOver(pausedAt: Date | null | undefined): boolean {
+  return Boolean(pausedAt)
 }
 
 /** True when the creator took the chat over after `since` (while the AI was writing). */
@@ -94,10 +91,6 @@ async function behaviourOf(assistantId: string | null | undefined) {
 function firstNameOf(lead: WhatsAppLead | null, profileName: string | null | undefined): string | null {
   const name = [lead?.name, profileName].find((value) => value && /\p{L}/u.test(value) && !/^\+?\d/.test(value))
   return name?.trim().split(/\s+/)[0] ?? null
-}
-
-async function handBack(conversationId: string) {
-  await prismaClient.messageConversation.update({ where: { id: conversationId }, data: { aiPausedAt: null } })
 }
 
 /**
@@ -146,8 +139,8 @@ export async function handleOutgoingMessage(connection: ResolvedConnection, even
 
 /**
  * Answers one inbound WhatsApp text with the creator's WhatsApp assistant and sends the reply
- * back through their Kapso number. Quiet while the creator holds the chat (until 30 minutes after
- * their last word), while the AI is paused (the STS button), or for a retry already handled.
+ * back through their Kapso number. Quiet while the creator holds the chat (until they tap Hand back
+ * to Chat AI in Messages), while the AI is paused (the STS button), or for a retry already handled.
  */
 export async function handleInboundMessage(connection: ResolvedConnection, event: KapsoMessageEvent, deliveryKey: string | null) {
   const message = event.message
@@ -194,8 +187,6 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
     await store([incoming])
     return
   }
-  if (conversation?.aiPausedAt) await handBack(conversation.id)
-
   // The WhatsApp assistant answers (made the first time it is needed), never the website chat's,
   // with its built-in rules first and the creator's prompt after, then this chat's moment: how to
   // open, sales, what to collect, when to hand over, and what the business knows about them.
@@ -215,6 +206,7 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
   const known = lead ? await leadPersonContext(connection.userId, lead.id).catch(() => null) : null
   const result = await generateRoomChatReply({
     roomName: business.roomName,
+    leadId: lead?.id ?? null,
     message: text,
     sessionId,
     persona: assistant ? withWhatsAppRules(assistant) : null,
@@ -258,8 +250,8 @@ export async function handleInboundMessage(connection: ResolvedConnection, event
     await store([incoming, answer])
     return
   }
-  // Handed over: the chat is the creator's now (the AI stays quiet until 30 minutes after their
-  // last word), and they hear about it on the STS button and Telegram.
+  // Handed over: the chat is the creator's now (the AI stays quiet until they hand it back in
+  // Messages), and they hear about it on the STS button and Telegram.
   const saved = await store([incoming, { ...answer, handoff: actions.handOff }], true)
   await sendHandOffAlert({
     userId: connection.userId,
@@ -296,8 +288,6 @@ async function answerProjectMessage(
     if (heldByCreator) await sendOfferChatAlert({ ...alert, reason: 'waiting' })
     return
   }
-  if (conversation?.aiPausedAt) await handBack(conversation.id)
-
   const startedAt = new Date()
   const setup = await projectChatSetup(chat.offer, chat.contactId)
   const result = await generateRoomChatReply({

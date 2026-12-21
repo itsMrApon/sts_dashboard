@@ -17,6 +17,8 @@ import { WARP_CAROUSEL_CARDS, WarpCarousel, type WarpCard } from '@/components/u
 import { PartnerLogo } from '../../../(protectedRoutes)/integrations/_components/PartnerLogos'
 import { CARD_CHIP, CARD_GHOST, CARD_INPUT, CARD_PRIMARY, PALETTES, StepCard } from '@/components/ReusableComponent/StepCard'
 import { useGuideVoice } from './useGuideVoice'
+import { BotFacePicker } from '@/components/messages/BotFacePicker'
+import type { BotFace } from '@/lib/sts/botFace'
 
 /**
  * One small step per card. The first four come before the workspace exists. The agent is built
@@ -143,6 +145,8 @@ type Props = {
   start: CardId
   businessName: string | null
   savedKeys: Record<KeyField, boolean>
+  /** The face of the Messages bot (@sts), picked on the last card. */
+  botFace: BotFace
 }
 
 /** "A", "A and B", "A, B and C" (names kept exactly as written). */
@@ -151,7 +155,7 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }
 
-export function OnboardingFlow({ start, businessName: initialBusinessName, savedKeys }: Props) {
+export function OnboardingFlow({ start, businessName: initialBusinessName, savedKeys, botFace }: Props) {
   const [card, setCard] = useState<CardId>(start)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -695,6 +699,11 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
           {agentBuild?.starter && agentBuild.status !== 'building' ? (
             <p className="text-xs text-white/70">Some use a starter prompt: edit it in AI Agents.</p>
           ) : null}
+          {/* Your own bot in Messages: ask @sts anything. Its face sits beside each answer. */}
+          <div className="flex flex-col gap-2">
+            <p className="text-xs text-white/85">Your bot in Messages is @sts. Pick its face:</p>
+            <BotFacePicker value={botFace} tone="onDark" />
+          </div>
         </div>
       )
       footer = (

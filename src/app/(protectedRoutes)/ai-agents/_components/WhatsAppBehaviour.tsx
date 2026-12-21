@@ -237,7 +237,7 @@ export function WhatsAppBehaviourEditor({
         icon={Hand}
         accent="rose"
         title="Hand to me when"
-        description="The AI says someone will reply, the chat becomes yours, and you get a Needs-you alert (and Telegram). It answers again 30 minutes after your last reply."
+        description="The AI says someone will reply, the chat becomes yours, and you get a Needs-you alert (and Telegram). It answers again when you tap Hand back to Chat AI in Messages."
         summary={[{ label: 'rules', value: words.handOff }]}
       >
         <div className="grid gap-2 sm:grid-cols-2">

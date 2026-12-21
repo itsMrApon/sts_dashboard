@@ -1,4 +1,5 @@
 import 'server-only'
+import { habitsInstruction, loadCustomerHabits } from '@/lib/leads/habits'
 import { ChannelStatus, Platform } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
 import { generateReply } from '@/lib/messages/geminiText'
@@ -64,6 +65,8 @@ export async function generateRoomChatReply(input: {
   store?: 'turn' | 'none'
   /** The person's messages are already stored (an email): answer the trailing ones instead of `message`. */
   answerStored?: boolean
+  /** Their lead, when the caller knows it (WhatsApp): the owner's Note habits for them apply. */
+  leadId?: string | null
 }): Promise<ChatReplyResult> {
   const { roomName, sessionId, extraInstruction, marker, persona, projectId, via } = input
   let message = input.message
@@ -109,12 +112,15 @@ export async function generateRoomChatReply(input: {
   const modelHistory = history.slice(-HISTORY_LIMIT)
   if (modelHistory[0]?.role === 'assistant') modelHistory.unshift({ role: 'user', content: '(start of the conversation)' })
 
+  // The owner's Note habits for this customer (Messages): how to treat them, last in the prompt.
+  const habits = ownerUserId
+    ? habitsInstruction(await loadCustomerHabits(ownerUserId, { conversationId: conversation?.id ?? null, sessionId, leadId: input.leadId }))
+    : ''
+
   const result = await generateReply({
     userMessage: message,
     history: modelHistory,
-    systemPrompt: extraInstruction
-      ? `${agentContext.systemInstruction}\n\n${extraInstruction}`
-      : agentContext.systemInstruction,
+    systemPrompt: [agentContext.systemInstruction, extraInstruction, habits].filter(Boolean).join('\n\n'),
     llmModel: agent.llmModel || undefined,
     apiKey: googleApiKey,
     accountUserId: ownerUserId,

@@ -93,16 +93,18 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
   const now = Date.now()
   const since = new Date(now - RECENT_DAYS * 24 * 60 * 60 * 1000)
 
-  // WhatsApp chats the AI handed over (or a customer wrote into while the creator held it) in the
-  // last 30 minutes, the time a held chat stays the creator's.
+  // WhatsApp chats the creator holds (the AI handed over, or they took it) with something new in
+  // them lately. A held chat stays theirs until they hand it back, so there is no time limit on
+  // the hold itself: a customer writing hours later still needs them.
   const heldWhatsApp = business
     ? prismaClient.messageConversation.findMany({
         where: {
           channel: { roomName: business.roomName },
           externalId: { startsWith: 'whatsapp:' },
-          aiPausedAt: { gte: new Date(now - 30 * 60 * 1000) },
+          aiPausedAt: { not: null },
+          updatedAt: { gte: since },
         },
-        orderBy: { aiPausedAt: 'desc' },
+        orderBy: { updatedAt: 'desc' },
         select: { id: true, externalId: true, messages: true, aiPausedAt: true },
         take: 10,
       })
@@ -200,7 +202,7 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
       detail: handoff
         ? `The AI handed this chat to you: ${text(handoff.handoff)}. Reply from your phone or here.`
         : 'They wrote while the chat is yours. Reply from your phone or here.',
-      at: (chat.aiPausedAt ?? new Date(now)).toISOString(),
+      at: text(last.timestamp) || (chat.aiPausedAt ?? new Date(now)).toISOString(),
       opensMessages: true,
       threadId: chat.id,
     })

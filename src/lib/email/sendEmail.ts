@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer'
 import { prismaClient } from '@/lib/prismaClient'
 import { decryptToken } from '@/lib/messages/encrypt'
+import { isDeliverableEmail } from './deliverable'
 
 /**
  * All outgoing email: form answers, callback requests, review requests, webinar reminders and
@@ -72,10 +73,7 @@ export async function canSendEmail(userId: string | null | undefined): Promise<b
   return (await emailSourceFor(userId)) !== 'none'
 }
 
-/** Addresses we made up for WhatsApp-only buyers and imports are never real inboxes. */
-export function isDeliverableEmail(email: string | null | undefined): email is string {
-  return Boolean(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !/\.(invalid|local)$/i.test(email))
-}
+export { isDeliverableEmail } from './deliverable'
 
 /** "Name <a@b.com>" or "a@b.com" → its parts (RESEND_FROM may be either). */
 function parseFrom(value: string): { email: string; name: string | null } {

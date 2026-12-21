@@ -128,7 +128,7 @@ export const CHANNEL_GUIDES: Record<ChannelKind, ChannelGuide> = {
         walkthrough: 'Message your number from another phone; reply from your phone to take a chat over.',
         steps: [
           'From another phone, send your number a WhatsApp message: the AI answers, the chat shows in Messages, and Last message received updates here.',
-          'Reply from the WhatsApp app on your phone: that chat is yours, and the AI stays quiet in it. After 30 minutes without a reply from you, the AI answers again when they write.',
+          'Reply from the WhatsApp app on your phone: that chat is yours, and the AI stays quiet in it. It stays yours until you tap Hand back to Chat AI in Messages.',
           'To pause the AI everywhere for a while, use the dot at the top of the STS button.',
           'If Connect said the webhook was not set, press Test connection to try again.',
         ],

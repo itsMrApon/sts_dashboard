@@ -1,5 +1,6 @@
 import type { ThreadDetail } from '@/lib/messages/inbox'
 import type { InboxData } from '@/lib/messages/inboxData'
+import type { LeadPick } from '@/lib/leads/leadPicker'
 
 /**
  * Messages' reads go through GET routes, not server actions. A page runs its server actions one at
@@ -25,6 +26,12 @@ export async function fetchThread(id: string, signal?: AbortSignal): Promise<Fet
 
 export function fetchInbox(signal?: AbortSignal): Promise<FetchResult<InboxData>> {
   return getJson<InboxData>('/api/messages/threads', signal)
+}
+
+/** `@name` in a new chat: the creator's leads matching what they typed. */
+export async function searchLeads(query: string, signal?: AbortSignal): Promise<FetchResult<LeadPick[]>> {
+  const res = await getJson<{ leads: LeadPick[] }>(`/api/leads/search?q=${encodeURIComponent(query)}`, signal)
+  return res.ok ? { ok: true, data: res.data.leads } : res
 }
 
 /** Fills in what a lead is missing (research, website scan, fit). Can take a minute. */

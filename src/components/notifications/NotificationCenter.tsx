@@ -519,7 +519,7 @@ function ScheduledJobs({
     <section className="mt-5 space-y-2">
       <div className="px-1">
         <h3 className="text-muted-foreground font-mono text-[11px] tracking-[0.14em] uppercase">Scheduled jobs</h3>
-        <p className="text-muted-foreground mt-1 text-xs">Things you asked /ai to do on a schedule. Each answer goes to the job’s chat in Messages.</p>
+        <p className="text-muted-foreground mt-1 text-xs">Things you asked @sts to do on a schedule. Each answer goes to the job’s chat in Messages.</p>
       </div>
       <div className="space-y-1.5">
         {schedules.map((schedule) => (

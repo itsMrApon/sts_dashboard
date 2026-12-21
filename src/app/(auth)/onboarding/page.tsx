@@ -3,6 +3,7 @@ import { onAuthenticateUser } from '@/actions/auth'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { resolveUserProviderKey } from '@/lib/credentials/providerKeys'
 import { ensureGuideAgent } from '@/lib/onboarding/setupGuide'
+import { getBotFace } from '@/lib/sts/botFaceStore'
 import { OnboardingFlow, type CardId } from './_components/OnboardingFlow'
 
 /**
@@ -32,6 +33,7 @@ export default async function OnboardingPage() {
       start={start}
       businessName={business?.name ?? null}
       savedKeys={{ gemini: Boolean(geminiKey), cartesia: Boolean(cartesiaKey) }}
+      botFace={business ? await getBotFace(userId) : 'plain'}
     />
   )
 }

@@ -2,10 +2,10 @@
 
 import Link from 'next/link'
 import { formatDistanceToNowStrict } from 'date-fns'
-import { Archive, ArchiveRestore, Bot, BotOff, BrainCircuit, ChevronDown, CornerDownLeft, Loader2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Bot, BotOff, ChevronDown, CornerDownLeft, Loader2 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
@@ -42,22 +42,49 @@ import {
   setThreadStateAction,
   discardDraftAction,
   listWhatsAppTemplatesAction,
+  openPrivateChatAction,
+  saveHabitAction,
   sendReplyAction,
   sendWhatsAppTemplateAction,
   setAiPausedAction,
 } from '@/actions/messages'
 import type { WhatsAppTemplate } from '@/lib/whatsapp/kapso'
-import type { InboxSource, InboxThread, ThreadDetail } from '@/lib/messages/inbox'
+import type { InboxMessage, InboxSource, InboxThread, ThreadDetail } from '@/lib/messages/inbox'
+import { isDeliverableEmail } from '@/lib/email/deliverable'
+import { LiveOrbFace } from '@/components/ui/live-orb'
+import {
+  SendModeMenu,
+  internationalDigits,
+  isStsAsk,
+  modeIcon,
+  modePlaceholder,
+  openOutside,
+  sendLabel,
+  withoutSts,
+  type ModeChannel,
+  type SendMode,
+} from './sendModes'
 import type { PartnerAssistantInfo } from '@/actions/messages'
-import { extractPartnerPrefixes, PARTNER_SLASH_COMMANDS, resolvePartnerServices } from '@/lib/partners/slashCommands'
-import { AI_COMMAND, AI_SUGGESTIONS, isAiAsk } from '@/lib/operator/aiCommand'
+import { pickStsBackend, STS_SUGGESTIONS } from '@/lib/sts/stsBot'
+import { botFaceProps, type BotFace } from '@/lib/sts/botFace'
+import { BotFacePicker } from './BotFacePicker'
 import { normalizePartnerKind } from '@/lib/tenants/tenantServices'
 import { toolPartsAsText } from '@/lib/messages/toolParts'
 import { AiSurfaces, ToolCards } from './AiChatParts'
-import { LeadWorkspace } from './LeadWorkspace'
-import { fetchThread, isAbort } from './inboxFetch'
+import { LeadWorkspace, type LeadFollowUps } from './LeadWorkspace'
+import { FollowUps } from '@/components/ui/streaming-text'
+import { fetchThread, isAbort, searchLeads } from './inboxFetch'
+import type { LeadPick } from '@/lib/leads/leadPicker'
 import { callNextLead } from './openMessages'
 import type { A2uiChatAction } from './a2ui/A2uiView'
+
+/** A customer's private chat beside their messages: Note habits and @sts answers. */
+type PrivateChat = { thread: ThreadDetail; onChange: (next: ThreadDetail) => void; leadId: string }
+
+/** The @sts bot's face, picked at onboarding (or in New chat), drawn beside each answer. */
+const BotFaceContext = createContext<{ face: BotFace; setFace: (face: BotFace) => void }>({ face: 'plain', setFace: () => {} })
+
+const isUuid = (value: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
 
 const SOURCE_LABEL: Record<InboxSource, string> = {
   whatsapp: 'WhatsApp',
@@ -113,8 +140,11 @@ export function MessageInbox({
   urlParam = 't',
   className,
   partnerAssistant = null,
+  botFace: initialBotFace = 'plain',
   callLeadId = null,
 }: {
+  /** The @sts bot's face. */
+  botFace?: BotFace
   threads: InboxThread[]
   /** Whether email can be sent; a lead's thread works it out itself, so this is informational. */
   canEmail?: boolean
@@ -147,6 +177,8 @@ export function MessageInbox({
   /** The first message of a chat just created from the new-chat box, sent once it opens. */
   const [firstAsk, setFirstAsk] = useState<{ threadId: string; text: string } | null>(null)
   const [starting, setStarting] = useState(false)
+  const [botFace, setBotFace] = useState<BotFace>(initialBotFace)
+  const botFaceValue = useMemo(() => ({ face: botFace, setFace: setBotFace }), [botFace])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -352,8 +384,9 @@ export function MessageInbox({
   ]
 
   return (
-    // data-sakuga="off": the chatcn sidebar puts icons first in its buttons, which the app's
-    // "no leading icon" rule would otherwise hide.
+    <BotFaceContext.Provider value={botFaceValue}>
+    {/* data-sakuga="off": the chatcn sidebar puts icons first in its buttons, which the app's
+        "no leading icon" rule would otherwise hide. */}
     <div
       data-sakuga="off"
       className={cn('flex min-h-[560px] overflow-hidden', className ?? 'h-[calc(100dvh-15rem)] rounded-xl border border-border')}
@@ -418,6 +451,11 @@ export function MessageInbox({
             starting={starting}
             waiting={waiting}
             onStart={startChat}
+            onOpenLead={(leadId, ask) => {
+              // The question goes to the lead's own AI chat as it opens (that assistant knows them).
+              setFirstAsk(ask ? { threadId: `lead:${leadId}`, text: ask } : null)
+              openThread(`lead:${leadId}`)
+            }}
             onShowList={() => setMobileList(true)}
           />
         ) : !thread ? (
@@ -459,13 +497,17 @@ export function MessageInbox({
             }}
             onNextLead={callNextLead}
             onRefreshList={refresh}
-            renderChat={(chat, change, intro) => (
+            renderChat={(chat, change, lead) => (
               <ThreadView
                 key={chat.id}
                 embedded
-                intro={intro}
+                leadFollowUps={lead.followUps}
+                privateChat={{ thread: lead.privateChat, onChange: lead.onPrivateChange, leadId: chat.lead?.id ?? '' }}
                 thread={chat}
                 partner={partnerAssistant}
+                // Asked with @name in a new chat: asked of sts once the lead opens (only that chat sends it).
+                firstAsk={firstAsk?.threadId === thread.id ? firstAsk.text : undefined}
+                onFirstAskSent={() => setFirstAsk(null)}
                 onBack={() => {
                   setOpenId(null)
                   setMobileList(true)
@@ -505,6 +547,7 @@ export function MessageInbox({
       </section>
 
     </div>
+    </BotFaceContext.Provider>
   )
 }
 
@@ -524,60 +567,45 @@ function ShowListButton({ onClick, waiting = 0 }: { onClick: () => void; waiting
   )
 }
 
-/** The slash-command app list, shared by the new-chat box and an open AI chat. */
-function AppMenu({
-  commands,
-  connectedKinds,
-  emptyText,
-  onPick,
-}: {
-  commands: typeof PARTNER_SLASH_COMMANDS
-  connectedKinds: Set<string>
-  emptyText?: string | null
-  onPick: (prefix: string) => void
-}) {
+/** "@" and what follows it, at the start of the new-chat box: a lead to pick ("@sts" is the bot itself). */
+const LEAD_QUERY = /^@(?!sts(?:\s|$))(.*)$/i
+
+/** `@name`: the leads matching what was typed after @. Picked by id, so names with spaces are fine. */
+function LeadMenu({ leads, query, onPick }: { leads: LeadPick[] | null; query: string; onPick: (lead: LeadPick) => void }) {
   return (
-    <div role="listbox" aria-label="Apps" className="border-border bg-popover absolute right-0 bottom-full z-30 mb-2 w-72 rounded-xl border p-1 shadow-lg">
-      {commands.map((c) => {
-        // Green: connected in Integrations → Partner apps, so the command can run.
-        const on = connectedKinds.has(c.serviceKind)
-        return (
-          <button
-            key={c.id}
-            type="button"
-            role="option"
-            aria-selected={false}
-            onClick={() => onPick(c.prefix)}
-            className="hover:bg-muted flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left"
-          >
-            <span aria-hidden className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', on ? 'bg-emerald-500' : 'bg-muted-foreground/40')} />
-            <span className="min-w-0">
-              <span className="block font-mono text-xs">{c.prefix}</span>
-              <span className="text-muted-foreground block text-xs">
-                {c.description}
-                {on ? '' : ' · connect it in Integrations'}
+    // Below the box (it sits mid-panel), scrolling past a few rows, so it never runs off the panel.
+    <div role="listbox" aria-label="Leads" className="border-border bg-popover absolute top-full right-0 z-30 mt-2 max-h-72 w-80 overflow-y-auto overscroll-contain rounded-xl border p-1 shadow-lg">
+      {leads === null ? (
+        <p className="text-muted-foreground flex items-center gap-2 px-2.5 py-2 text-xs">
+          <Loader2 className="size-3 animate-spin" /> Finding leads…
+        </p>
+      ) : leads.length === 0 ? (
+        <p className="text-muted-foreground px-2.5 py-2 text-xs">
+          {query.trim() ? `No lead matches “${query.trim()}”. Try their company, email or phone.` : 'No leads yet. Add some in Lead → Import.'}
+        </p>
+      ) : (
+        <>
+          {!query.trim() ? <p className="text-muted-foreground px-2.5 pt-1.5 pb-1 text-[11px]">Latest leads. Type a name, email or phone to find one.</p> : null}
+          {leads.map((lead, i) => (
+            <button
+              key={lead.id}
+              type="button"
+              role="option"
+              aria-selected={i === 0}
+              onClick={() => onPick(lead)}
+              className={cn('hover:bg-muted flex w-full flex-col rounded-lg px-2.5 py-1.5 text-left', i === 0 && 'bg-muted/60')}
+            >
+              <span className="truncate text-sm" dir="auto">
+                {lead.name}
+                <span className="text-muted-foreground text-xs"> · {STATUS_LABEL[lead.status] ?? lead.status.toLowerCase()}</span>
               </span>
-            </span>
-          </button>
-        )
-      })}
-      {emptyText ? <p className="text-muted-foreground px-2.5 py-2 text-xs">{emptyText}</p> : null}
+              <span className="text-muted-foreground truncate text-xs">{lead.phone ?? lead.email ?? 'No phone or email yet'}</span>
+            </button>
+          ))}
+        </>
+      )}
     </div>
   )
-}
-
-/** /ai (your business) first, then the partner apps. */
-const APP_COMMANDS = [AI_COMMAND, ...PARTNER_SLASH_COMMANDS.filter((c) => c.showInBar)]
-
-function connectedKindsOf(partner: PartnerAssistantInfo | null) {
-  return new Set([
-    // /ai needs no connection: it works on the business itself.
-    ...(partner ? ['ai'] : []),
-    ...(partner?.connectedPartners ?? []).map((p) => {
-      const kind = normalizePartnerKind(p.kind)
-      return kind.startsWith('custom') ? 'custom' : kind
-    }),
-  ])
 }
 
 /**
@@ -589,42 +617,54 @@ function NewChatView({
   starting,
   waiting,
   onStart,
+  onOpenLead,
   onShowList,
 }: {
   partner: PartnerAssistantInfo | null
   starting: boolean
   waiting: number
   onStart: (text: string) => void
+  /** `@name`: opens the picked lead, with the question (if any) asked of @sts in their chat. */
+  onOpenLead: (leadId: string, ask?: string) => void
   onShowList: () => void
 }) {
   const [text, setText] = useState('')
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const connectedKinds = connectedKindsOf(partner)
-  const appCommands = APP_COMMANDS
-  const slashOnly = /^\/\S*$/.test(text)
-  const slashMatches = slashOnly ? appCommands.filter((c) => c.prefix.startsWith(text.toLowerCase())) : []
-  const appMenu = pickerOpen || slashOnly
-  const connected = appCommands.filter((c) => c.serviceKind !== 'ai' && connectedKinds.has(c.serviceKind))
-  // One suggestion per connected app (its first command), then the apps to connect.
-  const suggestions = [...new Map(connected.map((c) => [c.serviceKind, c])).values()].slice(0, 3)
+  /** The lead picked with @: shown as a chip in the box; the text is then the question about them. */
+  const [pickedLead, setPickedLead] = useState<LeadPick | null>(null)
+  const leadQuery = pickedLead ? null : (LEAD_QUERY.exec(text)?.[1] ?? null)
+  const [leadResults, setLeadResults] = useState<{ query: string; leads: LeadPick[] } | null>(null)
+  const bot = useContext(BotFaceContext)
+  const [facePicker, setFacePicker] = useState(false)
+  // One idea per connected app: @sts reaches it when the question names it.
+  const appIdeas = [...new Map((partner?.connectedPartners ?? []).map((p) => [normalizePartnerKind(p.kind), p.label])).values()]
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((label) => `What is new in ${label} this week?`)
 
+  // The lead picker searches as you type after "@" (the latest leads when nothing is typed yet).
   useEffect(() => {
-    if (!pickerOpen) return
-    const close = (event: PointerEvent) => {
-      if (!(event.target as Element | null)?.closest('[data-app-picker]')) setPickerOpen(false)
+    if (leadQuery === null) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      searchLeads(leadQuery, controller.signal)
+        .then((res) => !controller.signal.aborted && setLeadResults({ query: leadQuery, leads: res.ok ? res.data : [] }))
+        .catch(() => {})
+    }, 150)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
     }
-    document.addEventListener('pointerdown', close)
-    return () => document.removeEventListener('pointerdown', close)
-  }, [pickerOpen])
+  }, [leadQuery])
 
-  function pickApp(prefix: string) {
-    setText((current) => `${prefix} ${current.replace(/^\/\S*\s*/, '')}`)
-    setPickerOpen(false)
+  function pickLead(lead: LeadPick) {
+    setPickedLead(lead)
+    setText('')
   }
 
   function send() {
-    const ask = text.trim()
-    if (!ask || starting || !partner) return
+    const ask = withoutSts(text) || text.trim()
+    if (pickedLead) return onOpenLead(pickedLead.id, ask || undefined)
+    if (!ask || starting || !partner || leadQuery !== null) return
     onStart(ask)
   }
 
@@ -637,7 +677,29 @@ function NewChatView({
 
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-4">
         <div className="w-full max-w-xl space-y-5">
-          <h2 className="text-center text-2xl font-semibold tracking-tight">What should we work on?</h2>
+          <div className="flex flex-col items-center gap-3">
+            {/* The bot's face: click to pick another (also picked at onboarding). */}
+            <button
+              type="button"
+              onClick={() => setFacePicker((open) => !open)}
+              aria-expanded={facePicker}
+              aria-label="Change your bot's face"
+              title="Change your bot's face"
+              className="rounded-full"
+            >
+              <LiveOrbFace size={36} {...botFaceProps(bot.face)} />
+            </button>
+            {facePicker ? (
+              <BotFacePicker
+                value={bot.face}
+                onPicked={(face) => {
+                  bot.setFace(face)
+                  setFacePicker(false)
+                }}
+              />
+            ) : null}
+            <h2 className="text-center text-2xl font-semibold tracking-tight">What should we work on?</h2>
+          </div>
 
           <form
             onSubmit={(e) => {
@@ -646,20 +708,39 @@ function NewChatView({
             }}
           >
             <div className="border-border bg-background focus-within:border-foreground/30 flex items-end gap-1 rounded-2xl border py-1.5 pr-1.5 pl-3 transition-colors">
+              {pickedLead ? (
+                <span className="bg-muted mb-1.5 inline-flex max-w-[45%] shrink-0 items-center gap-1 self-start rounded-full py-0.5 pr-1 pl-2.5 text-xs">
+                  <span className="truncate">{pickedLead.name}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${pickedLead.name}`}
+                    onClick={() => setPickedLead(null)}
+                    className="text-muted-foreground hover:text-foreground grid size-4 place-items-center rounded-full"
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
               <textarea
                 autoFocus
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape' && appMenu) {
+                  if (e.key === 'Escape' && leadQuery !== null) {
                     e.preventDefault()
-                    setPickerOpen(false)
-                    if (slashOnly) setText('')
+                    setText('')
                     return
                   }
-                  if (appMenu && e.key === 'Enter' && !e.shiftKey && slashMatches[0]) {
+                  if (e.key === 'Backspace' && pickedLead && !text) {
                     e.preventDefault()
-                    pickApp(slashMatches[0].prefix)
+                    setPickedLead(null)
+                    setText('@')
+                    return
+                  }
+                  if (leadQuery !== null && e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    const first = leadResults?.query === leadQuery ? leadResults.leads[0] : undefined
+                    if (first) pickLead(first)
                     return
                   }
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -667,52 +748,51 @@ function NewChatView({
                     send()
                   }
                 }}
-                placeholder={partner ? 'Give your business a job with /ai, or type / for your apps' : 'Set up your business first to start a chat'}
+                placeholder={
+                  pickedLead
+                    ? `Ask about ${pickedLead.name}, or press Enter to open them`
+                    : partner
+                      ? 'Ask @sts anything about your business, or type @ to pick a lead'
+                      : 'Set up your business first to start a chat'
+                }
                 disabled={!partner}
                 aria-label="New chat"
                 rows={2}
                 className="placeholder:text-muted-foreground block max-h-48 min-h-14 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base outline-none [field-sizing:content] md:text-sm"
               />
-              <div data-app-picker className="relative flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Pick an app"
-                  title="Pick an app (or type /)"
-                  aria-expanded={appMenu}
-                  disabled={!partner}
-                  onClick={() => setPickerOpen((open) => !open)}
-                  className={cn(
-                    'text-muted-foreground hover:text-foreground hover:border-border grid size-8 place-items-center rounded-lg border border-transparent transition-colors disabled:opacity-50',
-                    appMenu && 'border-border text-foreground',
-                  )}
-                >
-                  <BrainCircuit className="size-4" />
-                </button>
-                {text.trim() || starting ? (
+              <div className="relative flex shrink-0 items-center gap-1">
+                {text.trim() || starting || pickedLead ? (
                   <button
                     type="submit"
-                    aria-label="Send"
-                    disabled={starting || !text.trim() || !partner}
+                    aria-label={pickedLead && !text.trim() ? `Open ${pickedLead.name}` : 'Ask sts'}
+                    disabled={starting || (!text.trim() && !pickedLead) || !partner}
                     className="text-foreground hover:border-border grid size-8 place-items-center rounded-lg border border-transparent transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {starting ? <Loader2 className="size-4 animate-spin" /> : <CornerDownLeft className="size-4" strokeWidth={2.25} />}
                   </button>
                 ) : null}
-                {appMenu && partner ? (
-                  <AppMenu
-                    commands={slashOnly ? slashMatches : appCommands}
-                    connectedKinds={connectedKinds}
-                    emptyText={slashOnly && slashMatches.length === 0 ? `No app starts with ${text.trim()}` : null}
-                    onPick={pickApp}
-                  />
+                {leadQuery !== null && partner ? (
+                  <LeadMenu leads={leadResults?.query === leadQuery ? leadResults.leads : null} query={leadQuery} onPick={pickLead} />
                 ) : null}
               </div>
             </div>
           </form>
 
           <div className="flex flex-wrap justify-center gap-2">
+            {partner ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPickedLead(null)
+                  setText('@')
+                }}
+                className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors"
+              >
+                @ · ask about a lead
+              </button>
+            ) : null}
             {partner
-              ? AI_SUGGESTIONS.map((idea) => (
+              ? [...STS_SUGGESTIONS, ...appIdeas].map((idea) => (
                   <button
                     key={idea}
                     type="button"
@@ -723,17 +803,7 @@ function NewChatView({
                   </button>
                 ))
               : null}
-            {suggestions.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setText(`${c.prefix} `)}
-                className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors"
-              >
-                {c.prefix} · {c.description}
-              </button>
-            ))}
-            {suggestions.length === 0 && partner ? (
+            {partner && appIdeas.length === 0 ? (
               <Link href="/integrations" className="bg-muted/60 hover:bg-muted rounded-full px-3 py-1.5 text-xs transition-colors">
                 Connect an app
               </Link>
@@ -770,8 +840,16 @@ function ThreadView({
   onOpenLead,
   embedded = false,
   intro,
+  leadFollowUps,
+  privateChat,
 }: {
   thread: ThreadDetail
+  /**
+   * A lead: your private AI chat about them, shown in this one timeline with their messages. Note
+   * habits and @sts go to it; everything else goes to them, on the channel picked. Another customer's
+   * chat loads its own private side (thread.aboutThreadId) instead.
+   */
+  privateChat?: PrivateChat
   partner: PartnerAssistantInfo | null
   /** Opens the lead's own thread (their panel and AI chat) from a conversation linked to them. */
   onOpenLead?: (leadId: string) => void
@@ -779,6 +857,8 @@ function ThreadView({
   embedded?: boolean
   /** Shown first in the conversation, above its messages: a lead's number and cards. */
   intro?: ReactNode
+  /** A lead's AI chat: their cards (Approve, Call guide, Send a project) to offer as follow-ups. */
+  leadFollowUps?: LeadFollowUps
   /** A chat just started from the new-chat box: send this as its first message. */
   firstAsk?: string
   onFirstAskSent?: () => void
@@ -813,24 +893,71 @@ function ThreadView({
   const isLeadNotes = Boolean(thread.leadNotes && thread.lead)
   // "What your AI learned": answers go to the Brain, one memory at a time.
   const isMemoryReview = Boolean(thread.memoryReview)
-  const partnerKinds = connectedKindsOf(partner)
-  // The app list: opened from the AI button, or by typing / at the start (like Claude Code's / menu).
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const appCommands = APP_COMMANDS
-  const slashOnly = isPartner && !isLeadNotes && !isMemoryReview && /^\/\S*$/.test(text)
-  const slashMatches = slashOnly ? appCommands.filter((c) => c.prefix.startsWith(text.toLowerCase())) : []
-  const appMenu = isPartner && !isLeadNotes && !isMemoryReview && (pickerOpen || slashOnly)
+  // A customer's chat: the box sends where its mode list says. On a lead that starts at Note habits
+  // (private), unless a draft for them is waiting; elsewhere at their own channel.
+  const isCustomer = !isPartner && !isLeadNotes && !isMemoryReview
+  const botFace = useContext(BotFaceContext).face
+  // Their private side (Note habits, @sts answers): the lead's, from the lead panel; else this
+  // conversation's own, loaded here once it exists and made the first time it is used.
+  const [ownPrivate, setOwnPrivate] = useState<ThreadDetail | null>(null)
+  const aboutId = !privateChat && isCustomer ? (thread.aboutThreadId ?? null) : null
   useEffect(() => {
-    if (!pickerOpen) return
+    if (!aboutId) return
+    const controller = new AbortController()
+    fetchThread(aboutId, controller.signal)
+      .then((res) => res.ok && !controller.signal.aborted && setOwnPrivate((current) => current ?? res.data))
+      .catch((error) => !isAbort(error) && console.error('[messages] private chat', error))
+    return () => controller.abort()
+  }, [aboutId])
+  const privateLeadId = privateChat?.leadId || thread.lead?.id || ''
+  const priv: PrivateChat | null = privateChat ?? (isCustomer && ownPrivate ? { thread: ownPrivate, onChange: setOwnPrivate, leadId: privateLeadId } : null)
+  /** The private chat, made if it does not exist yet (the first habit or @sts question). */
+  async function ensurePrivate(): Promise<PrivateChat | null> {
+    if (priv && isUuid(priv.thread.id)) return priv
+    const res = await openPrivateChatAction(privateLeadId ? { leadId: privateLeadId } : { threadId: thread.id })
+    if (!res.ok) {
+      toast.error(res.error)
+      return null
+    }
+    const apply = privateChat?.onChange ?? setOwnPrivate
+    apply(res.data)
+    return { thread: res.data, onChange: apply, leadId: privateLeadId }
+  }
+  const [mode, setMode] = useState<SendMode>(isCustomer && !thread.draft ? 'habit' : 'channel')
+  const [modeMenu, setModeMenu] = useState(false)
+  // `@sts …` goes to your bot whatever is picked, never to the customer.
+  const sts = isStsAsk(text)
+  const toCustomer = isCustomer && mode === 'channel' && !sts
+  const emailBox = toCustomer && isEmail
+  const blocked = toCustomer && (!canReply || Boolean(channel?.template))
+  const waPhone =
+    internationalDigits(channels?.find((c) => c.source === 'whatsapp')?.to ?? null, true) ?? internationalDigits(thread.phone ?? null)
+  const contactEmail = [channels?.find((c) => c.source === 'email')?.to, thread.email].find((value) => isDeliverableEmail(value)) ?? null
+  // A person lists the channels they can be reached on (maybe none yet); another chat, its own.
+  const modeChannels: ModeChannel[] = isPerson
+    ? channels.map((c) => ({ source: c.source, canReply: c.canReply, note: c.note }))
+    : isCustomer
+      ? [{ source: thread.source, canReply: thread.canReply, note: thread.replyNote }]
+      : []
+  useEffect(() => {
+    if (!modeMenu) return
     const close = (event: PointerEvent) => {
-      if (!(event.target as Element | null)?.closest('[data-app-picker]')) setPickerOpen(false)
+      if ((event.target as Element | null)?.closest('[data-app-picker]')) return
+      setModeMenu(false)
     }
     document.addEventListener('pointerdown', close)
     return () => document.removeEventListener('pointerdown', close)
-  }, [pickerOpen])
-  function pickApp(prefix: string) {
-    setText((current) => `${prefix} ${current.replace(/^\/\S*\s*/, '')}`)
-    setPickerOpen(false)
+  }, [modeMenu])
+
+  function pickMode(next: SendMode, nextVia?: InboxSource) {
+    // A waiting draft is a message to them: it steps out of the box for a habit or another app,
+    // and comes back when you pick their channel again (it stays saved either way).
+    const draftBody = thread.draft?.body ?? null
+    if (draftBody !== null && next !== 'channel' && text === draftBody) setText('')
+    if (draftBody !== null && next === 'channel' && !text.trim()) setText(draftBody)
+    setMode(next)
+    if (nextVia) pickChannel(nextVia)
+    setModeMenu(false)
   }
   const [asking, setAsking] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -843,6 +970,8 @@ function ThreadView({
     setText(thread.draft.body)
     if (thread.draft.subject) setSubject(thread.draft.subject)
     if (thread.replyVia) setVia(thread.replyVia)
+    // A draft is for them: Send sends it, not saves it as a habit.
+    setMode('channel')
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a different draft arrives
   }, [draftStamp])
 
@@ -857,7 +986,7 @@ function ThreadView({
   const [firstDraft, setFirstDraft] = useState<{ writing: boolean; error: string | null }>({ writing: false, error: null })
   const firstDraftAsked = useRef(false)
   useEffect(() => {
-    if (firstDraftAsked.current || !isPerson || thread.messages.length || thread.draft || !canReply || channel?.template) return
+    if (firstDraftAsked.current || privateChat || !isPerson || thread.messages.length || thread.draft || !canReply || channel?.template) return
     firstDraftAsked.current = true
     setFirstDraft({ writing: true, error: null })
     composeDraftAction({ id: thread.id, kind: isEmail ? 'email' : 'message', via })
@@ -869,13 +998,27 @@ function ThreadView({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the conversation opens
   }, [])
 
+  // One timeline: their messages and, on a lead, your private chat about them (habits, @sts), by time.
+  const privateMessages = priv?.thread.messages
+  const timeline = useMemo(() => {
+    const theirs = thread.messages.map((m, order) => ({ m, mine: false, order }))
+    if (!privateMessages?.length) return theirs
+    const ours = privateMessages.map((m, order) => ({ m, mine: true, order: theirs.length + order }))
+    const time = (at: string | null) => (at ? new Date(at).getTime() || 0 : 0)
+    return [...theirs, ...ours].sort((a, b) => time(a.m.at) - time(b.m.at) || a.order - b.order)
+  }, [thread.messages, privateMessages])
+  const lastLine = timeline.at(-1)
+  const lastIsAnswer = priv ? Boolean(lastLine?.mine && lastLine.m.who === 'ai') : lastLine?.m.who === 'ai'
+
   useEffect(() => {
+    // An empty chat reads from the top.
+    if (!timeline.length && !asking) return
     end.current?.scrollIntoView({ block: 'end' })
-  }, [thread.messages.length, asking])
+  }, [timeline.length, asking])
   // In a lead's panel the chat grows and shrinks as sections open and close: keep the newest in view.
   const scrollBox = useRef<HTMLDivElement>(null)
   const hasMessages = useRef(false)
-  hasMessages.current = thread.messages.length > 0
+  hasMessages.current = timeline.length > 0
   useEffect(() => {
     const box = scrollBox.current
     if (!embedded || !box || typeof ResizeObserver === 'undefined') return
@@ -888,66 +1031,78 @@ function ThreadView({
   }, [embedded])
 
   /**
-   * Asks /ai or a partner app. The server runs the turn (reads, approvals, UI), saves it in this chat
-   * with its tool cards, and sends the chat back. Only a failure before that is saved from here.
+   * Asks @sts. The bot picks who answers (lib/sts/stsBot): the lead's AI, the business operator or
+   * a connected app named in the question. The server runs the turn (reads, approvals, UI), saves it
+   * in the chat it belongs to (a customer's private side, or this AI chat) and sends that chat back.
+   * Only a failure before that is saved from here.
    */
   async function askPartner(ask: string) {
-    if (isLeadNotes && thread.lead) return askLead(thread.lead.id, ask)
     if (isMemoryReview) return askMemory(ask)
+    const message = withoutSts(ask) || ask
+    const target = isCustomer ? await ensurePrivate() : { thread, onChange, leadId: isLeadNotes ? (thread.lead?.id ?? '') : '' }
+    if (!target) return setText((current) => current || ask)
+    const chat = target.thread
+    const apply = target.onChange
+    const earlierAsks = [...chat.messages].reverse().filter((m) => m.who === 'you' && !m.habit).map((m) => m.text)
+    const backend = pickStsBackend({ message, earlierAsks, connected: partner?.connectedPartners ?? [], aboutLead: Boolean(target.leadId) })
+    if (backend.kind === 'lead') return askLead(target.leadId, ask, chat, apply, message)
     if (!partner) {
       toast.error('Create your business room in Services first.')
       return
     }
     // The model reads the chat as text, with a line for what each earlier tool card did.
-    const history = thread.messages
+    const history = chat.messages
       .filter((m) => m.who === 'you' || m.who === 'ai')
-      .map((m) => ({ role: m.who === 'you' ? ('user' as const) : ('assistant' as const), content: `${m.text}${toolPartsAsText(m.tools)}` }))
-    // The app this turn is for: the /command in it, or else the last one used in this chat.
-    const fromText = (value: string) =>
-      resolvePartnerServices({ prefixes: extractPartnerPrefixes(value), connectedPartners: partner.connectedPartners })
-    const earlier = [...thread.messages].reverse().filter((m) => m.who === 'you').map((m) => fromText(m.text)).find((s) => s.length > 0)
-    const services = fromText(ask).length ? fromText(ask) : (earlier ?? [])
-    // /ai: a job for the business itself. A follow-up with no command stays with /ai when the last
-    // command in this chat was /ai.
-    const lastCommand = [...thread.messages].reverse().find((m) => m.who === 'you' && (isAiAsk(m.text) || fromText(m.text).length > 0))
-    const operator = isAiAsk(ask) || (fromText(ask).length === 0 && Boolean(lastCommand && isAiAsk(lastCommand.text)))
+      .map((m) => ({
+        role: m.who === 'you' ? ('user' as const) : ('assistant' as const),
+        content: `${m.habit ? 'Note habit: ' : ''}${m.text}${toolPartsAsText(m.tools)}`,
+      }))
+    // Someone who is not a lead: the operator is told which conversation the question is about.
+    const about = isCustomer && !target.leadId ? `About the conversation ${thread.id} with ${thread.title} (${SOURCE_LABEL[thread.source]}). Read it with read_conversation first.\n\n` : ''
+    const operator = backend.kind === 'operator'
     const request = operator
       ? {
           url: '/api/ai/operator',
           // "Every day at 8" means 8 where the creator is.
-          body: { message: ask.replace(/^\s*\/ai\b\s*/i, '') || ask, history, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, threadId: thread.id, ask },
+          body: { message: `${about}${message}`, history, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, threadId: chat.id, ask },
         }
-      : { url: '/api/tenants/assistant', body: { tenantId: partner.tenantId, services, sessionId: thread.id, history, message: ask, threadId: thread.id, ask } }
+      : { url: '/api/tenants/assistant', body: { tenantId: partner.tenantId, services: backend.services, sessionId: chat.id, history, message, threadId: chat.id, ask } }
     let failure: string
     try {
       const res = await fetch(request.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request.body) })
       const data = (await res.json().catch(() => ({}))) as { thread?: ThreadDetail | null; error?: string }
       if (data.thread) {
-        onChange(data.thread)
+        apply(data.thread)
         return
       }
-      failure = data.error || (operator ? 'Your AI could not do that. Try again.' : 'The assistant could not answer. Try again.')
+      failure = data.error || (operator ? 'sts could not do that. Try again.' : 'The app could not answer. Try again.')
     } catch {
-      failure = operator ? 'Could not reach your AI. Check your connection and try again.' : 'Could not reach the assistant. Check your connection and try again.'
+      failure = 'Could not reach sts. Check your connection and try again.'
     }
-    const saved = await saveAssistantTurnAction({ id: thread.id, ask, reply: failure })
+    const saved = await saveAssistantTurnAction({ id: chat.id, ask, reply: failure })
     if (!saved.ok) toast.error(saved.error)
-    else onChange(saved.data)
+    else apply(saved.data)
   }
 
-  /** The lead's assistant: one turn, saved in their chat by the server. */
-  async function askLead(leadId: string, ask: string) {
-    const history = thread.messages
+  /**
+   * The lead's assistant (@sts on a lead): one turn, saved in their private chat by the server.
+   * `ask` is shown as typed; `message` is what the AI reads.
+   */
+  async function askLead(leadId: string, ask: string, chat: ThreadDetail, apply: (next: ThreadDetail) => void, message = ask) {
+    const history = chat.messages
       .filter((m) => m.who === 'you' || m.who === 'ai')
-      .map((m) => ({ role: m.who === 'you' ? ('user' as const) : ('assistant' as const), content: `${m.text}${toolPartsAsText(m.tools)}` }))
+      .map((m) => ({
+        role: m.who === 'you' ? ('user' as const) : ('assistant' as const),
+        content: `${m.habit ? 'Note habit: ' : ''}${m.text}${toolPartsAsText(m.tools)}`,
+      }))
     try {
       const res = await fetch(`/api/leads/${leadId}/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: ask, history, ask }),
+        body: JSON.stringify({ message, history, ask }),
       })
       const data = (await res.json().catch(() => ({}))) as { thread?: ThreadDetail | null; error?: string }
-      if (data.thread) return onChange(data.thread)
+      if (data.thread) return apply(data.thread)
       toast.error(data.error || 'Your AI could not answer. Try again.')
     } catch {
       toast.error('Could not reach your AI. Check your connection and try again.')
@@ -994,16 +1149,27 @@ function ThreadView({
   // A chat started from the new-chat box: its first message goes in as soon as it opens.
   const sentFirst = useRef(false)
   useEffect(() => {
-    if (!firstAsk || sentFirst.current || !isPartner) return
+    if (!firstAsk || sentFirst.current || !(isPartner || isCustomer)) return
     sentFirst.current = true
-    sendToPartner(firstAsk)
+    // Asked with @name in a new chat: it is a question for sts about them.
+    sendToPartner(isCustomer ? `@sts ${firstAsk}` : firstAsk)
     onFirstAskSent?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the chat opens
   }, [])
 
   function send() {
     if (isPartner) return sendToPartner()
-    if (!text.trim()) return
+    const value = text.trim()
+    if (!value) return
+    // Never to the customer: a question for your bot.
+    if (isStsAsk(value)) return sendToPartner()
+    if (isCustomer && mode === 'habit') return saveHabit(value)
+    if (isCustomer && mode !== 'channel' && mode !== 'habit') {
+      const opened = openOutside(mode, value, { phone: waPhone, email: contactEmail, subject: subject.trim() || thread.replySubject || '' })
+      if (opened) setText('')
+      else toast.error('There is no number or address to open it with.')
+      return
+    }
     startTransition(
       guardAction(async () => {
         const res = await sendReplyAction({ id: thread.id, text, subject: isEmail ? subject : undefined, via: isPerson ? via : undefined })
@@ -1013,6 +1179,18 @@ function ThreadView({
         }
         setText('')
         onChange(res.data)
+      }),
+    )
+  }
+
+  /** Note habits: saved in their private chat, no AI reply. */
+  function saveHabit(value: string) {
+    startTransition(
+      guardAction(async () => {
+        const res = await saveHabitAction(privateLeadId ? { leadId: privateLeadId, text: value } : { threadId: thread.id, text: value })
+        if (!res.ok) return void toast.error(res.error)
+        setText('')
+        ;(privateChat?.onChange ?? setOwnPrivate)(res.data)
       }),
     )
   }
@@ -1142,7 +1320,7 @@ function ThreadView({
         ) : null}
       </header>
       )}
-      {/* A scheduled /ai job's chat: when it runs, Run now, Pause, Stop. */}
+      {/* A scheduled @sts job's chat: when it runs, Run now, Pause, Stop. */}
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
@@ -1165,26 +1343,10 @@ function ThreadView({
 
       <div ref={scrollBox} className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4', isPartner ? 'space-y-5' : 'space-y-3')}>
         {intro}
-        {thread.messages.length === 0 && !asking && isLeadNotes ? (
-          <div className="flex flex-col gap-2 pt-2">
-            <p className="text-muted-foreground text-sm">Ask about them, or type what they tell you on the call. Only you see this.</p>
-            <div className="flex flex-wrap gap-1.5">
-              {LEAD_ASKS.map((ask) => (
-                <button
-                  key={ask}
-                  type="button"
-                  onClick={() => sendToPartner(ask)}
-                  className="border-border hover:bg-muted rounded-full border px-2.5 py-1 text-xs"
-                >
-                  {ask}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : thread.messages.length === 0 && !asking ? (
+        {timeline.length === 0 && !asking && (isLeadNotes || privateChat) ? null : timeline.length === 0 && !asking ? (
           <p className="text-muted-foreground py-8 text-center text-sm">
             {isPartner
-              ? 'Give your business a job with /ai, or ask the apps you connected: /n8n, /medusa, /erpnext…'
+              ? 'Ask sts: your chats, leads and drafts, or an app you connected by its name (n8n, Medusa…).'
               : firstDraft.writing
                 ? `Nothing said yet. The AI is writing a first ${isEmail ? 'email' : 'message'} for you to check.`
                 : thread.draft
@@ -1192,8 +1354,16 @@ function ThreadView({
                   : 'Nothing said yet. Write the first message below.'}
           </p>
         ) : null}
-        {thread.messages.map((m) =>
-          m.who === 'call' ? (
+        {timeline.map(({ m, mine }) =>
+          mine && priv ? (
+            <PrivateLine
+              key={`private:${m.id}`}
+              message={m}
+              chat={priv}
+              onAction={onUiAction}
+              onDeniedWithReason={(reason) => sendToPartner(`@sts ${reason}`)}
+            />
+          ) : m.who === 'call' ? (
             <CallCard key={m.id} message={m} />
           ) : isPartner ? (
             // AI chat (chatcn): your ask as a bubble on the right; the answer as plain text, then the
@@ -1207,6 +1377,7 @@ function ThreadView({
               </div>
             ) : (
               <div key={m.id} className="flex flex-col gap-2.5">
+                <LiveOrbFace size={18} label="sts" {...botFaceProps(botFace)} />
                 {m.text ? <PartnerAnswer text={m.text} /> : null}
                 {m.tools?.length ? (
                   <ToolCards threadId={thread.id} tools={m.tools} onChange={onChange} onDeniedWithReason={(reason) => sendToPartner(reason)} />
@@ -1249,15 +1420,30 @@ function ThreadView({
                 aria-hidden
                 className="bg-(color:--chatcn-accent) inline-block size-[0.55em] rounded-[0.12em] animate-[chatcn-caret-blink_1.2s_steps(1,end)_infinite] motion-reduce:animate-none"
               />
-              {isLeadNotes || isMemoryReview ? 'Thinking' : 'Working: reading your apps'}
+              {isLeadNotes || isMemoryReview || isCustomer ? 'Thinking' : 'Working'}
             </p>
           </>
+        ) : null}
+        {(isLeadNotes || privateLeadId) && !asking ? (
+          // A lead's chat ends with what to do next, under the latest answer only: their cards first
+          // (the one picked opens here, also before any answer), then questions for their AI.
+          <div>
+            {leadFollowUps?.openCard}
+            {lastIsAnswer ? (
+              <FollowUps
+              followUps={[...(leadFollowUps?.items ?? []), ...LEAD_ASKS.map((ask) => ({ id: `ask:${ask}`, label: ask }))]}
+              onFollowUp={(prompt) =>
+                prompt.id.startsWith('ask:') ? void sendToPartner(isCustomer ? `@sts ${prompt.label}` : prompt.label) : leadFollowUps?.onPick(prompt.id)
+              }
+              />
+            ) : null}
+          </div>
         ) : null}
         <div ref={end} />
       </div>
 
       <footer className="space-y-2 px-3 pt-1 pb-3">
-        {thread.draft ? (
+        {thread.draft && toCustomer ? (
           <div className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs">
             <span className="min-w-0 flex-1">
               <span className="font-medium">Draft, {DRAFT_BY[thread.draft.source] ?? 'ready'}.</span> Nothing is sent until you click Send.
@@ -1269,7 +1455,7 @@ function ThreadView({
           </div>
         ) : null}
         {/* Only when it explains why you can't reply (the 24-hour window, a channel to connect). */}
-        {replyNote && !isPartner && (!canReply || channel?.template) ? <p className="text-muted-foreground text-xs">{replyNote}</p> : null}
+        {replyNote && toCustomer && (!canReply || channel?.template) ? <p className="text-muted-foreground text-xs">{replyNote}</p> : null}
         {firstDraft.error ? <p className="text-muted-foreground text-xs">The AI could not write it: {firstDraft.error}</p> : null}
 
         {writing ? (
@@ -1327,63 +1513,30 @@ function ThreadView({
             send()
           }}
         >
-          {/* A person: which channel this goes on (where they last wrote is picked), and to whom. */}
-          {channels?.length ? (
-            <div className="flex min-w-0 items-center gap-1 text-xs" role="radiogroup" aria-label="Send on">
-              {channels.map((c) => (
-                <button
-                  key={c.source}
-                  type="button"
-                  role="radio"
-                  aria-checked={via === c.source}
-                  onClick={() => pickChannel(c.source)}
-                  title={c.canReply ? undefined : (c.note ?? undefined)}
-                  className={cn(
-                    'h-6 shrink-0 rounded-full px-2.5 transition-colors',
-                    via === c.source ? 'bg-foreground text-background font-medium' : 'text-muted-foreground hover:bg-muted',
-                    !c.canReply && via !== c.source && 'opacity-60',
-                  )}
-                >
-                  {SOURCE_LABEL[c.source]}
-                </button>
-              ))}
-              {channel?.to ? <span className="text-muted-foreground min-w-0 truncate pl-1">to {channel.to}</span> : null}
-            </div>
-          ) : null}
-          {channel?.template && canReply ? (
+          {/* The channel is picked from the box's mode list; WhatsApp past 24 hours sends a template. */}
+          {toCustomer && channel?.template && canReply ? (
             <TemplateComposer threadId={thread.id} firstName={thread.title.split(/\s+/)[0] ?? ''} onSent={onChange} />
           ) : null}
-          {isEmail ? <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" aria-label="Subject" /> : null}
+          {emailBox ? <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" aria-label="Subject" /> : null}
           {/*
             The message box, like Claude Code: one line to start. Beside it the AI button (the app list in
             a partner chat, Write with AI elsewhere) and, only once there is text, the ↵ send button.
           */}
-          {/* The text box steps aside while only a WhatsApp template can go. */}
-          <div
-            className={cn(
-              'border-border bg-background focus-within:border-foreground/30 flex items-end gap-1 rounded-2xl border py-1.5 pr-1.5 pl-3 transition-colors',
-              channel?.template && 'hidden',
-            )}
-          >
+          {/* The box stays (to switch mode or ask @sts); sending to them waits for the template above. */}
+          <div className="border-border bg-background focus-within:border-foreground/30 flex items-end gap-1 rounded-2xl border py-1.5 pr-1.5 pl-3 transition-colors">
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape' && appMenu) {
+                if (e.key === 'Escape' && modeMenu) {
                   e.preventDefault()
-                  setPickerOpen(false)
-                  if (slashOnly) setText('')
+                  setModeMenu(false)
                   return
                 }
-                if (appMenu && e.key === 'Enter' && !e.shiftKey && slashMatches[0]) {
-                  e.preventDefault()
-                  pickApp(slashMatches[0].prefix)
-                  return
-                }
-                const sends = isEmail ? e.key === 'Enter' && (e.metaKey || e.ctrlKey) : e.key === 'Enter' && !e.shiftKey
+                const sends = emailBox ? e.key === 'Enter' && (e.metaKey || e.ctrlKey) : e.key === 'Enter' && !e.shiftKey
                 if (sends) {
                   e.preventDefault()
-                  if (canReply && !pending) send()
+                  if (!blocked && !pending) send()
                 }
               }}
               placeholder={
@@ -1392,51 +1545,66 @@ function ThreadView({
                   : isMemoryReview
                   ? 'Keep, drop, or type the right version…'
                   : isPartner
-                  ? 'Ask your apps, or type / to pick one'
+                  ? 'Ask sts…'
                   : firstDraft.writing
                     ? 'The AI is writing a first draft…'
-                    : isEmail
-                    ? 'Write your email… (Cmd/Ctrl + Enter to send)'
-                    : 'Write a message…'
+                    : modePlaceholder(mode, { via, to: channel?.to ?? null, firstName: thread.title.split(/\s+/)[0] ?? 'them' })
               }
               aria-label="Message"
               rows={1}
               className="placeholder:text-muted-foreground block max-h-48 min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base outline-none [field-sizing:content] md:text-sm"
             />
             <div data-app-picker className="relative flex shrink-0 items-center gap-1">
-              {isLeadNotes || isMemoryReview ? null : (
-              <button
-                type="button"
-                aria-label={isPartner ? 'Pick an app' : 'Write with AI'}
-                title={isPartner ? 'Pick an app (or type /)' : 'Write with AI'}
-                aria-expanded={isPartner ? appMenu : writing}
-                disabled={pending && !isPartner}
-                onClick={() => (isPartner ? setPickerOpen((open) => !open) : setWriting((open) => !open))}
-                className={cn(
-                  'text-muted-foreground hover:text-foreground hover:border-border grid size-8 place-items-center rounded-lg border border-transparent transition-colors disabled:opacity-50',
-                  (isPartner ? appMenu : writing) && 'border-border text-foreground',
-                )}
-              >
-                <BrainCircuit className="size-4" />
-              </button>
-              )}
+              {isCustomer ? (
+                // Where this goes: its icon is the mode picked (Note habits, WhatsApp, email…).
+                <button
+                  type="button"
+                  aria-label={`Send to: ${sendLabel(mode, via, false)}. Change`}
+                  title="Where this goes"
+                  aria-expanded={modeMenu}
+                  aria-haspopup="listbox"
+                  onClick={() => setModeMenu((open) => !open)}
+                  className={cn(
+                    'text-muted-foreground hover:text-foreground hover:border-border grid size-8 place-items-center rounded-lg border border-transparent transition-colors',
+                    modeMenu && 'border-border text-foreground',
+                  )}
+                >
+                  {modeIcon(mode, via)}
+                </button>
+              ) : null}
               {text.trim() || pending ? (
                 <button
                   type="submit"
-                  aria-label="Send"
-                  disabled={pending || !text.trim() || !canReply}
+                  aria-label={isCustomer ? sendLabel(mode, via, sts) : 'Send'}
+                  title={isCustomer ? sendLabel(mode, via, sts) : undefined}
+                  disabled={pending || !text.trim() || (isCustomer ? blocked : !canReply)}
                   className="text-foreground hover:border-border grid size-8 place-items-center rounded-lg border border-transparent transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {pending ? <Loader2 className="size-4 animate-spin" /> : <CornerDownLeft className="size-4" strokeWidth={2.25} />}
                 </button>
               ) : null}
 
-              {isPartner && appMenu ? (
-                <AppMenu
-                  commands={slashOnly ? slashMatches : appCommands}
-                  connectedKinds={partnerKinds}
-                  emptyText={slashOnly && slashMatches.length === 0 ? `No app starts with ${text.trim()}` : null}
-                  onPick={pickApp}
+              {isCustomer && modeMenu ? (
+                <SendModeMenu
+                  mode={mode}
+                  via={via}
+                  canNote
+                  channels={modeChannels}
+                  waPhone={waPhone}
+                  email={contactEmail}
+                  canTemplate={modeChannels.some((c) => c.canReply)}
+                  onMode={pickMode}
+                  onTemplate={() => {
+                    // The AI writes for the channel picked (or where they last wrote); Send sends it.
+                    const current = modeChannels.find((c) => c.source === via)
+                    if (!current?.canReply) {
+                      const open = modeChannels.find((c) => c.canReply)
+                      if (open) pickChannel(open.source)
+                    }
+                    setMode('channel')
+                    setModeMenu(false)
+                    setWriting(true)
+                  }}
                 />
               ) : null}
             </div>
@@ -1562,6 +1730,48 @@ function TemplateComposer({ threadId, firstName, onSent }: { threadId: string; f
 }
 
 /** The partner assistant's answer, like Claude Code: plain text with markdown, no bubble. */
+/**
+ * A line from your private chat about a lead, in their timeline: a Note habit, an @sts question, or
+ * sts's answer (its face, the answer, the tools it used). Nothing here reaches the customer.
+ */
+function PrivateLine({
+  message,
+  chat,
+  onAction,
+  onDeniedWithReason,
+}: {
+  message: InboxMessage
+  chat: { thread: ThreadDetail; onChange: (next: ThreadDetail) => void }
+  onAction: (action: A2uiChatAction) => void
+  onDeniedWithReason: (reason: string) => void
+}) {
+  const face = useContext(BotFaceContext).face
+  if (message.who === 'you') {
+    return message.habit ? (
+      <div className="flex flex-col items-end">
+        <div className="border-border max-w-[80%] rounded-2xl rounded-br-md border border-dashed px-3.5 py-2 text-sm whitespace-pre-wrap">{message.text}</div>
+        <span className="text-muted-foreground mt-0.5 px-1 text-[11px]">{['Habit', ago(message.at)].filter(Boolean).join(' · ')}</span>
+      </div>
+    ) : (
+      <div className="bg-(color:--chatcn-fill) text-(color:--chatcn-fg) ml-auto w-fit max-w-[85%] rounded-(--chatcn-radius-xl) px-3.5 py-2 text-sm tracking-[-0.003em] text-pretty whitespace-pre-wrap">
+        {message.text}
+      </div>
+    )
+  }
+  return (
+    <div className="flex gap-2.5">
+      <LiveOrbFace size={18} label="sts" className="mt-0.5" {...botFaceProps(face)} />
+      <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+        {message.text ? <PartnerAnswer text={message.text} /> : null}
+        {message.tools?.length ? (
+          <ToolCards threadId={chat.thread.id} tools={message.tools} onChange={chat.onChange} onDeniedWithReason={onDeniedWithReason} />
+        ) : null}
+        {message.ui?.length ? <AiSurfaces ui={message.ui} onAction={onAction} /> : null}
+      </div>
+    </div>
+  )
+}
+
 function PartnerAnswer({ text }: { text: string }) {
   return (
     <div className="text-sm leading-relaxed break-words [&_a]:underline [&_a]:underline-offset-2 [&_code]:bg-muted [&_code]:rounded [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.85em] [&_h1]:mt-3 [&_h1]:mb-1.5 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1.5 [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:font-medium [&_li]:my-0.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_pre]:bg-muted [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_strong]:font-semibold [&_table]:my-2 [&_table]:w-full [&_table]:text-xs [&_td]:border-border [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border-border [&_th]:border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5">

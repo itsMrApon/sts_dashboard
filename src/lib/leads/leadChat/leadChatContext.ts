@@ -1,4 +1,5 @@
 import 'server-only'
+import { formatMinor } from '@/lib/money/currency'
 import { prismaClient } from '@/lib/prismaClient'
 import { isDeliverableEmail } from '@/lib/email/sendEmail'
 import { askedContextLines, isAskedPeriod } from '@/lib/leads/asked'
@@ -137,7 +138,7 @@ export async function leadChatContext(userId: string, leadId: string): Promise<L
             'Projects they joined',
             history.projects.map(
               (project) =>
-                `${project.title}${project.stage ? ` (${project.stage})` : ''}${project.order ? `, order ${project.order.status} ${(project.order.paidCents / 100).toFixed(2)} of ${(project.order.totalCents / 100).toFixed(2)} ${project.order.currency.toUpperCase()}` : ''}`,
+                `${project.title}${project.stage ? ` (${project.stage})` : ''}${project.order ? `, order ${project.order.status} ${formatMinor(project.order.paidCents, project.order.currency)} of ${formatMinor(project.order.totalCents, project.order.currency)}` : ''}`,
             ),
           ),
           list('What the business remembers about them', history.memories.map((memory) => `${memory.title}: ${memory.text}`)),

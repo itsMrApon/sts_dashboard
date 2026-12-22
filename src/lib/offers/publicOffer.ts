@@ -7,6 +7,7 @@ import { resolveUserProviderKey } from '@/lib/credentials/providerKeys'
 import { ORDER_MODE_KINDS, readAiAssistantConfig, type OrderModesInput } from './offerTypes'
 import type { BuyerPriceOption, PublicOfferView } from './publicOfferTypes'
 import { toOfferKind } from './offerSettings'
+import { readRegion, type Region } from '@/lib/region/regions'
 
 const SLUG_RE = /^[a-z0-9-]{1,80}$/
 
@@ -16,6 +17,7 @@ function buyerPrices(
     id: string
     kind: OfferPriceKind
     amountCents: number | null
+    currency: string
     depositCents: number | null
     balanceDueDays: number | null
     isDefault: boolean
@@ -29,6 +31,7 @@ function buyerPrices(
       id: price.id,
       kind: price.kind,
       amountCents: price.amountCents,
+      currency: price.currency,
       depositCents: price.depositCents,
       balanceDueDays: price.balanceDueDays,
       isDefault: price.isDefault,
@@ -40,6 +43,8 @@ export type PublicOfferRecord = PublicOfferView & {
   creatorUserId: string
   stripeAccount: string | null
   legacyPriceId: string | null
+  /** Where the business's customers are. */
+  region: Region | null
   /** LiveKit room of the agent that sells this offer (chat + voice). */
   agentRoomName: string | null
 }
@@ -65,6 +70,7 @@ export const loadPublicOffer = cache(async (slug: string): Promise<PublicOfferRe
           subscription: true,
           stripeConnectId: true,
           name: true,
+          workspace: { select: { region: true } },
           publishProfile: { select: { name: true, logo: true } },
         },
       },
@@ -74,6 +80,7 @@ export const loadPublicOffer = cache(async (slug: string): Promise<PublicOfferRe
           id: true,
           kind: true,
           amountCents: true,
+          currency: true,
           depositCents: true,
           balanceDueDays: true,
           isDefault: true,
@@ -123,12 +130,13 @@ export const loadPublicOffer = cache(async (slug: string): Promise<PublicOfferRe
     agentRoomName,
     stripeAccount: offer.presenter.stripeConnectId,
     legacyPriceId: offer.priceId,
+    region: readRegion(offer.presenter.workspace?.region),
   }
 })
 
 /** Strips server-only fields before handing the offer to a client component. */
 export function toPublicView(record: PublicOfferRecord): PublicOfferView {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { creatorUserId, stripeAccount, legacyPriceId, agentRoomName, ...view } = record
+  const { creatorUserId, stripeAccount, legacyPriceId, agentRoomName, region, ...view } = record
   return view
 }

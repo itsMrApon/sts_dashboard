@@ -640,6 +640,8 @@ model Workspace {
   onboardingStep       String?           @db.VarChar(16)
   /// Unused since the bot became the creator's logo (Business.logo). Kept so deploys stay additive; drop later.
   botFace              String?           @db.VarChar(16)
+  /// Where most customers are: us | eu | asia. Null = not asked yet.
+  region               String?           @db.VarChar(8)
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
 

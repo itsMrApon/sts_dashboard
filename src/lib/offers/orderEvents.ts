@@ -28,18 +28,21 @@ export async function scheduleDepositBalance(orderId: string, stripeAccount: str
       id: true,
       status: true,
       currency: true,
+      amountTotalCents: true,
+      amountPaidCents: true,
       stripeInvoiceId: true,
       stripePaymentIntentId: true,
       stripeCheckoutSessionId: true,
       webinar: { select: { title: true } },
-      offerPrice: { select: { kind: true, amountCents: true, depositCents: true, balanceDueDays: true } },
+      offerPrice: { select: { kind: true, balanceDueDays: true } },
     },
   })
   const price = order?.offerPrice
   if (!order || order.status !== OrderStatus.DEPOSIT_PAID || order.stripeInvoiceId) return
-  if (price?.kind !== OfferPriceKind.DEPOSIT || !price.amountCents || !price.depositCents) return
+  if (price?.kind !== OfferPriceKind.DEPOSIT) return
 
-  const balance = price.amountCents - price.depositCents
+  // From the order, not the price: the creator may have changed the amount or currency since.
+  const balance = order.amountTotalCents - order.amountPaidCents
   if (balance <= 0) return
   const days = price.balanceDueDays ?? 14
   const dueAt = Math.floor(Date.now() / 1000) + days * DAY_SECONDS

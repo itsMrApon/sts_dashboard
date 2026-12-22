@@ -7,6 +7,7 @@ import { createMyBusiness } from '@/actions/business'
 import { advanceOnboarding, connectStarterKeys, finishOnboarding, getFirstAgentStatus, startFirstAgent } from '@/actions/onboarding'
 import { WEBSITE_SERVICES, ASSISTANT_SERVICE_META, type WebsiteService } from '@/lib/agents/assistantServices'
 import { VERTICALS } from '@/lib/business/siteContent'
+import { REGIONS, guessRegion, type Region } from '@/lib/region/regions'
 import { describeActionError } from '@/lib/clientActionErrors'
 import { guideLine, type GuideLineId } from '@/lib/onboarding/guideLines'
 import { PARTNER_PRESETS } from '@/lib/partners/partnerPresets'
@@ -172,6 +173,8 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
   const [logo, setLogo] = useState<string | null>(savedLogo)
   const [type, setType] = useState('')
   const [location, setLocation] = useState('')
+  /** Where their customers are, once they tap one; until then it follows the place typed, or the browser's timezone. */
+  const [pickedRegion, setPickedRegion] = useState<Region | null>(null)
   // Agent
   // Several services can run at once (chat and voice and form…), each with its own agent.
   const [services, setServices] = useState<WebsiteService[]>([])
@@ -269,9 +272,12 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
     })
   }
 
+  const region = pickedRegion ?? (card === 'location' ? guessRegion(location, Intl.DateTimeFormat().resolvedOptions().timeZone) : null)
+
   const submitBusiness = () =>
     run(async () => {
-      const result = await createMyBusiness({ name, type, location, logo })
+      if (!region) return 'Pick where most of your customers are.'
+      const result = await createMyBusiness({ name, type, location, logo, region })
       if (!result.ok) return result.error
       go('service')
       return null
@@ -497,6 +503,24 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
           }}
         >
           <input value={location} onChange={(event) => setLocation(event.target.value)} placeholder="City, state" maxLength={120} autoFocus className={CARD_INPUT} />
+          <div role="group" aria-labelledby="region-label" className="mt-4 flex flex-col gap-2">
+            <p id="region-label" className="text-xs text-white/85">
+              Where are most of your customers?
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {REGIONS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={region === item.id}
+                  onClick={() => setPickedRegion(item.id)}
+                  className={CARD_CHIP}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </form>
       )
       footer = (

@@ -1,4 +1,5 @@
 import 'server-only'
+import { formatMinor } from '@/lib/money/currency'
 import { AGENT_ACTION_LABEL, EDITABLE_EMAIL_TOOLS } from '@/lib/agentBridge/actionLabels'
 import { loadPendingRequests, loadToolGrants } from '@/lib/agentBridge/bridge'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
@@ -70,8 +71,6 @@ const RECENT_DAYS = 7
 const SOON_HOURS = 48
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
-const money = (cents: number, currency: string) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase(), maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100)
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {})
 const text = (value: unknown) => (typeof value === 'string' ? value : value == null ? '' : String(value))
 
@@ -326,7 +325,7 @@ export async function loadCreatorNotifications(userId: string): Promise<CreatorN
       section: 'new',
       icon: paid ? 'sale' : 'lead',
       title: paid
-        ? `${order.status === 'DEPOSIT_PAID' ? 'Deposit' : 'Sale'} · ${money(order.amountPaidCents || order.amountTotalCents, order.currency)} on ${product}`
+        ? `${order.status === 'DEPOSIT_PAID' ? 'Deposit' : 'Sale'} · ${formatMinor(order.amountPaidCents || order.amountTotalCents, order.currency)} on ${product}`
         : `New lead on ${product}`,
       detail: paid ? `${who} paid.` : `${who} started an order. Follow up while they’re interested.`,
       at: (order.paidAt ?? order.createdAt).toISOString(),

@@ -7,6 +7,7 @@ import { DEFAULT_AGENT_ENGINE } from '@/lib/agents/engineOptions'
 import { VERTICALS, sanitizeSiteContent } from '@/lib/business/siteContent'
 import { normalizeOnboardingStep, type OnboardingResumeStep } from '@/lib/business/onboarding'
 import { isLogoDataUrl } from '@/lib/business/logo'
+import { readRegion, type Region } from '@/lib/region/regions'
 
 /**
  * Single-business model: 1 creator = 1 workspace = 1 business profile = 1 shared AI (room).
@@ -22,6 +23,8 @@ export type CreatorBusiness = {
   pitchMessage: string
   agentId: string
   roomName: string
+  /** Where most customers are; null = not asked yet. */
+  region: Region | null
   /** Setup guide step still to finish; null once onboarding is complete. */
   onboardingStep: OnboardingResumeStep | null
 }
@@ -65,6 +68,7 @@ async function loadCreatorBusiness(userId: string): Promise<CreatorBusiness | nu
       name: true,
       pitchMessage: true,
       onboardingStep: true,
+      region: true,
       publishProfile: {
         select: {
           id: true,
@@ -92,6 +96,7 @@ async function loadCreatorBusiness(userId: string): Promise<CreatorBusiness | nu
     pitchMessage: workspace.pitchMessage,
     agentId: agent.id,
     roomName: agent.roomName,
+    region: readRegion(workspace.region),
     // An unknown value never traps a creator in onboarding.
     onboardingStep: normalizeOnboardingStep(workspace.onboardingStep),
   }
@@ -107,8 +112,14 @@ export async function requireCreatorBusiness(userId: string): Promise<CreatorBus
   return business
 }
 
-/** Onboarding asks name (and an optional logo), type (a VERTICALS id) and location. */
-export type CreateBusinessInput = { name: string; type?: string | null; location?: string | null; logo?: string | null }
+/** Onboarding asks name (and an optional logo), type (a VERTICALS id), location and customers' region. */
+export type CreateBusinessInput = {
+  name: string
+  type?: string | null
+  location?: string | null
+  logo?: string | null
+  region?: Region | null
+}
 
 /**
  * Creates profile + workspace + the one shared AI agent atomically.
@@ -146,6 +157,7 @@ export async function createCreatorBusiness(
           contextCoreJson: { site } as unknown as Prisma.InputJsonObject,
           // New workspaces go through the rest of the setup guide.
           onboardingStep: 'agent',
+          region: readRegion(input.region),
         },
       })
       const agent = await tx.liveKitAgent.create({

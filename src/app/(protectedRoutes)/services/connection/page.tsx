@@ -1,5 +1,6 @@
 import { headers } from 'next/headers'
-import { KeyRound, Terminal } from 'lucide-react'
+import { Globe, KeyRound, Terminal } from 'lucide-react'
+import { BusinessRegionCard } from '@/components/region/BusinessRegionCard'
 import { WebsiteKeyCard } from '@/components/services/connection/WebsiteKeyCard'
 import { CodeWalkthrough } from '@/components/services/studio/CodeWalkthrough'
 import { connectionGuide } from '@/lib/services/snippets'
@@ -27,6 +28,11 @@ export default async function ConnectionPage() {
             Website & key
           </h2>
           <WebsiteKeyCard roomName={business.roomName} />
+          <h2 className="border-border/80 mt-5 mb-3 flex items-center gap-2 border-t pt-5 text-sm font-medium">
+            <Globe className="text-muted-foreground h-4 w-4" aria-hidden />
+            Where are most of your customers?
+          </h2>
+          <BusinessRegionCard value={business.region} />
         </section>
         <section className="min-w-0 space-y-3">
           <h2 className="flex items-center gap-2 text-sm font-medium">

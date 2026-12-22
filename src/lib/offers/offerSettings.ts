@@ -11,6 +11,7 @@ import {
 } from '@prisma/client'
 import { stripe } from '@/lib/stripe'
 import { prismaClient } from '@/lib/prismaClient'
+import { formatMinor, isCurrencyCode, maxCharge, minCharge } from '@/lib/money/currency'
 import { userCanGoLive } from '@/lib/billing/paidAccess'
 import type { WebinarLinkVariant } from '@/lib/webinarLinkVariants'
 import { primaryOfferLink } from './offerLinks'
@@ -19,7 +20,7 @@ import { pickDefaultPrice } from './offerSummary'
 import {
   AI_SERVICES,
   ORDER_MODE_KINDS,
-  PRICE_LIMITS,
+  MAX_BALANCE_DAYS,
   readAiAssistantConfig,
   type OfferKindInput,
   type OfferPricingInput,
@@ -79,26 +80,30 @@ export { agentVisibleTo }
 // Pricing
 // ---------------------------------------------------------------------------
 
-function isValidAmount(cents: number): boolean {
-  return Number.isInteger(cents) && cents >= PRICE_LIMITS.minCents && cents <= PRICE_LIMITS.maxCents
+function isValidAmount(cents: number, currency: string): boolean {
+  return Number.isInteger(cents) && cents >= minCharge(currency) && cents <= maxCharge(currency)
 }
 
 export function validatePricing(input: OfferPricingInput): string | null {
-  if (!isValidAmount(input.amountCents)) return 'Price must be between $0.50 and $999,999'
+  const { currency } = input
+  if (!isCurrencyCode(currency)) return 'That price has no currency'
+  const min = formatMinor(minCharge(currency), currency)
+  const range = `between ${min} and ${formatMinor(maxCharge(currency), currency)}`
+  if (!isValidAmount(input.amountCents, currency)) return `Price must be ${range}`
   if (input.billing === 'MONTHLY' && (input.deposit.enabled || input.monthlyOption.enabled)) {
     return 'Deposit and a monthly option only apply to one-time prices'
   }
   if (input.deposit.enabled) {
-    if (!isValidAmount(input.deposit.depositCents) || input.deposit.depositCents >= input.amountCents) {
-      return 'Deposit must be at least $0.50 and less than the full price'
+    if (!isValidAmount(input.deposit.depositCents, currency) || input.deposit.depositCents >= input.amountCents) {
+      return `Deposit must be at least ${min} and less than the full price`
     }
     const days = input.deposit.balanceDueDays
-    if (!Number.isInteger(days) || days < 1 || days > PRICE_LIMITS.maxBalanceDays) {
-      return `Balance due must be 1 to ${PRICE_LIMITS.maxBalanceDays} days`
+    if (!Number.isInteger(days) || days < 1 || days > MAX_BALANCE_DAYS) {
+      return `Balance due must be 1 to ${MAX_BALANCE_DAYS} days`
     }
   }
-  if (input.monthlyOption.enabled && !isValidAmount(input.monthlyOption.amountCents)) {
-    return 'Monthly option must be between $0.50 and $999,999'
+  if (input.monthlyOption.enabled && !isValidAmount(input.monthlyOption.amountCents, currency)) {
+    return `Monthly option must be ${range}`
   }
   return null
 }
@@ -119,7 +124,7 @@ function pricingFromRows(prices: PriceRow[]): OfferPricingInput & { legacyPriceU
   )
   const amountCents = main?.amountCents ?? 0
   return {
-    currency: 'usd',
+    currency: main?.currency ?? 'usd',
     billing: main?.kind === OfferPriceKind.MONTHLY ? 'MONTHLY' : 'ONE_TIME',
     amountCents,
     deposit: {
@@ -267,7 +272,7 @@ export async function getOfferSettingsForOwner(webinarId: string, userId: string
     webinar = (await load()) ?? webinar
   }
 
-  const [agents, business, orders, tour, leadLinks] = await Promise.all([
+  const [agents, business, orders, paidTotals, tour, leadLinks] = await Promise.all([
     prismaClient.liveKitAgent.findMany({
       where: agentVisibleTo(userId),
       select: { id: true, name: true },
@@ -292,10 +297,24 @@ export async function getOfferSettingsForOwner(webinarId: string, userId: string
         contact: { select: { name: true, email: true, phone: true } },
       },
     }),
+    // Totals cover every paid order, not just the ones listed.
+    prismaClient.order.groupBy({
+      by: ['currency', 'status'],
+      where: { webinarId, userId, status: { in: ['PAID', 'DEPOSIT_PAID'] } },
+      _count: { _all: true },
+      _sum: { amountPaidCents: true, amountTotalCents: true },
+    }),
     prismaClient.voiceWizard.findUnique({ where: { webinarId }, select: { isPublished: true, steps: true } }),
     loadProjectLeadRows(userId, webinarId).catch(() => []),
   ])
-  const counted = orders.filter((order) => order.status === 'PAID' || order.status === 'DEPOSIT_PAID')
+  const totals = new Map<string, { currency: string; collectedCents: number; balanceDueCents: number }>()
+  for (const row of paidTotals) {
+    const total = totals.get(row.currency) ?? { currency: row.currency, collectedCents: 0, balanceDueCents: 0 }
+    const paid = row._sum.amountPaidCents ?? 0
+    total.collectedCents += paid
+    if (row.status === 'DEPOSIT_PAID') total.balanceDueCents += Math.max(0, (row._sum.amountTotalCents ?? 0) - paid)
+    totals.set(row.currency, total)
+  }
 
   const modes = Object.fromEntries(
     ORDER_MODE_KINDS.map((kind) => [kind, webinar.orderModes.find((mode) => mode.kind === kind)?.enabled ?? false]),
@@ -346,11 +365,8 @@ export async function getOfferSettingsForOwner(webinarId: string, userId: string
       buyer: order.contact ? (order.contact.name ?? order.contact.email ?? order.contact.phone) : null,
     })),
     orderSummary: {
-      collectedCents: counted.reduce((sum, order) => sum + order.amountPaidCents, 0),
-      paidCount: counted.length,
-      balanceDueCents: counted
-        .filter((order) => order.status === 'DEPOSIT_PAID')
-        .reduce((sum, order) => sum + Math.max(0, order.amountTotalCents - order.amountPaidCents), 0),
+      paidCount: paidTotals.reduce((sum, row) => sum + row._count._all, 0),
+      totals: [...totals.values()],
     },
   }
 }

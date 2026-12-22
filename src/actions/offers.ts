@@ -1,5 +1,6 @@
 'use server'
 
+import Stripe from 'stripe'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { OrderModeKind, WebinarStatusEnum, type Prisma, type User, type WebinarKind } from '@prisma/client'
 import { onAuthenticateUser } from '@/actions/auth'
@@ -10,6 +11,7 @@ import { projectAssistant } from '@/lib/agents/ownAssistants'
 import { PAID_ACCESS_ERROR, userCanGoLive } from '@/lib/billing/paidAccess'
 import { buildOfferSlug } from '@/lib/offers/offerModel'
 import { stripe } from '@/lib/stripe'
+import { formatMinor, isCurrencyCode, maxCharge, minCharge } from '@/lib/money/currency'
 import {
   defaultOrderModes,
   getOfferSettingsForOwner,
@@ -155,31 +157,6 @@ export async function saveOfferDetails(input: {
   return { ok: true }
 }
 
-export async function saveOfferPricing(input: { id: string; pricing: OfferPricingInput }): Promise<ActionResult> {
-  const owner = await requireOwner(input.id)
-  if ('error' in owner) return { ok: false, error: owner.error }
-  const pricing: OfferPricingInput = {
-    currency: 'usd',
-    billing: input.pricing?.billing === 'MONTHLY' ? 'MONTHLY' : 'ONE_TIME',
-    amountCents: Math.round(Number(input.pricing?.amountCents)),
-    deposit: {
-      enabled: !!input.pricing?.deposit?.enabled,
-      depositCents: Math.round(Number(input.pricing?.deposit?.depositCents)),
-      balanceDueDays: Math.round(Number(input.pricing?.deposit?.balanceDueDays)),
-    },
-    monthlyOption: {
-      enabled: !!input.pricing?.monthlyOption?.enabled,
-      amountCents: Math.round(Number(input.pricing?.monthlyOption?.amountCents)),
-    },
-  }
-  const invalid = validatePricing(pricing)
-  if (invalid) return { ok: false, error: invalid }
-
-  await writePricing(input.id, pricing)
-  revalidateOffer(input.id)
-  return { ok: true }
-}
-
 export async function saveOfferOrderModes(input: {
   id: string
   modes: OrderModesInput
@@ -293,24 +270,28 @@ export type StripeCatalogProduct = {
   productId: string
   name: string
   image: string | null
-  prices: { priceId: string; amountCents: number; billing: 'ONE_TIME' | 'MONTHLY'; label: string | null }[]
+  prices: { priceId: string; amountCents: number; currency: string; billing: 'ONE_TIME' | 'MONTHLY'; label: string | null }[]
 }
 
 /**
- * The creator's Stripe products (their connected account) with every active USD price that is
- * one-time or monthly, newest first. Archived products are left out.
+ * The creator's Stripe products (their connected account) with every active price that is
+ * one-time or monthly, in whatever currency it was made, newest first. Archived products are left
+ * out. Also the account's own currency, which + New starts with.
  */
-export async function listStripeCatalog(): Promise<ActionResult<{ products: StripeCatalogProduct[] }>> {
+export async function listStripeCatalog(): Promise<
+  ActionResult<{ products: StripeCatalogProduct[]; defaultCurrency: string }>
+> {
   const owner = await requireOwner()
   if ('error' in owner) return { ok: false, error: owner.error }
   const stripeAccount = owner.user.stripeConnectId
   if (!stripeAccount) return { ok: false, error: 'Connect Stripe in Settings to use your products' }
   try {
     const byProduct = new Map<string, StripeCatalogProduct>()
+    const account = await stripe.accounts.retrieve(stripeAccount).catch(() => null)
     for await (const price of stripe.prices.list({ active: true, limit: 100, expand: ['data.product'] }, { stripeAccount })) {
       const product = price.product
       if (typeof product === 'string' || !product || ('deleted' in product && product.deleted) || !product.active) continue
-      if (price.currency !== 'usd' || price.unit_amount == null) continue
+      if (price.unit_amount == null) continue
       const recurring = price.recurring
       if (recurring && !(recurring.interval === 'month' && recurring.interval_count === 1)) continue
       const entry = byProduct.get(product.id) ?? {
@@ -319,11 +300,11 @@ export async function listStripeCatalog(): Promise<ActionResult<{ products: Stri
         image: product.images?.[0] ?? null,
         prices: [],
       }
-      entry.prices.push({ priceId: price.id, amountCents: price.unit_amount, billing: recurring ? 'MONTHLY' : 'ONE_TIME', label: price.nickname })
+      entry.prices.push({ priceId: price.id, amountCents: price.unit_amount, currency: price.currency, billing: recurring ? 'MONTHLY' : 'ONE_TIME', label: price.nickname })
       byProduct.set(product.id, entry)
       if (byProduct.size >= 200) break
     }
-    return { ok: true, products: [...byProduct.values()] }
+    return { ok: true, products: [...byProduct.values()], defaultCurrency: account?.default_currency ?? 'usd' }
   } catch (error) {
     console.error('[listStripeCatalog]', error instanceof Error ? error.message : error)
     return { ok: false, error: "Couldn't load your Stripe products. Try again." }
@@ -333,7 +314,9 @@ export async function listStripeCatalog(): Promise<ActionResult<{ products: Stri
 /** Creates a product with one price in the creator's Stripe account, so new offers live in Stripe too. */
 export async function createStripeCatalogPrice(input: {
   name: string
+  /** In the currency's smallest unit. */
   amountCents: number
+  currency: string
   billing: 'ONE_TIME' | 'MONTHLY'
 }): Promise<ActionResult<{ product: StripeCatalogProduct }>> {
   const owner = await requireOwner()
@@ -343,13 +326,18 @@ export async function createStripeCatalogPrice(input: {
   const name = input.name?.trim().slice(0, 250)
   const amountCents = Math.round(Number(input.amountCents))
   if (!name) return { ok: false, error: 'Give the product a name' }
-  if (!Number.isFinite(amountCents) || amountCents < 50) return { ok: false, error: 'The price must be at least $0.50' }
+  const { currency } = input
+  if (!isCurrencyCode(currency)) return { ok: false, error: 'Pick a currency' }
+  if (!Number.isFinite(amountCents) || amountCents < minCharge(currency)) {
+    return { ok: false, error: `The price must be at least ${formatMinor(minCharge(currency), currency)}` }
+  }
+  if (amountCents > maxCharge(currency)) return { ok: false, error: `The price can be at most ${formatMinor(maxCharge(currency), currency)}` }
   const monthly = input.billing === 'MONTHLY'
   try {
     const product = await stripe.products.create(
       {
         name,
-        default_price_data: { currency: 'usd', unit_amount: amountCents, ...(monthly ? { recurring: { interval: 'month' } } : {}) },
+        default_price_data: { currency, unit_amount: amountCents, ...(monthly ? { recurring: { interval: 'month' } } : {}) },
       },
       { stripeAccount },
     )
@@ -361,11 +349,14 @@ export async function createStripeCatalogPrice(input: {
         productId: product.id,
         name: product.name,
         image: null,
-        prices: [{ priceId, amountCents, billing: monthly ? 'MONTHLY' : 'ONE_TIME', label: null }],
+        prices: [{ priceId, amountCents, currency, billing: monthly ? 'MONTHLY' : 'ONE_TIME', label: null }],
       },
     }
   } catch (error) {
     console.error('[createStripeCatalogPrice]', error instanceof Error ? error.message : error)
+    if (error instanceof Stripe.errors.StripeInvalidRequestError && error.param?.includes('currency')) {
+      return { ok: false, error: `Your Stripe account can't take ${currency.toUpperCase()}. Pick another currency.` }
+    }
     return { ok: false, error: "Couldn't create the product in Stripe. Try again." }
   }
 }
@@ -388,22 +379,25 @@ export async function saveOfferStripePricing(input: {
 
   const read = async (priceId: string) => {
     const price = await stripe.prices.retrieve(priceId, {}, { stripeAccount })
-    if (!price.active || price.currency !== 'usd' || price.unit_amount == null) return null
+    if (!price.active || price.unit_amount == null) return null
     const productId = typeof price.product === 'string' ? price.product : price.product.id
     const monthly = price.recurring?.interval === 'month' && price.recurring.interval_count === 1
     if (price.recurring && !monthly) return null
-    return { priceId: price.id, productId, amountCents: price.unit_amount, billing: monthly ? ('MONTHLY' as const) : ('ONE_TIME' as const) }
+    return { priceId: price.id, productId, amountCents: price.unit_amount, currency: price.currency, billing: monthly ? ('MONTHLY' as const) : ('ONE_TIME' as const) }
   }
 
   try {
     const main = await read(String(input.priceId || ''))
-    if (!main) return { ok: false, error: 'Pick an active one-time or monthly USD price' }
+    if (!main) return { ok: false, error: 'Pick an active one-time or monthly price' }
     const monthlyOption = input.monthlyPriceId ? await read(input.monthlyPriceId) : null
     if (input.monthlyPriceId && (!monthlyOption || monthlyOption.billing !== 'MONTHLY')) {
       return { ok: false, error: 'The monthly option must be a monthly price' }
     }
+    if (monthlyOption && monthlyOption.currency !== main.currency) {
+      return { ok: false, error: `The monthly option must be in ${main.currency.toUpperCase()}, like the main price` }
+    }
     const pricing: OfferPricingInput = {
-      currency: 'usd',
+      currency: main.currency,
       billing: main.billing,
       amountCents: main.amountCents,
       stripe: { priceId: main.priceId, productId: main.productId },

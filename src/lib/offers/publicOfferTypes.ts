@@ -1,3 +1,4 @@
+import { formatMinor } from '@/lib/money/currency'
 import type { AiService, OfferKindInput, OrderModesInput } from './offerTypes'
 
 /** Client-safe shape of an offer as buyers see it on /o/[slug] and /pay/[slug]. */
@@ -6,6 +7,7 @@ export type BuyerPriceOption = {
   kind: 'ONE_TIME' | 'MONTHLY' | 'DEPOSIT'
   /** Null for a legacy Stripe price whose amount was never synced. */
   amountCents: number | null
+  currency: string
   depositCents: number | null
   balanceDueDays: number | null
   isDefault: boolean
@@ -44,21 +46,16 @@ export type OfferChatMessage = {
 export type BuyerContactView = { name: string | null; email: string | null; phone: string | null }
 
 export function describePrice(option: BuyerPriceOption): { title: string; detail: string | null } {
-  const usd = (cents: number) =>
-    new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      maximumFractionDigits: cents % 100 ? 2 : 0,
-    }).format(cents / 100)
+  const money = (cents: number) => formatMinor(cents, option.currency)
 
   if (option.amountCents == null) return { title: 'Buy now', detail: null }
-  if (option.kind === 'MONTHLY') return { title: `${usd(option.amountCents)} / month`, detail: 'Cancel anytime' }
+  if (option.kind === 'MONTHLY') return { title: `${money(option.amountCents)} / month`, detail: 'Cancel anytime' }
   if (option.kind === 'DEPOSIT' && option.depositCents != null) {
     const rest = option.amountCents - option.depositCents
     return {
-      title: `${usd(option.depositCents)} today`,
-      detail: `then ${usd(rest)} in ${option.balanceDueDays ?? 14} days · ${usd(option.amountCents)} total`,
+      title: `${money(option.depositCents)} today`,
+      detail: `then ${money(rest)} in ${option.balanceDueDays ?? 14} days · ${money(option.amountCents)} total`,
     }
   }
-  return { title: `${usd(option.amountCents)}`, detail: 'Pay in full' }
+  return { title: `${money(option.amountCents)}`, detail: 'Pay in full' }
 }

@@ -34,18 +34,14 @@ export function readAiAssistantConfig(config: unknown): AiAssistantConfig {
 
 export type OfferKindInput = 'PRODUCT' | 'WEBINAR'
 
-export const PRICE_LIMITS = {
-  /** Stripe's minimum charge in USD. */
-  minCents: 50,
-  maxCents: 99_999_900,
-  maxBalanceDays: 90,
-} as const
+export const MAX_BALANCE_DAYS = 90
 
 /** A price in the creator's Stripe catalog (their connected account). */
 export type StripePriceRef = { priceId: string; productId: string }
 
 export type OfferPricingInput = {
-  currency: 'usd'
+  /** Lowercase ISO code, from the picked Stripe price. Amounts are in its smallest unit. */
+  currency: string
   billing: 'ONE_TIME' | 'MONTHLY'
   amountCents: number
   /** The Stripe price this amount comes from (picked in Price). Null = an amount typed in the app. */
@@ -78,7 +74,8 @@ export type OfferSettingsView = {
   hasPaidAccess: boolean
   shareLinks: OfferShareLink[]
   orders: OfferOrderRow[]
-  orderSummary: { collectedCents: number; paidCount: number; balanceDueCents: number }
+  /** Totals per currency: a project whose price changed currency has sales in both. */
+  orderSummary: { paidCount: number; totals: { currency: string; collectedCents: number; balanceDueCents: number }[] }
   /** Suggest for leads: lead source keys (maps, meeting…) and business types. */
   leadFit: { sources: string[]; categories: string[] }
   /** Leads sent this project's link from their lead page (newest first). */

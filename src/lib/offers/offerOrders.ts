@@ -149,7 +149,7 @@ export async function applyCheckoutSession(session: Stripe.Checkout.Session, str
 
   const order = await prismaClient.order.findUnique({
     where: { id: orderId },
-    select: { id: true, status: true, stripeInvoiceId: true, offerPrice: { select: { kind: true } } },
+    select: { id: true, status: true, amountTotalCents: true, stripeInvoiceId: true, offerPrice: { select: { kind: true } } },
   })
   if (!order) return
   const isDeposit = order.offerPrice?.kind === OfferPriceKind.DEPOSIT
@@ -161,6 +161,10 @@ export async function applyCheckoutSession(session: Stripe.Checkout.Session, str
       data: {
         status: isDeposit ? OrderStatus.DEPOSIT_PAID : OrderStatus.PAID,
         amountPaidCents: session.amount_total ?? 0,
+        // An old price whose amount and currency we never read: take them from what was charged.
+        ...(order.amountTotalCents === 0 && session.currency
+          ? { currency: session.currency, amountTotalCents: session.amount_total ?? 0 }
+          : {}),
         paidAt: new Date(),
         stripeCheckoutSessionId: session.id,
         stripePaymentIntentId: idOf(session.payment_intent),

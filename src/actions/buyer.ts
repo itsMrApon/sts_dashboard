@@ -49,7 +49,7 @@ export async function captureLead(input: {
   const name = normalizeName(input.name)
   const source = normalizeSource(input.source) ?? 'link'
   const email = input.method === 'email' ? normalizeEmail(input.value ?? '') : null
-  const phone = input.method === 'whatsapp' ? normalizePhone(input.value ?? '') : null
+  const phone = input.method === 'whatsapp' ? normalizePhone(input.value ?? '', offer.region) : null
   if (input.method === 'email' && !email) return { ok: false, error: 'Enter a valid email' }
   if (input.method === 'whatsapp' && !phone) return { ok: false, error: 'Enter your WhatsApp number with country code' }
 

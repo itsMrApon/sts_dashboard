@@ -5,6 +5,7 @@ import { onAuthenticateUser } from '@/actions/auth'
 import { createCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { isLogoDataUrl } from '@/lib/business/logo'
 import { setBusinessLogo } from '@/lib/business/logoStore'
+import { readRegion, type Region } from '@/lib/region/regions'
 
 type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; error: string }
 
@@ -15,6 +16,8 @@ export async function createMyBusiness(input: {
   location?: string
   /** A data: URL from the name card's logo button; anything else is ignored. */
   logo?: string | null
+  /** Where most customers are. */
+  region?: Region | null
 }): Promise<ActionResult> {
   const auth = await onAuthenticateUser()
   if (!auth.user) return { ok: false, error: 'UNAUTHENTICATED' }
@@ -26,6 +29,7 @@ export async function createMyBusiness(input: {
       type: typeof input.type === 'string' ? input.type : null,
       location: typeof input.location === 'string' ? input.location : null,
       logo: isLogoDataUrl(input.logo) ? input.logo : null,
+      region: readRegion(input.region),
     })
   } catch (error) {
     console.error('[createMyBusiness]', error)

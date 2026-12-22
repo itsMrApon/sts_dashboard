@@ -1,3 +1,5 @@
+import { formatMinor } from '@/lib/money/currency'
+
 /**
  * Client-safe display helpers for an offer's price and webinar status (Projects cards, AI context).
  */
@@ -11,11 +13,7 @@ export type OfferPriceSummary = {
 export type WebinarStatus = 'SCHEDULED' | 'WAITING_ROOM' | 'LIVE' | 'ENDED' | 'CANCELLED'
 
 export function formatOfferPrice(price: OfferPriceSummary): string {
-  const amount = new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: price.currency.toUpperCase(),
-    maximumFractionDigits: price.amountCents % 100 ? 2 : 0,
-  }).format(price.amountCents / 100)
+  const amount = formatMinor(price.amountCents, price.currency)
   return price.kind === 'MONTHLY' ? `${amount}/month` : `${amount} one-time`
 }
 

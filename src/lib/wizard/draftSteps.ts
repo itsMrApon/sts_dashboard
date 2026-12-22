@@ -94,7 +94,7 @@ export async function loadOfferFacts(webinarId: string): Promise<OfferFacts | nu
         where: { active: true },
         orderBy: [{ isDefault: 'desc' }, { sortOrder: 'asc' }],
         take: 3,
-        select: { id: true, kind: true, amountCents: true, depositCents: true, balanceDueDays: true, isDefault: true },
+        select: { id: true, kind: true, amountCents: true, currency: true, depositCents: true, balanceDueDays: true, isDefault: true },
       },
     },
   })
@@ -109,7 +109,7 @@ export async function loadOfferFacts(webinarId: string): Promise<OfferFacts | nu
     businessName: offer.presenter.publishProfile?.name || offer.presenter.name,
     prices: offer.prices
       .filter((price) => price.amountCents != null)
-      .map((price) => describePrice(price as BuyerPriceOption).title),
+      .map((price) => describePrice(price satisfies BuyerPriceOption).title),
   }
 }
 

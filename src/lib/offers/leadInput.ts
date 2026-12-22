@@ -3,6 +3,8 @@
  * Names keep their original Unicode (Bangla included); only trimmed and length-capped.
  */
 
+import type { Region } from '@/lib/region/regions'
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const NAME_MAX = 100
 
@@ -12,15 +14,21 @@ export function normalizeEmail(value: string): string | null {
 }
 
 /**
- * E.164-style number. US-first: a bare 10-digit number gets +1. Anything else must include
- * its country code (8 to 15 digits).
+ * E.164-style number, or null when its country isn't clear. "+" or "00" means the country code is
+ * there. Without one, a US/Canada number gets +1 when buyers are in the Americas (or no region is
+ * set); elsewhere only a number long enough to hold its code is taken. Never guesses a country.
  */
-export function normalizePhone(value: string): string | null {
+export function normalizePhone(value: string, region: Region | null): string | null {
   const trimmed = value.trim()
   const digits = trimmed.replace(/\D/g, '')
-  if (!trimmed.startsWith('+') && digits.length === 10) return `+1${digits}`
-  if (digits.length < 8 || digits.length > 15) return null
-  return `+${digits}`
+  const international = trimmed.startsWith('+') ? digits : digits.startsWith('00') ? digits.slice(2) : null
+  if (international !== null) return /^[1-9]\d{7,14}$/.test(international) ? `+${international}` : null
+
+  if (region === null || region === 'us') {
+    const national = /^1?([2-9]\d{2}[2-9]\d{6})$/.exec(digits)?.[1]
+    if (national) return `+1${national}`
+  }
+  return /^[1-9]\d{11,14}$/.test(digits) ? `+${digits}` : null
 }
 
 export function normalizeName(value: string | null | undefined): string | null {

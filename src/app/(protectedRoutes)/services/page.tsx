@@ -10,11 +10,11 @@ function serviceStatus(on: boolean, agent: ServiceAssistant | null): HubStatus {
 }
 
 /**
- * Services home: the AI website services (Chat, Voice, Form, Tour) as a folder tray. What the AI
+ * Services home: the AI website services (Chat, Voice, Form, Tour) and their website connection, as a folder tray. What the AI
  * knows about the business (Menu, Docs, Links, Live, Contact, Reviews) is under AI Agents → Brain.
  */
 export default async function ServicesPage() {
-  const { business } = await loadServicesContext()
+  const { business, connection } = await loadServicesContext()
   const [services, wizard] = await Promise.all([
     getBusinessServices(business.workspaceId),
     prismaClient.voiceWizard.findFirst({ where: { userId: business.userId, webinarId: null }, select: { isPublished: true } }),
@@ -31,6 +31,9 @@ export default async function ServicesPage() {
           wizard: services.tour.agent
             ? { on: tourLive, label: `${tourLive ? 'Live' : wizard ? 'Draft' : 'Off'} · ${services.tour.agent.name}` }
             : { on: false, label: 'Needs assistant' },
+          connection: connection.connected
+            ? { on: !connection.localOnly, label: connection.localOnly ? 'Add your live website' : 'Website connected' }
+            : { on: false, label: 'Connect your website' },
         }}
       />
     </div>

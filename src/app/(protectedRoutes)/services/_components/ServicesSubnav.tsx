@@ -10,6 +10,7 @@ const SECTIONS: { href: string; label: string; exact?: boolean }[] = [
   { href: '/services/speak', label: 'Voice AI' },
   { href: '/services/form', label: 'Form' },
   { href: '/services/wizard', label: 'Tour' },
+  { href: '/services/connection', label: 'Connection' },
 ]
 
 export function ServicesSubnav() {

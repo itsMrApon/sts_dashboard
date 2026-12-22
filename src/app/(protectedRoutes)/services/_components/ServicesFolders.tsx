@@ -10,19 +10,20 @@ import { ConnectAgentButton } from '@/components/agent/ConnectAgentButton'
 
 export type HubStatus = { label: string; on: boolean }
 
-export type ServiceKey = 'chat' | 'speak' | 'form' | 'wizard'
+export type ServiceKey = 'chat' | 'speak' | 'form' | 'wizard' | 'connection'
 
-/** The folders, front of the tray first: one per AI website service. */
+/** The folders, front of the tray first: one per AI website service, then what they all run on. */
 const FOLDERS: { key: ServiceKey; label: string; hint: string; href: string }[] = [
   { key: 'chat', label: 'Chat AI', hint: 'text chat in your own chat box', href: '/services/chat' },
   { key: 'speak', label: 'Voice AI', hint: 'real-time voice calls with your AI', href: '/services/speak' },
   { key: 'form', label: 'Form', hint: 'callback and lead form, your design', href: '/services/form' },
   { key: 'wizard', label: 'Tour', hint: 'voice-guided tour of your website', href: '/services/wizard' },
+  { key: 'connection', label: 'Connection', hint: 'your website, its key and where your customers are', href: '/services/connection' },
 ]
 
 /**
- * /services: the same folder tray as /lead and /social, one folder per AI website service,
- * on a page that does not scroll, with Install over it.
+ * /services: the same folder tray as /lead and /social, one folder per AI website service
+ * and one for the website they run on, on a page that does not scroll, with Install over it.
  */
 export function ServicesFolders({ status }: { status: Record<ServiceKey, HubStatus> }) {
   const router = useRouter()

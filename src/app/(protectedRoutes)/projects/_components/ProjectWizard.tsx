@@ -23,6 +23,7 @@ import {
 } from '@/actions/offers'
 import type { AiService, OfferKindInput, OfferSettingsView, OrderModeKey, OrderModesInput } from '@/lib/offers/offerTypes'
 import { setProjectLeadFit } from '@/actions/leadProjectLink'
+import { COMMON_CURRENCIES, formatMinor, inputToMinor, minorToInput } from '@/lib/money/currency'
 import { LEAD_SOURCE_GROUPS, cleanLeadCategories } from '@/lib/leads/projectLink/leadFit'
 import { openLeadLink } from '@/components/messages/openMessages'
 
@@ -44,9 +45,6 @@ const CARD_SELECT = cn(CARD_INPUT, 'appearance-none [&>option]:text-black')
 const CARD_OPTION =
   'rounded-xl border border-white/20 px-3.5 py-3 text-left transition-colors hover:bg-white/10 aria-pressed:border-white aria-pressed:bg-white aria-pressed:text-black disabled:opacity-40'
 const CARD_BOX = 'rounded-xl border border-white/15 bg-black/15 p-3.5'
-
-const usd = (cents: number) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100)
 
 /** "2026-11-21T10:00" in the creator's own time zone, for <input type="datetime-local">. */
 function toLocalInput(iso: string): string {
@@ -517,23 +515,42 @@ function PriceStep({
   const [priceId, setPriceId] = useState<string | null>(offer.pricing.stripe?.priceId ?? null)
   const [monthlyId, setMonthlyId] = useState<string | null>(offer.pricing.monthlyOption.enabled ? (offer.pricing.monthlyOption.stripe?.priceId ?? null) : null)
   const [deposit, setDeposit] = useState(offer.pricing.deposit.enabled)
-  const [depositDollars, setDepositDollars] = useState(String(Math.max(1, Math.round(offer.pricing.deposit.depositCents / 100))))
+  const [depositAmount, setDepositAmount] = useState(minorToInput(offer.pricing.deposit.depositCents || 100, offer.pricing.currency))
+  /** The currency the deposit was typed in; picking a price in another one starts it over. */
+  const [depositCurrency, setDepositCurrency] = useState(offer.pricing.currency)
   const [balanceDays, setBalanceDays] = useState(String(offer.pricing.deposit.balanceDueDays || 14))
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState(title)
   const [newAmount, setNewAmount] = useState('')
   const [newMonthly, setNewMonthly] = useState(false)
+  const [newCurrency, setNewCurrency] = useState('usd')
+  const [accountCurrency, setAccountCurrency] = useState('usd')
   const [busy, startBusy] = useTransition()
 
   useEffect(() => {
     if (!offer.stripeConnected) return
-    listStripeCatalog().then((result) => (result.ok ? setProducts(result.products) : setError(result.error)))
+    listStripeCatalog().then((result) => {
+      if (!result.ok) return setError(result.error)
+      setProducts(result.products)
+      setAccountCurrency(result.defaultCurrency)
+      setNewCurrency(result.defaultCurrency)
+    })
   }, [offer.stripeConnected])
 
   const allPrices = useMemo(() => (products ?? []).flatMap((product) => product.prices.map((price) => ({ ...price, product }))), [products])
   const picked = allPrices.find((price) => price.priceId === priceId) ?? null
   const shown = (products ?? []).filter((product) => product.name.toLowerCase().includes(query.trim().toLowerCase()))
-  const monthlyChoices = allPrices.filter((price) => price.billing === 'MONTHLY' && price.priceId !== priceId)
+  const monthlyChoices = allPrices.filter((price) => price.billing === 'MONTHLY' && price.priceId !== priceId && price.currency === picked?.currency)
+  const newCurrencies = [...new Set([accountCurrency, ...allPrices.map((price) => price.currency), ...COMMON_CURRENCIES])]
+
+  /** The picked price sets the project's currency, so a deposit or monthly price in another one can't stay. */
+  const pick = (price: StripeCatalogProduct['prices'][number]) => {
+    setPriceId(price.priceId)
+    if (price.currency === depositCurrency) return
+    setDepositCurrency(price.currency)
+    setDepositAmount(minorToInput(Math.round(price.amountCents / 4), price.currency))
+    setMonthlyId(null)
+  }
 
   if (!offer.stripeConnected) {
     // No Stripe: say so and let them carry on. The price can be added later from this step.
@@ -565,7 +582,7 @@ function PriceStep({
         monthlyPriceId: picked?.billing === 'ONE_TIME' ? monthlyId : null,
         deposit:
           picked?.billing === 'ONE_TIME' && deposit
-            ? { depositCents: Math.round(Number(depositDollars) * 100), balanceDueDays: Math.round(Number(balanceDays)) }
+            ? { depositCents: inputToMinor(depositAmount, picked.currency), balanceDueDays: Math.round(Number(balanceDays)) }
             : null,
       })
       if (!result.ok) return setError(result.error)
@@ -575,10 +592,10 @@ function PriceStep({
   const createProduct = () =>
     startBusy(async () => {
       setError(null)
-      const result = await createStripeCatalogPrice({ name: newName, amountCents: Math.round(Number(newAmount) * 100), billing: newMonthly ? 'MONTHLY' : 'ONE_TIME' })
+      const result = await createStripeCatalogPrice({ name: newName, amountCents: inputToMinor(newAmount, newCurrency), currency: newCurrency, billing: newMonthly ? 'MONTHLY' : 'ONE_TIME' })
       if (!result.ok) return setError(result.error)
       setProducts((current) => [result.product, ...(current ?? [])])
-      setPriceId(result.product.prices[0].priceId)
+      pick(result.product.prices[0])
       setCreating(false)
       toast.success('Added to your Stripe products')
     })
@@ -606,9 +623,16 @@ function PriceStep({
 
       {creating ? (
         <div className={cn(CARD_BOX, 'flex flex-col gap-3')}>
-          <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_120px]">
+          <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_100px_84px]">
             <input className={CARD_INPUT} value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Product name" aria-label="Product name" />
-            <input className={CARD_INPUT} value={newAmount} onChange={(e) => setNewAmount(e.target.value.replace(/[^\d.]/g, ''))} placeholder="Price ($)" inputMode="decimal" aria-label="Price in dollars" />
+            <input className={CARD_INPUT} value={newAmount} onChange={(e) => setNewAmount(e.target.value.replace(/[^\d.]/g, ''))} placeholder="Price" inputMode="decimal" aria-label="Price" />
+            <select className={CARD_SELECT} value={newCurrency} onChange={(e) => setNewCurrency(e.target.value)} aria-label="Currency">
+              {newCurrencies.map((code) => (
+                <option key={code} value={code}>
+                  {code.toUpperCase()}
+                </option>
+              ))}
+            </select>
           </div>
           <label className="flex items-center justify-between gap-3 text-sm">
             Charge monthly
@@ -623,7 +647,7 @@ function PriceStep({
       {!products && !error ? (
         <div className="flex h-20 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin text-white/70" /></div>
       ) : null}
-      {products && products.length === 0 ? <p className="text-sm text-white/75">No products in your Stripe yet. Add one with + New.</p> : null}
+      {products && products.length === 0 ? <p className="text-sm text-white/75">No one-time or monthly prices in your Stripe yet. Add one with + New.</p> : null}
 
       {shown.length ? (
         <ul className="flex max-h-56 flex-col gap-2 overflow-y-auto pr-1">
@@ -635,11 +659,11 @@ function PriceStep({
                   <button
                     key={price.priceId}
                     type="button"
-                    onClick={() => setPriceId(price.priceId)}
+                    onClick={() => pick(price)}
                     aria-pressed={price.priceId === priceId}
                     className={cn(CARD_CHIP, 'px-3 py-1 text-xs')}
                   >
-                    {usd(price.amountCents)}
+                    {formatMinor(price.amountCents, price.currency)}
                     {price.billing === 'MONTHLY' ? '/month' : ' one-time'}
                     {price.label ? ` · ${price.label}` : ''}
                   </button>
@@ -658,7 +682,7 @@ function PriceStep({
           </label>
           {deposit ? (
             <div className="grid gap-2 sm:grid-cols-2">
-              <input className={CARD_INPUT} value={depositDollars} onChange={(e) => setDepositDollars(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Deposit in dollars" placeholder="Deposit ($)" inputMode="decimal" />
+              <input className={CARD_INPUT} value={depositAmount} onChange={(e) => setDepositAmount(e.target.value.replace(/[^\d.]/g, ''))} aria-label={`Deposit in ${picked.currency.toUpperCase()}`} placeholder={`Deposit (${picked.currency.toUpperCase()})`} inputMode="decimal" />
               <input className={CARD_INPUT} value={balanceDays} onChange={(e) => setBalanceDays(e.target.value.replace(/\D/g, ''))} aria-label="Days until the rest is due" placeholder="Rest due in (days)" inputMode="numeric" />
             </div>
           ) : null}
@@ -669,7 +693,7 @@ function PriceStep({
                 <option value="">No monthly option</option>
                 {monthlyChoices.map((price) => (
                   <option key={price.priceId} value={price.priceId}>
-                    {price.product.name} · {usd(price.amountCents)}/month
+                    {price.product.name} · {formatMinor(price.amountCents, price.currency)}/month
                   </option>
                 ))}
               </select>
@@ -856,8 +880,13 @@ function DoneStep({ frame, offer, onChanged, onDeleted }: { frame: FrameProps; o
 
       <div className={cn(CARD_BOX, 'flex flex-wrap items-center justify-between gap-2 text-sm')}>
         <span>
-          {offer.orderSummary.paidCount} paid · {usd(offer.orderSummary.collectedCents)} collected
-          {offer.orderSummary.balanceDueCents ? ` · ${usd(offer.orderSummary.balanceDueCents)} still due` : ''}
+          {offer.orderSummary.paidCount} paid
+          {(offer.orderSummary.totals.length ? offer.orderSummary.totals : [{ currency: offer.pricing.currency, collectedCents: 0, balanceDueCents: 0 }])
+            .map(
+              (total) =>
+                ` · ${formatMinor(total.collectedCents, total.currency)} collected${total.balanceDueCents ? ` · ${formatMinor(total.balanceDueCents, total.currency)} still due` : ''}`,
+            )
+            .join('')}
         </span>
         <button
           type="button"

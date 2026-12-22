@@ -8,6 +8,7 @@ import { registerContactOnOffer } from '@/lib/offers/offerAttendance'
 import { isWebinarOver, type WebinarStatus } from '@/lib/offers/offerSummary'
 import { isSyntheticBusinessEmail } from '@/lib/leads/serperMaps'
 import { isSyntheticProjectEmail } from '@/lib/leads/projectLeads'
+import { readRegion, type Region } from '@/lib/region/regions'
 import { leadFitScore, suggestProjectId, type LeadFitLead } from './leadFit'
 import type { LeadProjectLinkView, LeadProjectOrderState, LeadProjectPanel, ProjectLeadRow } from './linkTypes'
 
@@ -144,6 +145,8 @@ type LinkForOpen = {
   userId: string
   webinarId: string
   contactId: string | null
+  /** Where the business's customers are, to read the lead's phone. */
+  region: Region | null
   lead: { id: string; name: string; email: string; phone: string | null }
 }
 
@@ -159,7 +162,7 @@ async function ensureLeadContact(link: LinkForOpen): Promise<string> {
     if (existing) return existing.id
   }
   const email = realEmail(lead.email)
-  const phone = lead.phone ? normalizePhone(lead.phone) : null
+  const phone = lead.phone ? normalizePhone(lead.phone, link.region) : null
   const select = { id: true, email: true, phone: true, name: true, leadId: true } as const
   let contact =
     (await prismaClient.contact.findFirst({ where: { userId, leadId: lead.id }, select })) ??
@@ -202,14 +205,17 @@ export async function openLeadLink(token: string, viewer: { isBot: boolean; user
       webinarId: true,
       contactId: true,
       lead: { select: { id: true, name: true, email: true, phone: true } },
-      webinar: { select: { slug: true, deletedAt: true } },
+      webinar: { select: { slug: true, deletedAt: true, presenter: { select: { workspace: { select: { region: true } } } } } },
     },
   })
   if (!link?.webinar.slug || link.webinar.deletedAt) return { kind: 'gone' }
   const target = `/o/${link.webinar.slug}?src=lead`
   if (viewer.isBot || viewer.userId === link.userId) return { kind: 'preview', target }
 
-  const contactId = await ensureLeadContact(link)
+  const contactId = await ensureLeadContact({
+    ...link,
+    region: readRegion(link.webinar.presenter.workspace?.region),
+  })
   const now = new Date()
   await prismaClient.leadProjectLink.update({
     where: { id: link.id },

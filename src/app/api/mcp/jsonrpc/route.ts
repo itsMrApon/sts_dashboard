@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { verifyMcpToken } from '@/lib/mcpAuth'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { buildAgentContext } from '@/lib/messages/buildAgentContext'
 import { readJsonObject, withRouteErrors } from '@/lib/http/routeErrors'
 
@@ -48,6 +49,8 @@ export const POST = withRouteErrors('api/mcp/jsonrpc', async function POST(reque
   if (!session) {
     return NextResponse.json(toError(id, -32001, 'Unauthorized'), { status: 401 })
   }
+
+  await enterRegionOf('workspaceId', session.tenantId)
 
   if (body.method === 'initialize') {
     return NextResponse.json({

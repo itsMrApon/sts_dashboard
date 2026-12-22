@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { decryptToken, encryptToken } from '@/lib/messages/encrypt'
 import { publicBaseUrl } from '@/lib/offers/publicBaseUrl'
 import { ensureNumberWebhook } from '@/lib/whatsapp/kapso'
@@ -116,7 +117,9 @@ export type ResolvedConnection = {
 /** The connection a webhook URL token belongs to, with its secrets decrypted. */
 export async function findConnectionByToken(token: string): Promise<ResolvedConnection | null> {
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null
-  const row = await prismaClient.whatsAppConnection.findUnique({ where: { webhookTokenHash: hashToken(token) } })
+  const webhookTokenHash = hashToken(token)
+  await enterRegionOf('whatsAppTokenHash', webhookTokenHash)
+  const row = await prismaClient.whatsAppConnection.findUnique({ where: { webhookTokenHash } })
   if (!row) return null
   const apiKey = decryptToken(row.apiKeyEnc)
   const webhookSecret = decryptToken(row.webhookSecretEnc)

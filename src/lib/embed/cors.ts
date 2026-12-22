@@ -1,5 +1,6 @@
 import type { RoomEmbedConfig } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { isDevLocalhostOrigin, isOriginAllowed, normalizeOrigin } from '@/lib/embed/origin'
 
 type CorsConfig = Pick<RoomEmbedConfig, 'allowedOrigins' | 'enabled'> | null
@@ -26,7 +27,9 @@ export function embedCorsHeadersForConfig(request: Request, config: CorsConfig):
   return corsHeadersForOrigin(normalized)
 }
 
+/** Every room request starts here, so this is where it moves to the region that holds the room. */
 export async function loadEmbedConfig(roomName: string) {
+  await enterRegionOf('room', roomName)
   return prismaClient.roomEmbedConfig.findUnique({ where: { roomName } })
 }
 

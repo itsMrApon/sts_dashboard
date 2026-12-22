@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { onAuthenticateUser } from '@/actions/auth'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { clientIp } from '@/lib/embed/clientIp'
 import { checkRateLimit } from '@/lib/embed/rateLimit'
 import { returnLineOf, sanitizeSteps } from '@/lib/wizard/types'
@@ -19,6 +20,7 @@ const GENERATION_RATE_LIMIT = { limit: 20, windowMs: 60_000 }
 export async function GET(request: Request, context: RouteContext) {
   const { slug, stepId } = await context.params
 
+  await enterRegionOf('wizard', slug)
   const wizard = await prismaClient.voiceWizard.findUnique({
     where: { slug },
     select: { id: true, userId: true, isPublished: true, language: true, voice: true, steps: true },

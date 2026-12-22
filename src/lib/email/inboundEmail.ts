@@ -1,6 +1,7 @@
 import 'server-only'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { decryptToken, encryptToken } from '@/lib/messages/encrypt'
 import { getCreatorBusiness } from '@/lib/business/creatorBusiness'
 import { appendToConversation, readStoredMessages } from '@/lib/messages/conversationStore'
@@ -99,7 +100,9 @@ type InboundConnection = { userId: string; apiKey: string; secret: string; fromE
 
 export async function findInboundConnection(token: string): Promise<InboundConnection | null> {
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null
-  const row = await prismaClient.emailConnection.findUnique({ where: { inboundTokenHash: hashToken(token) } })
+  const inboundTokenHash = hashToken(token)
+  await enterRegionOf('emailTokenHash', inboundTokenHash)
+  const row = await prismaClient.emailConnection.findUnique({ where: { inboundTokenHash } })
   const apiKey = decryptToken(row?.passwordEnc)
   const secret = decryptToken(row?.inboundSecretEnc)
   if (!row || !apiKey || !secret || row.host !== RESEND_HOST) return null

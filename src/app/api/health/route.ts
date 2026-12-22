@@ -35,9 +35,10 @@ export async function GET(req: Request) {
 
   // Check database connectivity
   try {
-    const { prismaClient: prisma } = await import('@/lib/prismaClient');
+    const { homeDb: prisma } = await import('@/lib/prismaClient');
 
-    // Simple query to verify connection
+    // The US database only: every sign-in needs it. Pinging the others would keep their free
+    // databases awake all month and use up their hours.
     await prisma.$queryRaw`SELECT 1`;
 
     health.database = 'healthy';

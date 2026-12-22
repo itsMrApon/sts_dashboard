@@ -78,6 +78,10 @@ Role default: Senior System Architect + hands-on full-stack AI engineer
 ### Database / Prisma
 - Generate Prisma client: `npx prisma generate`
 - Check migration/db status: `npx prisma migrate status`
+- Three databases, same tables: US `DATABASE_URL` (also the directory of every sign-in), Europe `DATABASE_URL_EU`, Asia `DATABASE_URL_ASIA` (optional; without them everything runs on the US one).
+  - An account lives in one region, picked at onboarding (`User.dataRegion` in the US row), and never moves.
+  - `prismaClient` picks the database itself for signed-in creators. A new public route, webhook or link must call `enterRegionOf(...)` / `enterRegionOfUser(...)` (`src/lib/db/regionLookup.ts`) before its first query; a new job uses `inRegionOfUser` / `inEveryRegion` (`src/lib/db/regionJobs.ts`). `homeDb` is for platform-wide rows only.
+  - Migrate all of them: `node scripts/migrate-databases.mjs` (runs at container start).
 - If DB errors occur, verify `DATABASE_URL` reachability before debugging app logic.
 
 ### Voice Agent (Python worker)

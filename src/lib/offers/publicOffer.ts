@@ -3,6 +3,7 @@ import { offerAgentRoomName } from '@/lib/offers/offerAgent'
 import { cache } from 'react'
 import { OfferPriceKind, OrderModeKind } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { resolveUserProviderKey } from '@/lib/credentials/providerKeys'
 import { ORDER_MODE_KINDS, readAiAssistantConfig, type OrderModesInput } from './offerTypes'
 import type { BuyerPriceOption, PublicOfferView } from './publicOfferTypes'
@@ -51,6 +52,7 @@ export type PublicOfferRecord = PublicOfferView & {
 
 export const loadPublicOffer = cache(async (slug: string): Promise<PublicOfferRecord | null> => {
   if (!SLUG_RE.test(slug)) return null
+  await enterRegionOf('project', slug)
   const offer = await prismaClient.webinar.findFirst({
     where: { slug, deletedAt: null },
     select: {

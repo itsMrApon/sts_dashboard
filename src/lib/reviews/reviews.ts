@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 
 /**
  * Customer reviews. A request is a private link (/review/<token>); the customer writes the
@@ -42,6 +43,7 @@ export async function createReviewRequest(input: {
 /** What the public review page needs: who it is for, and whether it is still open. */
 export async function loadReviewRequest(token: string) {
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null
+  await enterRegionOf('reviewToken', token)
   const review = await prismaClient.review.findUnique({
     where: { token },
     select: {
@@ -76,6 +78,7 @@ export async function submitReview(input: { token: string; rating: number; text:
   }
   const text = input.text.trim().slice(0, REVIEW_LIMITS.text)
   const name = input.name.trim().slice(0, REVIEW_LIMITS.name)
+  await enterRegionOf('reviewToken', input.token)
   const updated = await prismaClient.review.updateMany({
     where: { token: input.token, status: 'REQUESTED' },
     data: {

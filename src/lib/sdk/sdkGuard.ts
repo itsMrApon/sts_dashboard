@@ -1,6 +1,6 @@
 import 'server-only'
 import { NextResponse } from 'next/server'
-import { prismaClient } from '@/lib/prismaClient'
+import { existsInAnyRegion } from '@/lib/db/regionLookup'
 import { getBusinessByRoomName, type CreatorBusiness } from '@/lib/business/creatorBusiness'
 import { embedCorsHeadersForError } from '@/lib/embed/cors'
 import { guardEmbedRequest, type EmbedGuardPolicy } from '@/lib/embed/embedRouteGuard'
@@ -22,10 +22,9 @@ export async function sdkCorsHeaders(request: Request): Promise<HeadersInit> {
   const origin = normalizeOrigin(request.headers.get('origin') || '')
   if (!origin) return {}
   if (isDevLocalhostOrigin(origin)) return { ...SDK_CORS_BASE, 'Access-Control-Allow-Origin': origin }
-  const match = await prismaClient.roomEmbedConfig.findFirst({
-    where: { enabled: true, allowedOrigins: { has: origin } },
-    select: { id: true },
-  })
+  const match = await existsInAnyRegion((db) =>
+    db.roomEmbedConfig.findFirst({ where: { enabled: true, allowedOrigins: { has: origin } }, select: { id: true } }),
+  )
   return match ? { ...SDK_CORS_BASE, 'Access-Control-Allow-Origin': origin } : {}
 }
 

@@ -4,9 +4,8 @@ import { useEffect, useState, useTransition } from 'react'
 import { setBusinessRegion } from '@/actions/region'
 import { REGIONS, regionFromTimezone, type Region } from '@/lib/region/regions'
 import { toast } from '@/lib/toast'
-import { cn } from '@/lib/utils'
 
-/** Services → Connection: where the customers on your website and support chats are. */
+/** Services → Connection: where your customers are. Asked at onboarding; older accounts pick it here, once. */
 export function BusinessRegionCard({ value }: { value: Region | null }) {
   const [region, setRegion] = useState<Region | null>(value)
   const [guess, setGuess] = useState<Region | null>(null)
@@ -17,13 +16,20 @@ export function BusinessRegionCard({ value }: { value: Region | null }) {
 
   const pick = (next: Region) =>
     startBusy(async () => {
-      const before = region
-      setRegion(next)
       const result = await setBusinessRegion(next).catch(() => ({ ok: false as const, error: 'Could not save. Please try again.' }))
-      if (result.ok) return void toast.success('Saved')
-      setRegion(before)
-      toast.error(result.error)
+      if (!result.ok) return void toast.error(result.error)
+      setRegion(next)
+      toast.success('Saved')
     })
+
+  if (region) {
+    return (
+      <div className="space-y-1">
+        <p className="text-sm">{REGIONS.find((item) => item.id === region)?.label}</p>
+        <p className="text-muted-foreground text-xs">For your website and all your projects. It can&apos;t be changed.</p>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-3">
@@ -32,22 +38,18 @@ export function BusinessRegionCard({ value }: { value: Region | null }) {
           <button
             key={item.id}
             type="button"
-            aria-pressed={region === item.id}
             disabled={busy}
             onClick={() => pick(item.id)}
-            className={cn(
-              'border-border hover:bg-muted rounded-full border px-3 py-1.5 text-xs transition-colors disabled:opacity-60',
-              region === item.id && 'border-foreground bg-foreground text-background hover:bg-foreground',
-            )}
+            className="border-border hover:bg-muted rounded-full border px-3 py-1.5 text-xs transition-colors disabled:opacity-60"
           >
             {item.label}
-            {!region && guess === item.id ? ' · suggested' : ''}
+            {guess === item.id ? ' · suggested' : ''}
           </button>
         ))}
       </div>
       <p className="text-muted-foreground text-xs">
-        For your website and all your projects. Outside the Americas, buyers type their WhatsApp number with its country code. All
-        regions use the same server for now.
+        For your website and all your projects. Outside the Americas, buyers type their WhatsApp number with its country code. Pick
+        once: it can&apos;t be changed later.
       </p>
     </div>
   )

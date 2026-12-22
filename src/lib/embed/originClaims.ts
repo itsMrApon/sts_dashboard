@@ -1,5 +1,5 @@
 import 'server-only'
-import { prismaClient } from '@/lib/prismaClient'
+import { findInEveryRegion } from '@/lib/db/regionLookup'
 import { isLocalhostOrigin } from './origin'
 
 /** The same site under http/https and with or without `www.`: one website, one owner. */
@@ -23,10 +23,12 @@ export async function findOriginsClaimedElsewhere(roomName: string, origins: str
   const live = origins.filter((origin) => !isLocalhostOrigin(origin))
   if (live.length === 0) return []
   const variants = [...new Set(live.flatMap(sameSiteVariants))]
-  const others = await prismaClient.roomEmbedConfig.findMany({
-    where: { roomName: { not: roomName }, allowedOrigins: { hasSome: variants } },
-    select: { allowedOrigins: true },
-  })
+  const others = await findInEveryRegion((db) =>
+    db.roomEmbedConfig.findMany({
+      where: { roomName: { not: roomName }, allowedOrigins: { hasSome: variants } },
+      select: { allowedOrigins: true },
+    }),
+  )
   if (others.length === 0) return []
   const taken = new Set(others.flatMap((config) => config.allowedOrigins))
   return live.filter((origin) => sameSiteVariants(origin).some((variant) => taken.has(variant)))

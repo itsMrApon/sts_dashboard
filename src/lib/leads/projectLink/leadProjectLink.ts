@@ -2,6 +2,7 @@ import 'server-only'
 import { randomBytes } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { publicBaseUrl } from '@/lib/offers/publicBaseUrl'
 import { normalizeEmail, normalizePhone } from '@/lib/offers/leadInput'
 import { registerContactOnOffer } from '@/lib/offers/offerAttendance'
@@ -197,6 +198,7 @@ export type OpenResult =
 
 export async function openLeadLink(token: string, viewer: { isBot: boolean; userId: string | null }): Promise<OpenResult> {
   if (!LINK_TOKEN_RE.test(token)) return { kind: 'gone' }
+  await enterRegionOf('leadLinkToken', token)
   const link = await prismaClient.leadProjectLink.findUnique({
     where: { token },
     select: {

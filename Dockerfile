@@ -91,5 +91,5 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
-# Run migrations then start (Coolify can also run migrate as a separate pre-deploy command)
-CMD ["sh", "-c", "npx prisma migrate deploy && npm run start"]
+# Migrate every region's database (US, Europe, Asia), then start.
+CMD ["sh", "-c", "node scripts/migrate-databases.mjs && npm run start"]

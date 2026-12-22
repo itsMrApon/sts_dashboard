@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { applyWebsiteEnrichmentToLead } from '@/lib/leads/enrichLeadWebsite'
 import type { ScrapeEnrichResult } from '@/lib/leads/scrapeAgentClient'
+import { enterRegionOfUser } from '@/lib/db/regionLookup'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -45,6 +46,7 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    await enterRegionOfUser(userId)
     await applyWebsiteEnrichmentToLead({
       leadId,
       userId,

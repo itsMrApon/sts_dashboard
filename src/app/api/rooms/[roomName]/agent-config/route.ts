@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAgentConfigByRoom } from '@/lib/livekit/livekitVoiceAgent';
 import { prismaClient } from '@/lib/prismaClient';
+import { enterRegionOf } from '@/lib/db/regionLookup';
 import { aiAgentPrompt } from '@/lib/data';
 import { buildAgentContext } from '@/lib/messages/buildAgentContext';
 import { getUserVoiceCredentialByUserId } from '@/lib/voiceCredentialsRepo';
@@ -39,6 +40,7 @@ export async function GET(
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    await enterRegionOf('room', baseRoomName);
     const livekitAgent = await prismaClient.liveKitAgent.findFirst({
       where: { roomName: baseRoomName },
     });

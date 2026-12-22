@@ -4,10 +4,11 @@ import { useEffect, useState, useSyncExternalStore, type FormEvent, type ReactNo
 import { useTheme } from 'next-themes'
 import { ArrowRight, ArrowUpRight, CalendarDays, Check, Globe, Loader2, MapPin, Video, Volume2, VolumeX, X, type LucideIcon } from 'lucide-react'
 import { createMyBusiness } from '@/actions/business'
+import { chooseMyRegion } from '@/actions/region'
 import { advanceOnboarding, connectStarterKeys, finishOnboarding, getFirstAgentStatus, startFirstAgent } from '@/actions/onboarding'
 import { WEBSITE_SERVICES, ASSISTANT_SERVICE_META, type WebsiteService } from '@/lib/agents/assistantServices'
 import { VERTICALS } from '@/lib/business/siteContent'
-import { REGIONS, guessRegion, type Region } from '@/lib/region/regions'
+import { REGIONS, regionFromTimezone, type Region } from '@/lib/region/regions'
 import { describeActionError } from '@/lib/clientActionErrors'
 import { guideLine, type GuideLineId } from '@/lib/onboarding/guideLines'
 import { PARTNER_PRESETS } from '@/lib/partners/partnerPresets'
@@ -22,13 +23,15 @@ import { BusinessLogo } from '@/components/business/BusinessLogo'
 import { LogoButton } from '@/components/business/LogoButton'
 
 /**
- * One small step per card. The first four come before the workspace exists. The agent is built
+ * One small step per card. The first five come before the workspace exists; the region
+ * is the very first, because everything after it is saved in that region's database. The agent is built
  * in the background after "language", so nobody waits on it.
  */
-const CARDS = ['keys', 'name', 'type', 'location', 'service', 'tags', 'goals', 'tone', 'language', 'tools', 'channels', 'leads', 'finish'] as const
+const CARDS = ['region', 'keys', 'name', 'type', 'location', 'service', 'tags', 'goals', 'tone', 'language', 'tools', 'channels', 'leads', 'finish'] as const
 export type CardId = (typeof CARDS)[number]
 
 const TITLES: Record<CardId, [string, string]> = {
+  region: ['Where you', 'sell'],
   keys: ['Connect', 'your AI'],
   name: ['Business', 'name'],
   type: ['Business', 'type'],
@@ -46,6 +49,7 @@ const TITLES: Record<CardId, [string, string]> = {
 
 /** Shown on the ring's cards while they spin (the front card's form covers it at rest). */
 const RING_FOOTERS: Record<CardId, string> = {
+  region: 'USA, Europe or Asia',
   keys: 'Gemini and Cartesia',
   name: 'Your workspace',
   type: 'Pick one',
@@ -145,6 +149,8 @@ const KEY_FIELDS = Object.keys(KEY_LINKS) as KeyField[]
 type Props = {
   start: CardId
   businessName: string | null
+  /** The regions that have a database on this server; the others can't be picked yet. */
+  openRegions: Region[]
   savedKeys: Record<KeyField, boolean>
   /** The face of the Messages bot (@sts), picked on the last card. */
   /** The saved logo (a data: URL) when the business exists; null shows the STS mark. */
@@ -157,12 +163,14 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }
 
-export function OnboardingFlow({ start, businessName: initialBusinessName, savedKeys, logo: savedLogo }: Props) {
+export function OnboardingFlow({ start, businessName: initialBusinessName, openRegions, savedKeys, logo: savedLogo }: Props) {
   const [card, setCard] = useState<CardId>(start)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Card 1
+  // Card 1: where their customers are. Tapped, or guessed from the browser's timezone.
+  const [pickedRegion, setPickedRegion] = useState<Region | null>(null)
+  // Card 2
   const [keys, setKeys] = useState<Record<KeyField, string>>({ gemini: '', cartesia: '' })
   const [keyErrors, setKeyErrors] = useState<Partial<Record<KeyField, string>>>({})
   // The wizard speaks with Cartesia.
@@ -173,8 +181,6 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
   const [logo, setLogo] = useState<string | null>(savedLogo)
   const [type, setType] = useState('')
   const [location, setLocation] = useState('')
-  /** Where their customers are, once they tap one; until then it follows the place typed, or the browser's timezone. */
-  const [pickedRegion, setPickedRegion] = useState<Region | null>(null)
   // Agent
   // Several services can run at once (chat and voice and form…), each with its own agent.
   const [services, setServices] = useState<WebsiteService[]>([])
@@ -192,7 +198,7 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
   const { resolvedTheme } = useTheme()
   const mounted = useMounted()
   const vars = { name: name.trim() || undefined }
-  const lineId: GuideLineId | null = card === 'keys' ? null : card
+  const lineId: GuideLineId | null = card === 'region' || card === 'keys' ? null : card
   const index = CARDS.indexOf(card)
   const readyName = agentBuild?.status === 'ready' ? joinNames(agentBuild.agentNames) : null
 
@@ -272,12 +278,22 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
     })
   }
 
-  const region = pickedRegion ?? (card === 'location' ? guessRegion(location, Intl.DateTimeFormat().resolvedOptions().timeZone) : null)
+  // Only in the browser: the server doesn't know the visitor's timezone.
+  const guessed = mounted && card === 'region' ? regionFromTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone) : null
+  const region = pickedRegion ?? (guessed && openRegions.includes(guessed) ? guessed : null)
+
+  const submitRegion = () =>
+    run(async () => {
+      if (!region) return 'Pick where most of your customers are.'
+      const result = await chooseMyRegion(region)
+      if (!result.ok) return result.error
+      go('keys')
+      return null
+    })
 
   const submitBusiness = () =>
     run(async () => {
-      if (!region) return 'Pick where most of your customers are.'
-      const result = await createMyBusiness({ name, type, location, logo, region })
+      const result = await createMyBusiness({ name, type, location, logo })
       if (!result.ok) return result.error
       go('service')
       return null
@@ -369,7 +385,7 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
   const waitingForAgents = agentBuild?.status === 'building' && !finishWaitOver
 
   const badge =
-    card === 'keys' ? null : (
+    card === 'region' || card === 'keys' ? null : (
       <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[11px] text-white/80">
         <span className={cn('h-1.5 w-1.5 rounded-full bg-white/70', voice.speaking && 'animate-pulse bg-white')} />
         Wizard
@@ -402,6 +418,41 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
   let footer: ReactNode = null
 
   switch (card) {
+    case 'region':
+      body = (
+        <div className="flex flex-col gap-2">
+          <p id="region-label" className="text-sm text-white/85">
+            Where are most of your customers?
+          </p>
+          <div role="group" aria-labelledby="region-label" className="flex flex-col gap-2">
+            {REGIONS.map((item) => {
+              const open = openRegions.includes(item.id)
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={region === item.id}
+                  disabled={!open || pending}
+                  onClick={() => setPickedRegion(item.id)}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/20 px-3.5 py-2.5 text-left text-sm font-medium transition-colors hover:bg-white/10 disabled:pointer-events-none disabled:opacity-50 aria-pressed:border-white aria-pressed:bg-white aria-pressed:text-black"
+                >
+                  {item.label}
+                  {!open ? <span className="text-xs font-normal">Not open yet</span> : region === item.id ? <Check className="h-4 w-4" aria-hidden /> : null}
+                </button>
+              )
+            })}
+          </div>
+          <p className="text-xs text-white/70">Your business and customer data is stored in this region. You can&apos;t change it later.</p>
+        </div>
+      )
+      footer = (
+        <>
+          <span />
+          {primary('Next', () => void submitRegion(), !region)}
+        </>
+      )
+      break
+
     case 'keys':
       body = (
         <form id="keys-form" onSubmit={submitKeys} className="flex flex-col gap-4">
@@ -503,24 +554,6 @@ export function OnboardingFlow({ start, businessName: initialBusinessName, saved
           }}
         >
           <input value={location} onChange={(event) => setLocation(event.target.value)} placeholder="City, state" maxLength={120} autoFocus className={CARD_INPUT} />
-          <div role="group" aria-labelledby="region-label" className="mt-4 flex flex-col gap-2">
-            <p id="region-label" className="text-xs text-white/85">
-              Where are most of your customers?
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {REGIONS.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={region === item.id}
-                  onClick={() => setPickedRegion(item.id)}
-                  className={CARD_CHIP}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </form>
       )
       footer = (

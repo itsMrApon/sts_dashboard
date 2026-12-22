@@ -4,6 +4,7 @@ import {
   recordProviderUsage,
   type ProviderUsageKind,
 } from '@/lib/usage/providerUsage'
+import { enterRegionOfUser } from '@/lib/db/regionLookup'
 
 type UsageIngestBody = {
   userId?: string
@@ -48,6 +49,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'userId required' }, { status: 400 })
   }
 
+  await enterRegionOfUser(userId)
   const jobs: Array<Promise<void>> = []
   const surface =
     typeof body.surface === 'string' ? body.surface.trim() : 'voice'

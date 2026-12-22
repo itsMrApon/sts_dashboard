@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOfUser } from '@/lib/db/regionLookup'
 import { encryptToken } from '@/lib/messages/encrypt'
 import {
   exchangeGoogleCode,
@@ -37,6 +38,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    await enterRegionOfUser(userId)
     const oauth = await resolveGoogleOAuthCredentials(userId)
     if (!oauth) {
       return NextResponse.redirect(new URL('/lead/calendar?gcal=missing_oauth', req.url))

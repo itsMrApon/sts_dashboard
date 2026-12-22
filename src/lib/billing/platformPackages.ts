@@ -2,6 +2,7 @@ import 'server-only'
 import type Stripe from 'stripe'
 import { stripe } from '@/lib/stripe'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf, enterRegionOfUser } from '@/lib/db/regionLookup'
 import {
   isOneTimePackage,
   isPlatformPackageId,
@@ -165,6 +166,7 @@ export async function syncPlatformAccess(userId: string): Promise<PlatformAccess
 }
 
 export async function syncPlatformAccessByCustomer(customerId: string): Promise<void> {
+  await enterRegionOf('stripeCustomer', customerId)
   const user = await prismaClient.user.findFirst({ where: { stripeCustomerId: customerId }, select: { id: true } })
   if (user) {
     await syncPlatformAccess(user.id)
@@ -172,7 +174,9 @@ export async function syncPlatformAccessByCustomer(customerId: string): Promise<
   }
   const customer = await stripe.customers.retrieve(customerId)
   const userId = !customer.deleted ? customer.metadata?.userId : undefined
-  if (userId) await syncPlatformAccess(userId)
+  if (!userId) return
+  await enterRegionOfUser(userId)
+  await syncPlatformAccess(userId)
 }
 
 /**
@@ -185,6 +189,7 @@ export async function applySetupPayment(paymentIntent: Stripe.PaymentIntent): Pr
   if (!isPlatformPackageId(packageId) || !isOneTimePackage(packageId) || !userId || paymentIntent.status !== 'succeeded') {
     return false
   }
+  await enterRegionOfUser(userId)
   await prismaClient.$transaction([
     prismaClient.user.updateMany({
       where: { id: userId, setupPaidAt: null },

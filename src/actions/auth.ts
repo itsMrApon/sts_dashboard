@@ -1,6 +1,8 @@
 "use server"
 
-import { prismaClient } from "@/lib/prismaClient"
+import { homeDb } from "@/lib/prismaClient"
+import { clientForRegion, HOME_REGION } from "@/lib/db/regionClients"
+import { viewerRegion } from "@/lib/db/regionContext"
 import { auth, currentUser } from "@clerk/nextjs/server"
 import { unstable_rethrow } from "next/navigation"
 import { startPerf, timeAsync } from "@/lib/dev/perf"
@@ -30,8 +32,10 @@ const resolveAuthenticatedUser = cache(async (): Promise<AuthUserResult> => {
       }
     }
 
+    // Always the viewer's own database, even on another creator's public page.
+    const region = await viewerRegion()
     const userExists = await timeAsync('auth.user.findUnique', () =>
-      prismaClient.user.findUnique({
+      clientForRegion(region).user.findUnique({
         where: { clerkId },
       }),
     )
@@ -42,6 +46,9 @@ const resolveAuthenticatedUser = cache(async (): Promise<AuthUserResult> => {
         user: userExists
       }
     }
+    // The directory says the account is in another region, but its row is not there. Making a new
+    // one would give this person a second, empty account.
+    if (region !== HOME_REGION) throw new Error(`Account row missing in region ${region}`)
     const clerkUser = await timeAsync('auth.clerk.currentUser', () => currentUser())
     if (!clerkUser) {
       return {
@@ -50,7 +57,8 @@ const resolveAuthenticatedUser = cache(async (): Promise<AuthUserResult> => {
     }
 
     const newUser = await timeAsync('auth.user.create', () =>
-      prismaClient.user.create({
+      // New sign-ins start in the US directory; onboarding's first step picks the account's region.
+      homeDb.user.create({
         data: {
           clerkId,
           email: clerkUser.emailAddresses[0].emailAddress,

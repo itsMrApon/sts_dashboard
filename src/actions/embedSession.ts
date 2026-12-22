@@ -2,6 +2,7 @@
 
 import { headers } from 'next/headers'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { clientIp } from '@/lib/embed/clientIp'
 import { issueFirstPartySession } from '@/lib/embed/embedSession'
 import { EMBED_RATE_LIMITS, checkRateLimit } from '@/lib/embed/rateLimit'
@@ -28,6 +29,7 @@ export async function getFirstPartyEmbedSession(roomName: string): Promise<First
   )
   if (!rate.ok) return { ok: false, error: 'Too many requests', code: 'RATE_LIMITED' }
 
+  await enterRegionOf('room', trimmedRoomName)
   const agent = await prismaClient.liveKitAgent.findUnique({
     where: { roomName: trimmedRoomName },
     select: { id: true },

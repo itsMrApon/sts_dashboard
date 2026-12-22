@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { buildAgentContext } from '@/lib/messages/buildAgentContext'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { createOrGetStream1to1Call, getTokenForGuest } from '@/actions/streamIo'
 import { avatarFor, mintLiveRoomToken } from '@/lib/stream/liveTokens'
 
@@ -32,6 +33,7 @@ export async function POST(req: Request) {
       )
     }
 
+    await enterRegionOf('room', roomName)
     const context = await buildAgentContext(roomName)
     const primaryProductUrl = context.roomJoinLink || context.productLinks?.[0]?.url
     if (!primaryProductUrl) {

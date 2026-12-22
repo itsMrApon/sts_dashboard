@@ -1,6 +1,7 @@
 import 'server-only'
 import { createHash, randomBytes, randomInt } from 'node:crypto'
-import { prismaClient } from '@/lib/prismaClient'
+import { homeDb, prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf, enterRegionOfUser } from '@/lib/db/regionLookup'
 
 /**
  * Login for the sts-ai CLI (`npx @sts-ai/cli init`), as a device-code flow:
@@ -9,7 +10,8 @@ import { prismaClient } from '@/lib/prismaClient'
  * 2. The creator opens /cli/authorize?code=<user code> while signed in and approves.
  * 3. The CLI polls with its device code; the first poll after approval gets a token, once.
  *
- * Only hashes are stored: a leaked database row can't be used as a token or to finish a login.
+ * The login request lives in the US database (nobody is known yet when it starts); the token in
+ * the creator's own region. Only hashes are stored: a leaked database row can't be used as a token or to finish a login.
  */
 
 export const CLI_CLIENTS = ['claude', 'codex', 'cursor', 'antigravity', 'terminal'] as const
@@ -56,7 +58,7 @@ export async function startCliLogin(input: { client: CliClient; deviceName: stri
   for (let attempt = 0; attempt < 5; attempt++) {
     const userCode = newUserCode()
     try {
-      await prismaClient.cliLoginRequest.create({
+      await homeDb.cliLoginRequest.create({
         data: {
           deviceCodeHash: sha256(deviceCode),
           userCode,
@@ -80,7 +82,7 @@ export type CliPollResult =
 
 /** Hands out the token exactly once, on the first poll after approval. */
 export async function pollCliLogin(deviceCode: string): Promise<CliPollResult> {
-  const request = await prismaClient.cliLoginRequest.findUnique({ where: { deviceCodeHash: sha256(deviceCode) } })
+  const request = await homeDb.cliLoginRequest.findUnique({ where: { deviceCodeHash: sha256(deviceCode) } })
   if (!request) return { status: 'invalid' }
   if (request.status === 'DENIED') return { status: 'denied' }
   if (request.status === 'CONSUMED') return { status: 'invalid' }
@@ -89,14 +91,16 @@ export async function pollCliLogin(deviceCode: string): Promise<CliPollResult> {
 
   const userId = request.userId
   const token = `sts_${randomBytes(30).toString('base64url')}`
-  const issued = await prismaClient.$transaction(async (tx) => {
-    // Only one poll can move APPROVED → CONSUMED, so two racing polls can't both get a token.
-    const claimed = await tx.cliLoginRequest.updateMany({
-      where: { id: request.id, status: 'APPROVED' },
-      data: { status: 'CONSUMED' },
-    })
-    if (claimed.count === 0) return false
-    await tx.cliToken.create({
+  // Only one poll can move APPROVED → CONSUMED, so two racing polls can't both get a token.
+  const claimed = await homeDb.cliLoginRequest.updateMany({
+    where: { id: request.id, status: 'APPROVED' },
+    data: { status: 'CONSUMED' },
+  })
+  if (claimed.count === 0) return { status: 'invalid' }
+  // The token belongs with the creator's account, which can be in another database than the login.
+  await enterRegionOfUser(userId)
+  try {
+    await prismaClient.cliToken.create({
       data: {
         userId,
         tokenHash: sha256(token),
@@ -105,9 +109,11 @@ export async function pollCliLogin(deviceCode: string): Promise<CliPollResult> {
         name: request.deviceName || 'This computer',
       },
     })
-    return true
-  })
-  if (!issued) return { status: 'invalid' }
+  } catch (error) {
+    // No token was handed out: let the CLI's next poll try again.
+    await homeDb.cliLoginRequest.updateMany({ where: { id: request.id, status: 'CONSUMED' }, data: { status: 'APPROVED' } })
+    throw error
+  }
 
   const user = await prismaClient.user.findUnique({
     where: { id: userId },
@@ -124,7 +130,7 @@ export async function pollCliLogin(deviceCode: string): Promise<CliPollResult> {
 export async function findPendingCliLogin(userCode: string) {
   const code = normalizeUserCode(userCode)
   if (!code) return null
-  const request = await prismaClient.cliLoginRequest.findUnique({ where: { userCode: code } })
+  const request = await homeDb.cliLoginRequest.findUnique({ where: { userCode: code } })
   if (!request || request.status !== 'PENDING' || request.expiresAt.getTime() < Date.now()) return null
   return request
 }
@@ -132,7 +138,7 @@ export async function findPendingCliLogin(userCode: string) {
 export async function decideCliLogin(input: { userCode: string; userId: string; approve: boolean }): Promise<boolean> {
   const code = normalizeUserCode(input.userCode)
   if (!code) return false
-  const updated = await prismaClient.cliLoginRequest.updateMany({
+  const updated = await homeDb.cliLoginRequest.updateMany({
     where: { userCode: code, status: 'PENDING', expiresAt: { gt: new Date() } },
     data: input.approve ? { status: 'APPROVED', userId: input.userId } : { status: 'DENIED' },
   })
@@ -142,8 +148,10 @@ export async function decideCliLogin(input: { userCode: string; userId: string; 
 /** The user behind an agent's bearer token, or null if it's unknown or revoked. */
 export async function verifyCliToken(token: string): Promise<{ tokenId: string; userId: string; client: string } | null> {
   if (!token.startsWith('sts_') || token.length < 20 || token.length > 100) return null
+  const tokenHash = sha256(token)
+  await enterRegionOf('cliTokenHash', tokenHash)
   const row = await prismaClient.cliToken.findUnique({
-    where: { tokenHash: sha256(token) },
+    where: { tokenHash },
     select: { id: true, userId: true, client: true, revokedAt: true, lastUsedAt: true },
   })
   if (!row || row.revokedAt) return null

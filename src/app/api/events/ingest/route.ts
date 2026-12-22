@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOfUser } from '@/lib/db/regionLookup'
 import { analyseTranscript } from '@/lib/leads/analyseTranscript'
 import { EventType, Prisma } from '@prisma/client'
 
@@ -28,6 +29,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'userId and eventType required' }, { status: 400 })
     }
 
+    await enterRegionOfUser(userId)
     const event = await prismaClient.eventLog.create({
       data: {
         userId,

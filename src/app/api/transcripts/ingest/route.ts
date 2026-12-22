@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOfUser } from '@/lib/db/regionLookup'
 import { analyseTranscript } from '@/lib/leads/analyseTranscript'
 import { attachWebsiteCall } from '@/lib/messages/websiteVisitors'
 
@@ -30,6 +31,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
     }
 
+    await enterRegionOfUser(userId)
     const analysis = await analyseTranscript(transcript)
 
     const record = await prismaClient.callTranscript.create({

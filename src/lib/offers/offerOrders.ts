@@ -3,6 +3,7 @@ import type Stripe from 'stripe'
 import { OfferPriceKind, OrderModeKind, OrderStatus } from '@prisma/client'
 import { stripe } from '@/lib/stripe'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import type { PublicOfferRecord } from './publicOffer'
 import { scheduleDepositBalance } from './orderEvents'
 import { publicBaseUrl } from './publicBaseUrl'
@@ -147,6 +148,7 @@ export async function applyCheckoutSession(session: Stripe.Checkout.Session, str
   const paid = session.payment_status === 'paid' || session.payment_status === 'no_payment_required'
   if (!paid) return
 
+  await enterRegionOf('orderId', orderId)
   const order = await prismaClient.order.findUnique({
     where: { id: orderId },
     select: { id: true, status: true, amountTotalCents: true, stripeInvoiceId: true, offerPrice: { select: { kind: true } } },

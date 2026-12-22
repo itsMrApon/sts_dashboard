@@ -6,6 +6,7 @@ import { changeAttendanceType } from '@/actions/attendance'
 import { applySetupPayment, syncPlatformAccessByCustomer } from '@/lib/billing/platformPackages'
 import { applyCheckoutSession } from '@/lib/offers/offerOrders'
 import { applyChargeRefunded, applyInvoicePaid, applySubscriptionEnded } from '@/lib/offers/orderEvents'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 
 /**
  * Two kinds of events arrive here:
@@ -89,6 +90,7 @@ async function handleConnectedAccountEvent(event: Stripe.Event, account: string)
   const attendeeId = session.metadata?.attendeeId ?? session.metadata?.attendeeld
   const webinarId = session.metadata?.webinarId
   if (attendeeId && webinarId && session.payment_status === 'paid') {
+    await enterRegionOf('projectId', webinarId)
     await changeAttendanceType(attendeeId, webinarId, 'CONVERTED')
   }
 }

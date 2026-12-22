@@ -20,6 +20,9 @@ model User {
   deletedAt                  DateTime?
   subscription               Boolean                     @default(false)
   stripeCustomerId           String?                     @db.VarChar(255)
+  /// Which region's database holds this account (us, eu, asia); null = not picked yet, in the US one.
+  /// Read from the US database's row, the directory of every sign-in. Never changes once set.
+  dataRegion                 String?                     @db.VarChar(8)
   webinars                   Webinar[]                   @relation("PresenterWebinars")
   eventLogs                  EventLog[]
   callTranscripts            CallTranscript[]

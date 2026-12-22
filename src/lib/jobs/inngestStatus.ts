@@ -1,4 +1,4 @@
-import { prismaClient } from '@/lib/prismaClient'
+import { homeDb } from '@/lib/prismaClient'
 import { decryptToken, encryptToken } from '@/lib/messages/encrypt'
 
 /**
@@ -8,14 +8,15 @@ import { decryptToken, encryptToken } from '@/lib/messages/encrypt'
 
 const INNGEST_PING_KEY = 'jobs.inngest.lastPing'
 
+/** Platform-wide, so always the US database: the worker writes it and any creator's page reads it. */
 async function readSetting(key: string): Promise<string | null> {
-  const row = await prismaClient.platformSetting.findUnique({ where: { key } })
+  const row = await homeDb.platformSetting.findUnique({ where: { key } })
   return row ? decryptToken(row.valueEnc) : null
 }
 
 async function writeSetting(key: string, value: string, userId: string | null) {
   const valueEnc = encryptToken(value)
-  await prismaClient.platformSetting.upsert({
+  await homeDb.platformSetting.upsert({
     where: { key },
     create: { key, valueEnc, updatedByUserId: userId },
     update: { valueEnc, updatedByUserId: userId },

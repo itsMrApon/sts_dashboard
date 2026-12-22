@@ -5,6 +5,7 @@ import { headers } from 'next/headers'
 import { after } from 'next/server'
 import { AttendedTypeEnum, OrderModeKind, type Attendee } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { checkRateLimit, consumeDailyQuota, EMBED_DAILY_QUOTAS } from '@/lib/embed/rateLimit'
 import { clientIp } from '@/lib/embed/clientIp'
 import { loadPublicOffer } from '@/lib/offers/publicOffer'
@@ -261,6 +262,7 @@ export async function startLiveCheckout(input: {
   attendeeId: string
 }): Promise<Result<{ url: string }>> {
   if (!(await allow('live-checkout', 10))) return { ok: false, error: TOO_MANY }
+  await enterRegionOf('projectId', input.webinarId)
   const [webinar, attendance] = await Promise.all([
     prismaClient.webinar.findFirst({ where: { id: input.webinarId, deletedAt: null }, select: { slug: true } }),
     prismaClient.attendance.findUnique({

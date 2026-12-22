@@ -2,6 +2,7 @@ import 'server-only'
 import { decryptToken } from '@/lib/messages/encrypt'
 import { appendCreatorReply } from '@/lib/offers/offerReplies'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { parseAlertRef } from './telegramAlerts'
 import { reactToTelegramMessage, sendTelegramMessage, type TelegramUpdate } from './telegramApi'
 
@@ -20,6 +21,7 @@ function chatLabel(chat: { type: string; title?: string; first_name?: string }) 
 }
 
 export async function handleTelegramUpdate(webhookSecret: string, update: TelegramUpdate): Promise<void> {
+  await enterRegionOf('telegramSecret', webhookSecret)
   const connection = await prismaClient.telegramConnection.findUnique({
     where: { webhookSecret },
     select: { workspaceId: true, userId: true, botTokenEnc: true, linkCode: true, chatId: true, enabled: true },

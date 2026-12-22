@@ -3,6 +3,7 @@ import type Stripe from 'stripe'
 import { OfferPriceKind, OrderStatus } from '@prisma/client'
 import { stripe } from '@/lib/stripe'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 
 /**
  * What happens to an Order after checkout, driven by Stripe events on the creator's connected
@@ -100,6 +101,7 @@ export async function scheduleDepositBalance(orderId: string, stripeAccount: str
 /** invoice.paid: the deposit balance (→ PAID) or a monthly renewal (adds to amount paid). */
 export async function applyInvoicePaid(invoice: Stripe.Invoice): Promise<void> {
   if (invoice.metadata?.kind === BALANCE_INVOICE_KIND && invoice.metadata.orderId) {
+    await enterRegionOf('orderId', invoice.metadata.orderId)
     const order = await prismaClient.order.findUnique({
       where: { id: invoice.metadata.orderId },
       select: { id: true, status: true, amountTotalCents: true },
@@ -117,6 +119,7 @@ export async function applyInvoicePaid(invoice: Stripe.Invoice): Promise<void> {
   const basil = invoice as unknown as { parent?: { subscription_details?: { subscription?: string | { id: string } } } }
   const subscriptionId = idOf(invoice.subscription) ?? idOf(basil.parent?.subscription_details?.subscription)
   if (!subscriptionId || invoice.billing_reason !== 'subscription_cycle') return
+  await enterRegionOf('orderSubscription', subscriptionId)
   const order = await prismaClient.order.findFirst({
     where: { stripeSubscriptionId: subscriptionId },
     select: { id: true, stripeInvoiceId: true },
@@ -153,11 +156,13 @@ export async function applyChargeRefunded(charge: Stripe.Charge, stripeAccount: 
     stripeSubscriptionId: true,
     offerPrice: { select: { kind: true } },
   } as const
+  await enterRegionOf('orderPaymentIntent', paymentIntentId)
   let order = await prismaClient.order.findFirst({ where: { stripePaymentIntentId: paymentIntentId }, select })
   if (!order) {
     // The refunded charge may be the deposit balance invoice's payment.
     const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {}, { stripeAccount })
     const invoiceId = idOf(intent.invoice)
+    await enterRegionOf('orderInvoice', invoiceId)
     order = invoiceId ? await prismaClient.order.findFirst({ where: { stripeInvoiceId: invoiceId }, select }) : null
   }
   if (!order) return
@@ -182,6 +187,7 @@ export async function applyChargeRefunded(charge: Stripe.Charge, stripeAccount: 
 
 /** customer.subscription.deleted: the monthly plan ended. */
 export async function applySubscriptionEnded(subscription: Stripe.Subscription): Promise<void> {
+  await enterRegionOf('orderSubscription', subscription.id)
   await prismaClient.order.updateMany({
     where: { stripeSubscriptionId: subscription.id, status: { notIn: [OrderStatus.REFUNDED, OrderStatus.CANCELED] } },
     data: { status: OrderStatus.CANCELED },

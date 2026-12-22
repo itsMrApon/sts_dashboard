@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOfUser } from '@/lib/db/regionLookup'
 import { decryptToken } from '@/lib/messages/encrypt'
 import { ingestFathomMeetingForUser } from '@/lib/leads/ingestFathomMeeting'
 import type { FathomMeeting } from '@/lib/fathom/client'
@@ -30,6 +31,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'userId required' }, { status: 400 })
     }
 
+    await enterRegionOfUser(userId)
     const conn = await prismaClient.callIntelConnection.findUnique({
       where: { userId_provider: { userId, provider: 'FATHOM' } },
     })
@@ -79,6 +81,7 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   const userId = req.nextUrl.searchParams.get('userId')
   if (!userId) return NextResponse.json({ ok: false }, { status: 400 })
+  await enterRegionOfUser(userId)
   const conn = await prismaClient.callIntelConnection.findUnique({
     where: { userId_provider: { userId, provider: 'FATHOM' } },
     select: { status: true },

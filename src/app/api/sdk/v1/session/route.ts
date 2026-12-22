@@ -1,4 +1,5 @@
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { getBusinessByRoomName } from '@/lib/business/creatorBusiness'
 import { issueEmbedSessionForRequest, sessionPayload } from '@/lib/embed/issueEmbedSessionRoute'
 import { EMBED_RATE_LIMITS } from '@/lib/embed/rateLimit'
@@ -17,8 +18,10 @@ export const POST = withRouteErrors('api/sdk/v1/session', async function POST(re
   const siteKey = getSiteKeyFromRequest(request)
   if (!siteKey) return sdkError(request, 401, 'SITE_KEY_REQUIRED', 'X-Sts-Site-Key header is required.')
 
+  const siteKeyHash = hashSiteKey(siteKey)
+  await enterRegionOf('siteKeyHash', siteKeyHash)
   const config = await prismaClient.roomEmbedConfig.findUnique({
-    where: { siteKeyHash: hashSiteKey(siteKey) },
+    where: { siteKeyHash },
     select: { roomName: true },
   })
   if (!config) return sdkError(request, 401, 'INVALID_SITE_KEY', 'Invalid site key.')

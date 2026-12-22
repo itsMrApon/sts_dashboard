@@ -1,5 +1,6 @@
 import type { RoomEmbedConfig } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { isUuid } from '@/lib/uuid'
 import {
   getSiteKeyFromRequest,
@@ -15,6 +16,7 @@ export async function findEmbedConfigForWorkspace(
 ): Promise<RoomEmbedConfig | null> {
   // workspaceId comes straight from the public URL; a malformed one is "not found", not a 500.
   if (!isUuid(workspaceId)) return null
+  await enterRegionOf('workspaceId', workspaceId)
   try {
     const direct = await prismaClient.roomEmbedConfig.findFirst({
       where: { workspaceId, enabled: true },

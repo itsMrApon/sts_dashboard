@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import type { Prisma } from '@prisma/client'
 import { prismaClient } from '@/lib/prismaClient'
+import { enterRegionOf } from '@/lib/db/regionLookup'
 import { checkRateLimit } from '@/lib/embed/rateLimit'
 import { importLeadRows } from '@/lib/leads/import/importLeadRows'
 import { parseImportColumnMapping, IMPORT_FIELDS } from '@/lib/leads/import/leadImportApps'
@@ -27,8 +28,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
   const { token } = await params
   if (!token || token.length < 20) return NextResponse.json({ error: 'Unknown webhook' }, { status: 404 })
 
+  const webhookTokenHash = hashWebhookToken(token)
+  await enterRegionOf('leadImportTokenHash', webhookTokenHash)
   const source = await prismaClient.leadImportSource.findUnique({
-    where: { webhookTokenHash: hashWebhookToken(token) },
+    where: { webhookTokenHash },
     select: { id: true, userId: true, app: true, mapping: true },
   })
   if (!source || source.app !== 'N8N') return NextResponse.json({ error: 'Unknown webhook' }, { status: 404 })
